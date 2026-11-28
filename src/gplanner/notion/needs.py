@@ -277,6 +277,12 @@ def plan_needs(
         key = values.get("Key") or "(untitled)"
         characters = values.get("Character") or ()
         materials = values.get("Material") or ()
+        if not (values.get("Key") or characters or materials):
+            warnings.append(
+                "An empty Needs row (no Key, Character or Material), probably added in "
+                "Notion by hand. Delete it there. The script leaves it alone."
+            )
+            continue
         if len(characters) != 1 or len(materials) != 1:
             warnings.append(
                 f"Needs row {key!r} links {len(characters)} characters and {len(materials)} "

@@ -219,10 +219,13 @@ def test_duplicate_and_broken_needs_rows() -> None:
         "Quantity": encode("number", 10),
     }
     stray = {"Key": encode("title", "Stray row"), "Quantity": encode("number", 1)}
-    for properties in (duplicate, stray):
+    empty: dict[str, Any] = {}
+    for properties in (duplicate, stray, empty):
         parent = {"type": "data_source_id", "data_source_id": ws.needs}
         run(ws.fake.pages.create(parent=parent, properties=properties))
 
     _, n_plan = ws.sync({a: costs((MORA, 10))}, [MORA])
     assert [r.reason for r in n_plan.removals] == ["duplicate row"]
     assert any("'Stray row' links 0 characters and 0 materials" in w for w in n_plan.warnings)
+    assert any(w.startswith("An empty Needs row") for w in n_plan.warnings)
+    assert len(n_plan.warnings) == 2

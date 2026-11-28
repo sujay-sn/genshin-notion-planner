@@ -343,6 +343,7 @@ def test_sync_needs_dry_run_writes_nothing_to_notion(
     out, _ = capsys.readouterr()
     assert "Materials: 4 to create" in out
     assert "Dry run: nothing was written to Notion." in out
+    assert "note:" not in out
     assert len(fake.writes()) == writes
 
 
@@ -388,3 +389,17 @@ def test_refresh_map_fetches_then_reuses_the_cache(
     assert "(fetched)" in capsys.readouterr().out
     assert cli.main(["refresh-map", "--dry-run"]) == cli.EXIT_OK
     assert "already cached" in capsys.readouterr().out
+
+
+def test_sync_needs_names_a_character_with_no_targets(
+    needs_workspace: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake: FakeNotion = needs_workspace["fake"]
+    fake.set_property(needs_workspace["character_page"], "Target level", {"number": None})
+    capsys.readouterr()
+
+    assert cli.main(["sync-needs", "--dry-run"]) == cli.EXIT_OK
+    out = capsys.readouterr().out
+    assert "1 at target" in out
+    assert "note: Fixture A: no target above the current levels" in out
+    assert needs_workspace["calculator"].requests == []

@@ -194,6 +194,7 @@ class NeedsRun:
     needs: NeedsPlan = field(default_factory=NeedsPlan)
     map_line: str = ""
     calculator_line: str = ""
+    notes: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
 
@@ -217,6 +218,10 @@ async def _costs(
         if request.is_empty:
             at_target += 1
             costs[target.page_id] = ()
+            run.notes.append(
+                f"{target.name}: no target above the current levels, so nothing is needed. "
+                "Set Target level or Target Normal/Skill/Burst in Characters."
+            )
             continue
         hit = cache.get(request)
         if hit is not None:
@@ -369,6 +374,8 @@ def cmd_sync_needs(args: argparse.Namespace) -> int:
     print(format_needs_run(run, dry_run=args.dry_run))
     if args.dry_run:
         print("Dry run: nothing was written to Notion.")
+    for note in run.notes:
+        print(f"note: {note}")
     _report(run.warnings, "warning")
     return EXIT_OK
 
