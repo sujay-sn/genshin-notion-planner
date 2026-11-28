@@ -212,3 +212,77 @@ class DailyNotes:
     max_expeditions: int
     realm_currency: int
     max_realm_currency: int
+
+
+@dataclass(frozen=True)
+class Segment:
+    """A run of text in a block, optionally a link."""
+
+    text: str
+    link: str | None = None
+
+
+@dataclass(frozen=True)
+class PageBlock:
+    """One top-level block of the daily page.
+
+    ``kind`` is the Notion block type: heading_2, paragraph, bulleted_list_item,
+    to_do, embed or synced_block. A to-do's tick isn't here: it's yours
+    (DESIGN.md section 6.3).
+    """
+
+    kind: str
+    segments: tuple[Segment, ...] = ()
+    url: str | None = None  # embed
+    synced_from: str | None = None  # synced_block copy of this block ID
+
+    @property
+    def text(self) -> str:
+        return "".join(segment.text for segment in self.segments)
+
+    @property
+    def key(self) -> str:
+        """What a block is, apart from text that changes during the day.
+
+        A to-do is matched by its text before the colon ("Glaze Lily",
+        "Commissions"), which is also how a tick carries over a rewrite.
+        A heading by its text. Other blocks only by their kind.
+        """
+        if self.kind == "to_do":
+            return self.text.split(":", 1)[0].strip()
+        if self.kind.startswith("heading"):
+            return self.text
+        if self.kind == "synced_block":
+            return self.synced_from or ""
+        return ""
+
+
+@dataclass(frozen=True)
+class FarmMaterial:
+    """A Materials row as the daily page reads it."""
+
+    page_id: str
+    name: str
+    type: str
+    source: str = ""
+    region: str | None = None
+    farm_days: tuple[str, ...] = ()
+    map_link: str | None = None
+    short_by: int | None = None
+    back_at: str | None = None  # Notion date value of the "Back at" formula
+
+
+@dataclass(frozen=True)
+class FarmCharacter:
+    page_id: str
+    name: str
+    priority: int | None = None
+
+
+@dataclass(frozen=True)
+class FarmNeed:
+    """One Needs row: a character needs some of a material."""
+
+    character_page: str
+    material_page: str
+    quantity: int
