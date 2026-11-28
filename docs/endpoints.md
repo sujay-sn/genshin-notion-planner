@@ -109,7 +109,9 @@ Planner use: 821 categories in 15 top-level groups (Waypoints, Special Items, Ch
 
 - `recommend_route_list` is filled for 57 categories. Each route has `name`, `path_name` (e.g. "Valberry Harvest Routes"), `content` (e.g. "Valberry *19"), `point_cnt_without_trans`, `main_label_id`, and `url`, a share link that opens the map with the route drawn (`share_type=path`). Links come with `lang=zh-cn`.
 - `rec_refresh_hour` is set on top-level groups: 72 for Local Specialties, 24 for Enemies.
-- `item_id` links 185 categories to game item IDs.
+- `item_id` links 185 categories to game item IDs. Among character materials only Local Specialties have one. Every Enemies category, bosses included, has `item_id` 0 (checked 28 Nov 2026).
+- `area_label_list` holds nation IDs (as in `get_area_pageLabel`) for Mondstadt through Sumeru specialties, sometimes repeated, and is empty from Fontaine on. `area_page_label` uses a different ID space.
+- Route `url`s carry a share ID, and each route has the author's `account_uid`. Test fixtures replace both.
 
 - calls: 1, status: 200
 - query: app_sn=ys_obc, lang=en-us, map_id=2

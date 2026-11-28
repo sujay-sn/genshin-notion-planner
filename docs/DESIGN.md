@@ -85,8 +85,10 @@ Methods, confirmed against genshin.py 1.7.32:
 |---|---|---|
 | Roster with talents and weapon | `get_genshin_detailed_characters(uid)` | 2 for the whole roster (`character/list`, then `character/detail` for every ID) |
 | Real-Time Notes | `get_genshin_notes(uid, autoauth=False)` | 1 |
-| Calculator cost | `calculator().set_character(...).with_current_talents(...).calculate()` | 1, plus 1 for current talents |
-| Base talent levels, fallback only | `get_character_details(id)` (calculator `sync/avatar/detail`) | 1 per character that needs it, needs calculator sync on |
+| Calculator cost | `calculator().set_character(id, current, target).add_talent(group_id, current, target).calculate()` (`v2/compute`) | 1, plus 1 for talent group IDs when a talent is raised |
+| Talent group IDs, and base talent levels as a fallback | `get_character_details(id)` (calculator `sync/avatar/detail`) | 1 per character that needs it, needs calculator sync on |
+
+The cost request uses `add_talent` rather than `with_current_talents`. That helper picks talents by position without skipping passives, and it takes current levels from the response. With `add_talent`, current levels come from Notion, so the request alone settles the answer and can be cached (section 8). Only character level and talents are costed. Weapon and artifact costs are left out, since Characters has no weapon target. For the Traveler, the calculator is also sent the element.
 
 Some genshin.py calls change account settings by default, and the client avoids them. `get_genshin_notes` turns Real-Time Notes on unless it gets `autoauth=False`. `get_calculator_characters(sync=True)` turns calculator sync on with no way to opt out, so it isn't used. On the first request in each process genshin.py also downloads character names from public sources (gi.yatta.moe, Enka and Dimbreath on GitHub). No account data goes with that request.
 
@@ -107,7 +109,12 @@ Found by capturing the map's network traffic. The full shapes are in `docs/endpo
 | `v1/map/game_item` | Each character and weapon's linked map categories (specialty, enemies, boss) |
 | `v1/map/get_area_pageLabel` | Nation names for area IDs |
 
-These need no login and change about once per patch. The daily run makes one call to `map/info`. If `map_version` hasn't changed, it uses the cache in `.cache/map/<map_version>/`.
+These need no login and change about once per patch. The daily run makes one call to `map/info`. If `map_version` hasn't changed, it uses the cache in `.cache/map/<map_version>/`. The cache holds the raw responses, written to a temporary folder and renamed into place, so a half-written version never exists.
+
+What the M3 data showed (fetched 28 Nov 2026):
+
+- **Only local specialties link to an item.** Among character materials, `item_id` is set only on Local Specialties categories. Every Enemies category, bosses included, has `item_id` 0. So the map can say which enemies and boss belong to a character (through `game_item`), but not which material each drops.
+- **Region only for older regions.** `area_label_list` holds one nation ID for Mondstadt through Sumeru specialties, and is empty from Fontaine on. A category counts as a region only when it lists exactly one.
 
 **Optional, only if the embed can't show you logged in:** `sg-public-api.hoyolab.com/.../v1/map/get_game_exploration_rate` returns exploration by nation and area. It needs cookies, the UID and `region=os_asia`.
 
@@ -122,14 +129,22 @@ These need no login and change about once per patch. The daily run makes one cal
 
 The calculator says which materials a character needs but not which days they can be farmed. That's the gap these files fill.
 
+`domain_schedule.yaml` lists talent book families by their one word ("Freedom"), since the three tiers are always "Teachings of", "Guide to" and "Philosophies of". Weapon families list their four tier names. Days are server days, and Sunday is added to every family. Only families confirmed by hand go in. The rest are marked TODO, so their materials show up as Unclassified rather than with guessed days. Weapon materials are empty until there's a weapon target.
+
+`material_overrides.yaml` matches by name. It starts with Mora, the EXP books, Crown of Insight and the ascension gems. Enemy and boss drops get added as they come up.
+
+Both files are read before any request, and a malformed entry stops the run with the file and entry named.
+
 ## 5. How materials get classified
 
 Each material the calculator returns gets a type, a source, farm days and a resin cost, worked out in this order:
 
-1. **In `domain_schedule.yaml`:** talent book or weapon material. Farm days come from the schedule. The resin cost is 20.
-2. **In the map data for that character** (through `game_item` labels and the label tree): local specialty, common enemy drop, or boss drop. The source and route link come from the label.
-3. **In `material_overrides.yaml`:** whatever the override says.
-4. **Anything else:** marked `Unclassified` and flagged on the daily page, so you know to add an override.
+1. **In `domain_schedule.yaml`, by name:** talent book or weapon material. Farm days come from the schedule. The resin cost is 20.
+2. **In the map's label tree, by item ID:** local specialty. The source, region, spawn points and route link come from the label. Farm days are every day, and the resin cost is 0. Enemy and boss categories have no item ID (section 4.2), so this step can't classify common enemy or boss drops.
+3. **In `material_overrides.yaml`, by name:** whatever the override says. Enemy and boss drops are classified here.
+4. **Anything else:** marked `Unclassified`. sync-needs warns about each one, naming the characters who need it and the enemy and boss categories `game_item` links them to, as a hint for the override. M4 flags them on the daily page.
+
+Step 2 originally meant to classify enemy and boss drops from the map too. The data doesn't allow it, which is why those moved to overrides.
 
 ## 6. Notion workspace
 
@@ -161,7 +176,7 @@ That run created 66 Characters rows, and a second sync-roster made zero writes.
 
 Talent levels are base levels: what the talent books raise, what targets mean, and what the calculator expects. A C5 character showing 13 in game has 10 here. Section 4.1 explains how they're worked out.
 
-Ascension is the lowest value consistent with the level, since HoYoLAB doesn't report it. Tick **Ascended at cap** when a character sits at a cap level (20, 40, 50, 60, 70 or 80) and has already ascended. The planner then counts one more ascension. Away from a cap the level settles ascension, and the box is ignored. The script can't untick the box, because you own it. If it's still ticked once the character has left the cap, sync-roster warns you to untick it, so it doesn't count at the next cap.
+Ascension is the lowest value consistent with the level, since HoYoLAB doesn't report it. Tick **Ascended at cap** when a character sits at a cap level (20, 40, 50, 60, 70 or 80) and has already ascended. The planner then counts one more ascension. The calculator only takes a level, so the request starts one level up (80 becomes 81). That drops the ascension materials, but it also drops the EXP for that one level, so EXP books come out slightly low (open question 10). Away from a cap the level settles ascension, and the box is ignored. The script can't untick the box, because you own it. If it's still ticked once the character has left the cap, sync-roster warns you to untick it, so it doesn't count at the next cap.
 
 **Materials:** one row per material used by any character you're building.
 
@@ -183,6 +198,8 @@ Ascension is the lowest value consistent with the level, since HoYoLAB doesn't r
 | Last collected | date | you |
 | Back at | formula, Last collected plus respawn hours | formula |
 
+Type is one of Talent book, Weapon material, Local specialty, Unclassified, or an override's type (the overrides file starts with Mora, Character EXP, Crown and Ascension gem). Farm days use Mon to Sun. Materials no character needs any more stay, since Owned and Last collected are yours. Their Needed drops to 0.
+
 **Needs:** the join table. One row per character and material pair.
 
 | Property | Type | Owner |
@@ -192,7 +209,7 @@ Ascension is the lowest value consistent with the level, since HoYoLAB doesn't r
 | Material | relation | script |
 | Quantity | number | script |
 
-A Notion relation can't carry a quantity on its own, and that's why this table exists. A needs sync replaces a character's rows only when their levels or targets have changed.
+A Notion relation can't carry a quantity on its own, and that's why this table exists. A needs sync changes a character's rows only when their needs have changed. Rows that are no longer needed are moved to the trash, not deleted, so they can be restored from Notion.
 
 **Daily Log:** one page per server day.
 
@@ -256,13 +273,13 @@ Writes go one row at a time, so they aren't atomic. If a run fails partway throu
 
 **`sync-roster`:** check the Characters schema, fetch characters, normalize them into models, and upsert into Characters by HoYo ID. Only script-owned properties are compared and written. A page is written only when one of them changed, and only the changed ones plus Last synced are sent, so a second run makes zero writes. Unknown talents are never written as blanks. Writes are paced at one every 0.35 seconds. Duplicate HoYo IDs, pages for characters not on the account, and an "Ascended at cap" box left ticked away from a cap each get a warning, and those pages are left alone.
 
-**`sync-needs`:** read Characters where Building is checked, along with your targets. For each character whose levels or targets changed, ask the calculator for the cost. Classify each material (section 5), upsert it into Materials, and replace that character's Needs rows.
+**`sync-needs`:** check the Characters, Materials and Needs schemas, then read Characters where Building is checked, along with your targets. A blank target means no change, and a target below the current level is ignored with a warning. For each character whose levels or targets changed, ask the calculator for the cost. The request holds every input, so its answer is cached in `.cache/calculator/` and reused until the request changes. Load the map data as refresh-map does, classify each material (section 5), and upsert it into Materials by HoYo item ID. Then diff each character's needs against their Needs rows: create, update the quantity, or trash what's no longer needed. Rows of characters no longer marked Building are trashed. A character whose calculator request failed keeps their rows as they are, with a warning. As with sync-roster, only changed script-owned properties are sent, so a second run makes zero writes.
 
 **`daily`:** fetch Real-Time Notes, compute the server day, and build the farm list from Materials that are short and farmable today. Then create or update the Daily Log page for that server day. On a server Monday, it also writes the weekly block.
 
 **`run`:** refresh-map, sync-roster, sync-needs, then daily. This is what the scheduler calls.
 
-Every command takes `--dry-run`, which prints what would change and writes nothing.
+Every command takes `--dry-run`, which prints what would change and writes nothing to Notion. sync-needs still fills the local caches in `.cache/`, since they hold only public map data and calculator answers. `refresh-map --dry-run` only checks the map version.
 
 ## 9. Repo layout
 
@@ -275,12 +292,14 @@ genshin-notion-planner/
 │   ├── clock.py
 │   ├── hoyolab/
 │   │   ├── client.py
-│   │   └── map.py
+│   │   ├── map.py
+│   │   └── cost_cache.py
 │   ├── notion/
 │   │   ├── client.py
 │   │   ├── props.py
 │   │   ├── schema.py
-│   │   └── repo.py
+│   │   ├── repo.py
+│   │   └── needs.py
 │   └── planner/
 │       ├── needs.py
 │       ├── classify.py
@@ -297,7 +316,9 @@ genshin-notion-planner/
 │   ├── fixtures/
 │   ├── test_clock.py
 │   ├── test_classify.py
+│   ├── test_map.py
 │   ├── test_needs.py
+│   ├── test_notion_needs.py
 │   ├── test_daily.py
 │   └── fake_notion.py
 ├── .github/workflows/
@@ -391,6 +412,8 @@ Windows Task Scheduler triggers on local time, not UTC. A fixed 3:05 PM trigger 
    - **Sprint order: confirmed for Mona.** Her four `skill_type` 1 talents come back as normal, skill, Illusory Torrent (the sprint), burst, so reading the burst as the last one is right. Ayaka isn't on the account, so she hasn't been checked. `skill_type` 3 also appears, meaning unknown. The client ignores it.
    - **Constellation bonuses: included.** Collei at C6 shows 1/8/9 in character detail and 1/5/6 in the calculator, so detail levels include the +3s. The roster agrees: Keqing at C3 is 1/1/4, and Xingqiu at C5 is 1/11/11. Notion stores base levels (section 6.1).
 9. ~~**Is the constellation effect text reliable enough to take bonuses off?**~~ Resolved by the live run on 28 Nov 2026: yes. For all 22 C3+ characters on the account, the effect-text base levels matched the calculator exactly. No character needed the calculator fallback. The matches cover bonuses to all three talents: normal attack (Sethos, Valeriy, Freminet), skill (Bennett, Chevreuse, Collei) and burst (Keqing, Rosaria, Xingqiu). They also include the Traveler. Many of these characters are still at base level 1, so the check proves which talent gets the bonus more than it tests high levels. The calculator fallback stays as the safety net.
+10. **Does starting one level up work for "Ascended at cap"?** The calculator has no ascension field, so sync-needs sends the cap level plus one (section 6.1). `tests/test_live_needs.py` prints the difference for a character at a cap. It should show only that cap's ascension materials, plus a little EXP and Mora, going away. If the calculator rejects the level, or more than that changes, this needs another approach.
+11. **Domain days for Natlan, Nod-Krai and Snezhnaya.** Their talent book families are TODO in `domain_schedule.yaml` until confirmed. Until then their books show up as Unclassified. genshin.py's model of the batch calculator (`batch_compute`) has a per-material source and a `drop_day` weekday list for domain materials. If a live check shows those filled in, the schedule could come from HoYoLAB instead of by hand.
 
 ## 16. Build plan
 
