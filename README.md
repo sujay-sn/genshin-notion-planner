@@ -2,7 +2,9 @@
 
 Keeps a Notion planner in sync with a Genshin Impact account: who you're building, what materials they still need, and what to farm today on the Asia server. Each daily page has the official Teyvat Interactive Map embedded, so where to go is one tap away.
 
-**Status:** M0 (package skeleton, config, server clock). Start with [docs/DESIGN.md](docs/DESIGN.md).
+**Status:** M3 (roster, materials and needs synced into Notion). Start with [docs/DESIGN.md](docs/DESIGN.md).
+
+Commands: `gplanner init-notion`, `sync-roster`, `refresh-map`, `sync-needs`. Each takes `--dry-run`.
 
 ## Development
 
@@ -21,6 +23,7 @@ Tests never touch the network. Tests that call real APIs are marked `@pytest.mar
 |---|---|
 | [docs/DESIGN.md](docs/DESIGN.md) | The design: architecture, Notion schema, time model, failure handling, build plan |
 | [docs/endpoints.md](docs/endpoints.md) | Interactive map endpoints, captured and scrubbed |
+| [data/](data/) | Domain days and material overrides, edited by hand |
 | [tools/har_summary.py](tools/har_summary.py) | Turns a browser HAR export into a scrubbed endpoint summary |
 | `.env.example` | Every config key the planner will need, with secrets left blank |
 | [CLAUDE.md](CLAUDE.md) | Project rules for Claude Code: secrets, time handling, tests, git |

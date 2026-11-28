@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -8,7 +10,15 @@ from fake_notion import FakeNotion
 from gplanner import cli
 from gplanner.config import Settings
 from gplanner.hoyolab.client import HoyolabAuthError
-from gplanner.models import CharacterSnapshot, RosterResult, Talents, WeaponSnapshot
+from gplanner.hoyolab.map import MapError
+from gplanner.models import (
+    CharacterSnapshot,
+    CostRequest,
+    MaterialCost,
+    RosterResult,
+    Talents,
+    WeaponSnapshot,
+)
 from gplanner.notion.repo import plan_roster
 
 
@@ -201,3 +211,180 @@ def test_init_notion_dry_run_writes_nothing(
     assert "Dry run: nothing was written." in out
     assert workspace["fake"].calls == []
     assert "NOTION_DS_CHARACTERS" not in workspace["env"]
+
+
+# sync-needs and refresh-map
+
+ROOT = Path(__file__).parent.parent
+MAP_FIXTURES = Path(__file__).parent / "fixtures" / "map"
+
+
+class FakeMapApi:
+    """Stands in for hoyolab.map.MapApi, serving the map fixtures."""
+
+    calls: list[str] = []
+    fail = False
+
+    async def __aenter__(self) -> FakeMapApi:
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        return None
+
+    async def __call__(self, name: str) -> Any:
+        FakeMapApi.calls.append(name)
+        if FakeMapApi.fail:
+            raise MapError(f"{name}: HTTP 503")
+        return json.loads((MAP_FIXTURES / f"{name}.json").read_text(encoding="utf-8"))
+
+
+async def no_sleep(seconds: float) -> None:
+    return None
+
+
+class FakeCalculator:
+    def __init__(self) -> None:
+        self.requests: list[CostRequest] = []
+
+    async def fetch_cost(self, request: CostRequest) -> tuple[MaterialCost, ...]:
+        self.requests.append(request)
+        return (
+            MaterialCost(202, "Mora", 1000 * (request.level_target - request.level_current)),
+            MaterialCost(100030, "Glaze Lily", 168),
+            MaterialCost(90000001, "Teachings of Freedom", 9),
+            MaterialCost(90000002, "Fixture Drop", 18),
+        )
+
+
+@pytest.fixture
+def needs_workspace(
+    workspace: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> dict[str, Any]:
+    calculator = FakeCalculator()
+    workspace["calculator"] = calculator
+
+    class Both(FakeHoyolab):
+        async def fetch_cost(self, request: CostRequest) -> tuple[MaterialCost, ...]:
+            return await calculator.fetch_cost(request)
+
+    monkeypatch.setattr(
+        cli.HoyolabClient, "from_settings", classmethod(lambda cls, s: Both(workspace["roster"]))
+    )
+    monkeypatch.setattr(cli, "MapApi", FakeMapApi)
+    monkeypatch.setattr(cli, "pace_writes", no_sleep)
+    FakeMapApi.calls = []
+    FakeMapApi.fail = False
+    monkeypatch.setattr(cli.classify, "default_data_dir", lambda: ROOT / "data")
+    monkeypatch.setattr(cli.hoyomap, "default_cache_dir", lambda: tmp_path / "map")
+    monkeypatch.setattr(cli.cost_cache, "default_cache_dir", lambda: tmp_path / "calculator")
+
+    workspace["roster"] = RosterResult((snapshot(level=70, ascension=4),))
+    assert cli.main(["init-notion"]) == cli.EXIT_OK
+    assert cli.main(["sync-roster"]) == cli.EXIT_OK
+    fake: FakeNotion = workspace["fake"]
+    (page,) = fake.pages_by_id.values()
+    fake.set_property(page["id"], "Building", {"checkbox": True})
+    fake.set_property(page["id"], "Target level", {"number": 90})
+    workspace["character_page"] = page["id"]
+    return workspace
+
+
+def test_sync_needs_then_again_writes_nothing_and_skips_the_calculator(
+    needs_workspace: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake: FakeNotion = needs_workspace["fake"]
+    capsys.readouterr()
+
+    assert cli.main(["sync-needs"]) == cli.EXIT_OK
+    out, err = capsys.readouterr()
+    assert "Calculator: 1 building, 1 asked" in out
+    assert "Map: version bd70cde160dbd523926208d9fa8961a1 (fetched)." in out
+    assert "+ material Glaze Lily (Local specialty)" in out
+    assert "+ material Teachings of Freedom (Talent book)" in out
+    assert "+ need Fixture A: Glaze Lily x168" in out
+    assert "Materials: 4 created, 0 updated, 0 unchanged." in out
+    assert "Needs: 4 created, 0 updated, 0 removed, 0 unchanged." in out
+    assert "warning: Unclassified: Fixture Drop (item 90000002), needed by Fixture A." in err
+    writes = len(fake.writes())
+
+    assert cli.main(["sync-needs"]) == cli.EXIT_OK
+    out, _ = capsys.readouterr()
+    assert "Calculator: 1 building, 0 asked, 1 unchanged since last time" in out
+    assert "(cached)" in out
+    assert "Needs: 0 created, 0 updated, 0 removed, 4 unchanged." in out
+    assert len(fake.writes()) == writes
+    assert len(needs_workspace["calculator"].requests) == 1
+
+
+def test_sync_needs_asks_again_when_a_target_changes(
+    needs_workspace: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake: FakeNotion = needs_workspace["fake"]
+    cli.main(["sync-needs"])
+    fake.set_property(needs_workspace["character_page"], "Target level", {"number": 80})
+    capsys.readouterr()
+
+    assert cli.main(["sync-needs"]) == cli.EXIT_OK
+    out, _ = capsys.readouterr()
+    assert "Calculator: 1 building, 1 asked" in out
+    assert "~ need Fixture A: Mora: Quantity 20000 -> 10000" in out
+    assert "Needs: 0 created, 1 updated, 0 removed, 3 unchanged." in out
+    assert len(needs_workspace["calculator"].requests) == 2
+
+
+def test_sync_needs_dry_run_writes_nothing_to_notion(
+    needs_workspace: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake: FakeNotion = needs_workspace["fake"]
+    writes = len(fake.writes())
+    capsys.readouterr()
+
+    assert cli.main(["sync-needs", "--dry-run"]) == cli.EXIT_OK
+    out, _ = capsys.readouterr()
+    assert "Materials: 4 to create" in out
+    assert "Dry run: nothing was written to Notion." in out
+    assert len(fake.writes()) == writes
+
+
+def test_sync_needs_without_map_still_syncs(
+    needs_workspace: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    FakeMapApi.fail = True
+    capsys.readouterr()
+    assert cli.main(["sync-needs"]) == cli.EXIT_OK
+    out, err = capsys.readouterr()
+    assert "Map: no data." in out
+    assert "Needs: 4 created" in out
+    assert "warning: Map: info: HTTP 503" in err
+    assert "warning: Unclassified: Glaze Lily" in err
+
+
+def test_sync_needs_reports_a_bad_data_file(
+    needs_workspace: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "domain_schedule.yaml").write_text("talent_books: 3\n", encoding="utf-8")
+    (data / "material_overrides.yaml").write_text("", encoding="utf-8")
+    monkeypatch.setattr(cli.classify, "default_data_dir", lambda: data)
+    capsys.readouterr()
+
+    assert cli.main(["sync-needs"]) == cli.EXIT_FAILED
+    assert "error: domain_schedule.yaml: talent_books must be a list" in capsys.readouterr().err
+
+
+def test_refresh_map_fetches_then_reuses_the_cache(
+    needs_workspace: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    capsys.readouterr()
+    assert cli.main(["refresh-map", "--dry-run"]) == cli.EXIT_OK
+    assert "would be fetched" in capsys.readouterr().out
+    assert FakeMapApi.calls == ["info"]
+
+    assert cli.main(["refresh-map"]) == cli.EXIT_OK
+    assert "(fetched)" in capsys.readouterr().out
+    assert cli.main(["refresh-map", "--dry-run"]) == cli.EXIT_OK
+    assert "already cached" in capsys.readouterr().out
