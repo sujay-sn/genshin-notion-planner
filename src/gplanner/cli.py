@@ -47,7 +47,7 @@ from gplanner.notion.schema import (
     require_schema,
 )
 from gplanner.planner import classify
-from gplanner.planner.daily import DailyPage, build_daily
+from gplanner.planner.daily import CHECKLIST_HEADING, FARM_HEADING, DailyPage, build_daily
 from gplanner.planner.needs import cost_request
 
 EXIT_OK = 0
@@ -471,8 +471,17 @@ async def _daily(settings: Settings, *, dry_run: bool) -> DailyRun:
 
 def format_daily_run(run: DailyRun, *, dry_run: bool) -> str:
     page, plan = run.page, run.plan
-    lines = [f"Server day: {page.title}.", run.map_line, f"Farm list: {len(page.farm)} items."]
-    lines.extend(f"  {block.text}" for block in page.blocks if block.kind == "to_do")
+    lines = [f"Server day: {page.title}.", run.map_line]
+    heading = ""
+    for block in page.blocks:
+        if block.kind == "heading_2":
+            heading = block.text
+            if heading == FARM_HEADING:
+                lines.append(f"{FARM_HEADING}: {len(page.farm)} items.")
+            elif heading == CHECKLIST_HEADING:
+                lines.append(f"{CHECKLIST_HEADING}:")
+        elif block.kind == "to_do" and heading in (CHECKLIST_HEADING, FARM_HEADING):
+            lines.append(f"  {block.text}")
     if plan.skipped:
         lines.append(f"Daily page {page.title}: skipped.")
     elif plan.page_id is None:

@@ -478,7 +478,8 @@ def test_daily_creates_the_page_then_writes_nothing(
     assert cli.main(["daily"]) == cli.EXIT_OK
     out, err = capsys.readouterr()
     assert "Server day: Thu 26 Nov." in out
-    assert "Farm list: 2 items." in out
+    assert "Checklist:\n  Commissions: 2/4 done" in out
+    assert "Farm list: 2 items.\n  Teachings of Freedom" in out
     assert "  Teachings of Freedom: 9 short, for Fixture A. Forsaken Rift." in out
     assert "Daily page Thu 26 Nov: created." in out
     assert "warning: Unclassified: Fixture Drop, needed by Fixture A." in err

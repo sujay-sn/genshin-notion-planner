@@ -145,7 +145,7 @@ def _where(material: FarmMaterial) -> str:
 def farm_block(item: FarmItem, clock: Clock, now: datetime) -> PageBlock:
     """A farm to-do, like "Glaze Lily: 18 short, for Zibai. Liyue. route"."""
     m = item.material
-    text = f"{m.name}: {m.short_by} short"
+    text = f"{m.name}: {m.short_by:,} short"
     if item.characters:
         text += f", for {', '.join(c.name for c in item.characters)}"
     text += "."

@@ -230,3 +230,11 @@ def test_long_farm_list_is_capped(clock: Clock) -> None:
     assert sum(1 for b in page.blocks if b.kind == "to_do") == 4 + 50
     assert "And 10 more in Materials." in texts(page.blocks)
     assert len(page.blocks) < 100
+
+
+def test_big_numbers_get_separators(clock: Clock) -> None:
+    mora = FarmMaterial(
+        "m-mora", "Mora", "Mora", source="Ley Line", farm_days=EVERY_DAY, short_by=2587125
+    )
+    page = build_daily(clock, NOW, notes=None, materials=[mora], characters=(), needs=())
+    assert "Mora: 2,587,125 short. Ley Line." in texts(page.blocks)
