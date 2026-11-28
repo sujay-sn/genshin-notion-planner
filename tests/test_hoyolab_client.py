@@ -7,6 +7,7 @@ The fixture is synthetic: made-up IDs and names in the shape of HoYoLAB's
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 from pathlib import Path
 from typing import Any
@@ -14,6 +15,7 @@ from typing import Any
 import aiohttp
 import genshin
 import pytest
+from genshin.client.components.calculator.calculator import Calculator
 
 from gplanner.config import ConfigError, Settings
 from gplanner.hoyolab.client import (
@@ -24,7 +26,7 @@ from gplanner.hoyolab.client import (
     HoyolabUnavailableError,
     base_talents_from_detail,
 )
-from gplanner.models import Talents
+from gplanner.models import CostRequest, MaterialCost, Talents, TalentStep
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -377,3 +379,94 @@ def test_from_settings_names_missing_keys_only() -> None:
 def test_from_settings_rejects_non_numeric_uid() -> None:
     with pytest.raises(ConfigError, match="GENSHIN_UID must be a number"):
         HoyolabClient.from_settings(Settings.load({**FULL_ENV, "GENSHIN_UID": "abc"}))
+
+
+# Calculator cost
+#
+# genshin.py's real Calculator builder runs against a fake transport, so the
+# test sees the exact payload that would go to v2/compute.
+
+
+class CalculatorApi(FakeApi):
+    def __init__(self, *results: Any) -> None:
+        super().__init__(*results)
+        self.payloads: list[Any] = []
+
+    def calculator(self) -> Calculator:
+        return Calculator(self)  # type: ignore[arg-type]
+
+    async def _execute_calculator(self, data: Any, *, lang: str | None = None) -> Any:
+        self.payloads.append(data)
+        result = self._next()
+        if isinstance(result, dict):
+            return genshin.models.CalculatorResult(**result)
+        return result
+
+
+def compute_result() -> dict[str, Any]:
+    return json.loads((FIXTURES / "calculator_compute.json").read_text(encoding="utf-8"))
+
+
+def request(**changes: Any) -> CostRequest:
+    base = CostRequest(
+        hoyo_id=90000001,
+        element="Pyro",
+        level_current=70,
+        level_target=90,
+        talents=(TalentStep("skill", 6, 9), TalentStep("burst", 6, 8)),
+    )
+    return dataclasses.replace(base, **changes)
+
+
+def test_fetch_cost_sends_levels_and_talent_group_ids() -> None:
+    api = CalculatorApi(
+        calculator_details([ATTACK, SKILL, SPRINT, BURST, *PASSIVES]), compute_result()
+    )
+    costs = run(make_client(api).fetch_cost(request()))
+
+    assert api.calls == [("calculator", 90000001)]
+    (payload,) = api.payloads
+    assert payload == {
+        "avatar_id": 90000001,
+        "avatar_level_current": 70,
+        "avatar_level_target": 90,
+        "skill_list": [
+            # Current levels come from the request, not the details response.
+            {"id": 4132, "level_current": 6, "level_target": 9},
+            {"id": 4139, "level_current": 6, "level_target": 8},
+        ],
+    }
+    # Summed across level and talents; zero quantities dropped.
+    assert costs == (
+        MaterialCost(90100001, "Fixture Coin", 350000),
+        MaterialCost(90100002, "Fixture Specialty", 46),
+        MaterialCost(90100003, "Fixture Drop I", 24),
+    )
+
+
+def test_fetch_cost_without_talents_skips_the_details_request() -> None:
+    api = CalculatorApi(compute_result())
+    run(make_client(api).fetch_cost(request(talents=())))
+    assert api.calls == []
+    assert "skill_list" not in api.payloads[0]
+
+
+def test_fetch_cost_tells_the_calculator_the_travelers_element() -> None:
+    api = CalculatorApi(compute_result(), compute_result())
+    client = make_client(api)
+    run(client.fetch_cost(request(hoyo_id=10000007, element="Dendro", talents=())))
+    run(client.fetch_cost(request(talents=())))
+    assert api.payloads[0]["element_attr_id"] == 4
+    assert "element_attr_id" not in api.payloads[1]
+
+
+def test_fetch_cost_of_nothing_makes_no_request() -> None:
+    api = CalculatorApi()
+    assert run(make_client(api).fetch_cost(request(level_target=70, talents=()))) == ()
+    assert api.calls == [] and api.payloads == []
+
+
+def test_fetch_cost_maps_calculator_errors() -> None:
+    api = CalculatorApi(genshin.errors.GenshinException({"retcode": -1, "message": "bad level"}))
+    with pytest.raises(HoyolabError, match="Calculator: .*bad level"):
+        run(make_client(api).fetch_cost(request(talents=())))

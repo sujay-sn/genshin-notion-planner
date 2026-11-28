@@ -10,8 +10,14 @@ Methods used, checked against genshin.py 1.7.32 (the pinned version):
 * ``Client.get_genshin_detailed_characters(uid)``: ``character/list`` then
   ``character/detail`` for every owned ID. Two requests for the whole roster.
 * ``Client.get_character_details(id)``: calculator ``sync/avatar/detail``, one
-  request per character. Needs calculator sync turned on in HoYoLAB. Used only
-  for characters whose base talents can't be worked out from character detail.
+  request per character. Needs calculator sync turned on in HoYoLAB. Used for
+  characters whose base talents can't be worked out from character detail, and
+  for the talent group IDs the calculator needs.
+* ``Client.calculator()`` with ``set_character(id, current, target, element=)``
+  and ``add_talent(group_id, current, target)``, then ``calculate()``: the
+  calculator's ``v2/compute``, one request. ``with_current_talents`` isn't used
+  because it picks talents by position without skipping passives, and reads
+  current levels from the response instead of the request.
 
 Calls that would change account settings are avoided on purpose:
 ``get_genshin_notes`` must get ``autoauth=False`` (M4), and
@@ -29,10 +35,14 @@ from typing import Any, Protocol, TypeVar
 import aiohttp
 import genshin
 import pydantic
+from genshin.client.components.calculator.calculator import Calculator
 
 from gplanner.config import ConfigError, Settings
 from gplanner.models import (
+    TALENT_SLOTS,
     CharacterSnapshot,
+    CostRequest,
+    MaterialCost,
     RosterResult,
     Talents,
     WeaponSnapshot,
@@ -48,6 +58,9 @@ _BONUS_CONSTELLATIONS = (3, 5)
 _TALENT_BONUS = 3
 # Calculator retcode when sync is off (genshin.errors maps it to a plain message).
 _CALCULATOR_SYNC_OFF = -502002
+# The Traveler's two IDs. The calculator is told their element.
+TRAVELER_IDS = frozenset({10000005, 10000007})
+_ELEMENT_IDS = {name: key for key, name in genshin.models.CALCULATOR_ELEMENTS.items()}
 
 
 class HoyolabError(Exception):
@@ -84,6 +97,8 @@ class GenshinApi(Protocol):
     async def get_character_details(
         self, character: int, *, uid: int | None = None
     ) -> genshin.models.CalculatorCharacterDetails: ...
+
+    def calculator(self) -> Calculator: ...
 
 
 _RETRYABLE: tuple[type[BaseException], ...] = (
@@ -210,18 +225,14 @@ class HoyolabClient:
             characters.append(snapshot)
         return RosterResult(tuple(characters), tuple(warnings), tuple(notes))
 
-    async def fetch_base_talents(self, character_id: int) -> Talents:
-        """Talent levels from the calculator, which works on base levels.
-
-        The fallback for ``fetch_roster`` when character detail can't settle
-        base levels. The live test also uses it to check the bonus removal.
-        """
-
+    async def _calculator_details(
+        self, character_id: int
+    ) -> genshin.models.CalculatorCharacterDetails:
         async def request() -> genshin.models.CalculatorCharacterDetails:
             return await self._api.get_character_details(character_id, uid=self.uid)
 
         try:
-            details = await self._call("Calculator character details", request)
+            return await self._call("Calculator character details", request)
         except HoyolabError as exc:
             if exc.retcode == _CALCULATOR_SYNC_OFF:
                 raise HoyolabError(
@@ -230,29 +241,85 @@ class HoyolabClient:
                     retcode=exc.retcode,
                 ) from None
             raise
-        # Not genshin.py's upgradeable_talents: it always returns three and only
-        # looks for the sprint at index 2.
-        active = [t.level for t in details.talents if t.type != "passive"]
-        talents = _talents_from_levels(active)
-        if talents is None:
-            raise HoyolabError(
-                f"Calculator character details: expected 3 or 4 non-passive talents, "
-                f"got {len(active)}"
-            )
-        return talents
+
+    async def fetch_base_talents(self, character_id: int) -> Talents:
+        """Talent levels from the calculator, which works on base levels.
+
+        The fallback for ``fetch_roster`` when character detail can't settle
+        base levels. The live test also uses it to check the bonus removal.
+        """
+        slots = _talent_slots(await self._calculator_details(character_id))
+        return Talents(
+            normal=slots["normal"].level, skill=slots["skill"].level, burst=slots["burst"].level
+        )
+
+    async def fetch_cost(self, request: CostRequest) -> tuple[MaterialCost, ...]:
+        """Materials to take one character from current to target levels.
+
+        Covers character level and talents. The talent group IDs come from the
+        calculator's character details, one extra request made only when a
+        talent is being raised. Current levels come from the request, not from
+        that response, so the request alone settles the answer and can be cached.
+        """
+        if request.is_empty:
+            return ()
+        calculator = self._api.calculator()
+        element = None
+        if request.hoyo_id in TRAVELER_IDS and request.element:
+            element = _ELEMENT_IDS.get(request.element)
+        calculator.set_character(
+            request.hoyo_id, request.level_current, request.level_target, element=element
+        )
+        if request.talents:
+            slots = _talent_slots(await self._calculator_details(request.hoyo_id))
+            for step in request.talents:
+                calculator.add_talent(slots[step.slot].group_id, step.current, step.target)
+        result = await self._call("Calculator", calculator.calculate)
+        return total_costs(result)
 
 
-def _talents_from_levels(levels: Sequence[int]) -> Talents | None:
-    """Normal attack, skill and burst from the levels of a character's active talents.
+def _talent_slots(
+    details: genshin.models.CalculatorCharacterDetails,
+) -> dict[str, genshin.models.CalculatorTalent]:
+    """Normal attack, skill and burst from the calculator's talent list.
+
+    Not genshin.py's upgradeable_talents: it always returns three and only
+    looks for the sprint at index 2. Passives are dropped first here.
+    """
+    active = [t for t in details.talents if t.type != "passive"]
+    picked = _talents_from_levels(active)
+    if picked is None:
+        raise HoyolabError(
+            f"Calculator character details: expected 3 or 4 non-passive talents, got {len(active)}"
+        )
+    return dict(zip(TALENT_SLOTS, picked, strict=True))
+
+
+def total_costs(result: genshin.models.CalculatorResult) -> tuple[MaterialCost, ...]:
+    """Level and talent materials summed by item, in the calculator's order.
+
+    Weapon and artifact costs are left out: nothing asks for them.
+    """
+    consumables = [*result.character, *(m for t in result.talents for m in t.materials)]
+    totals: dict[int, MaterialCost] = {}
+    for item in consumables:
+        previous = totals.get(item.id)
+        quantity = item.amount + (previous.quantity if previous else 0)
+        totals[item.id] = MaterialCost(item_id=item.id, name=item.name, quantity=quantity)
+    return tuple(cost for cost in totals.values() if cost.quantity > 0)
+
+
+def _talents_from_levels(talents: Sequence[T]) -> tuple[T, T, T] | None:
+    """Normal attack, skill and burst from a character's active talents, in order.
 
     Most characters have three. A few (alternate sprint, like Kamisato Ayaka or
     Mona) have a fourth that sits before the burst, so the burst is always the
     last one. The live test prints the four-talent characters so this ordering
     can be confirmed. Any other count returns None.
     """
-    if len(levels) not in (3, 4):
+    if len(talents) not in (3, 4):
         return None
-    return Talents(normal=levels[0], skill=levels[1], burst=levels[-1])
+    return talents[0], talents[1], talents[-1]
 
 
 def _most_specific(matched: dict[str, str]) -> list[str]:

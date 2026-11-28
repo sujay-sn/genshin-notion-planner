@@ -1,0 +1,20 @@
+{
+ "_comment": "Synthetic: the shape of the calculator's v2/compute data, with made-up IDs and names. genshin.py's CalculatorResult parses it.",
+ "avatar_consume": [
+  {"id": 90100001, "name": "Fixture Coin", "icon": "https://example.invalid/i.png", "level": 3, "num": 100000, "lack_num": 0, "wiki_url": ""},
+  {"id": 90100002, "name": "Fixture Specialty", "icon": "https://example.invalid/i.png", "level": 1, "num": 46, "lack_num": 0, "wiki_url": ""},
+  {"id": 90100003, "name": "Fixture Drop I", "icon": "https://example.invalid/i.png", "level": 1, "num": 18, "lack_num": 0, "wiki_url": ""}
+ ],
+ "weapon_consume": [],
+ "skills_consume": [
+  {
+   "skill_info": {"id": 4132, "level_current": 6, "level_target": 9},
+   "consume_list": [
+    {"id": 90100001, "name": "Fixture Coin", "icon": "https://example.invalid/i.png", "level": 3, "num": 250000, "lack_num": 0, "wiki_url": ""},
+    {"id": 90100003, "name": "Fixture Drop I", "icon": "https://example.invalid/i.png", "level": 1, "num": 6, "lack_num": 0, "wiki_url": ""},
+    {"id": 90100004, "name": "Teachings of Fixture", "icon": "https://example.invalid/i.png", "level": 2, "num": 0, "lack_num": 0, "wiki_url": ""}
+   ]
+  }
+ ],
+ "reliquary_consume": []
+}
