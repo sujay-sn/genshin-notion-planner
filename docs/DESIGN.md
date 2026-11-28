@@ -117,7 +117,7 @@ What the M3 data showed (fetched 28 Nov 2026):
 - **Region only for older regions.** `area_label_list` holds one nation ID for Mondstadt through Sumeru specialties, and is empty from Fontaine on. A category counts as a region only when it lists exactly one.
 - **Route links in Chinese, with tracking.** Route share links mostly come with `lang=zh-cn` and `utm_*` parameters. The loader rewrites them to `lang=en-us` and drops the `utm_*` ones (question 5).
 
-**Optional, only if the embed can't show you logged in:** `sg-public-api.hoyolab.com/.../v1/map/get_game_exploration_rate` returns exploration by nation and area. It needs cookies, the UID and `region=os_asia`.
+**Optional, since the embed doesn't show you logged in (question 1):** `sg-public-api.hoyolab.com/.../v1/map/get_game_exploration_rate` returns exploration by nation and area. It needs cookies, the UID and `region=os_asia`.
 
 **Deliberately not used:** `point/list`, `point_group`, and the other pin and UI endpoints. The embed already shows them.
 
@@ -422,7 +422,7 @@ Windows Task Scheduler triggers on local time, not UTC. A fixed 3:05 PM trigger 
 
 ## 15. Open questions
 
-1. **Embed login.** Does the embedded map show you logged in, in the Notion desktop app and on mobile? If not, exploration comes from the optional API call instead. Partly answered on 28 Nov 2026: the map page sends no `X-Frame-Options` or CSP `frame-ancestors` header, so Notion is allowed to embed it. Whether you show as logged in depends on how each Notion app treats HoYoLAB's cookies inside an embed, so it still needs a look on the desktop app and on mobile. The embed approach doesn't depend on the answer. It only decides whether the exploration call (section 4.2) gets added later.
+1. ~~**Embed login.**~~ Resolved on 28 Nov 2026: no. The map page sends no `X-Frame-Options` or CSP `frame-ancestors` header, so Notion can embed it, and the embed works. But on the first live daily page, the embedded map didn't show you logged in. So the embed shows the public map only: pins and routes, without your exploration or marked pins. Exploration by region, if it's wanted, comes from the optional `get_game_exploration_rate` call (section 4.2, and "Later" in section 17). That call needs the cookie check in question 6 first.
 2. ~~**Embed size from the API.**~~ Resolved on 28 Nov 2026 from Notion's API reference and the notion-client 3.1.0 source. The API can create pages from a template: `pages.create` takes `template` (`{"type": "default"}` or `{"type": "template_id", ...}`) under a data source, and `data_sources.list_templates` lists them. It doesn't fit here, though:
    - The template is applied asynchronously after the request returns, and the page comes back blank at first.
    - `children` can't be sent in the same request.
