@@ -17,6 +17,14 @@ from gplanner.hoyolab.client import HoyolabAuthError, HoyolabClient, HoyolabErro
 from gplanner.hoyolab.map import MapApi, MapError, MapResult, load_map
 from gplanner.models import BuildTarget, CharacterSnapshot, Material, MaterialCost, RosterResult
 from gplanner.notion.client import NotionError, make_client
+from gplanner.notion.daily import (
+    DailyPlan,
+    apply_daily,
+    fetch_blocks,
+    find_daily_pages,
+    plan_daily,
+    read_farm,
+)
 from gplanner.notion.needs import (
     MaterialsPlan,
     NeedRow,
@@ -31,6 +39,7 @@ from gplanner.notion.needs import (
 from gplanner.notion.repo import RosterPlan, apply_plan, fetch_pages, plan_roster
 from gplanner.notion.schema import (
     CHARACTERS,
+    DAILY,
     MATERIALS,
     NEEDS,
     check_workspace,
@@ -38,6 +47,7 @@ from gplanner.notion.schema import (
     require_schema,
 )
 from gplanner.planner import classify
+from gplanner.planner.daily import DailyPage, build_daily
 from gplanner.planner.needs import cost_request
 
 EXIT_OK = 0
@@ -380,6 +390,124 @@ def cmd_sync_needs(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+# daily
+
+
+@dataclass
+class DailyRun:
+    page: DailyPage
+    plan: DailyPlan
+    map_line: str
+    warnings: list[str]
+    cookies_expired: bool
+
+
+async def _daily(settings: Settings, *, dry_run: bool) -> DailyRun:
+    clock = Clock(settings)
+    now = clock.now_utc()
+    notion = make_client(settings)
+    try:
+        characters_ds = await require_schema(notion, CHARACTERS, settings.notion_ds_characters)
+        materials_ds = await require_schema(notion, MATERIALS, settings.notion_ds_materials)
+        needs_ds = await require_schema(notion, NEEDS, settings.notion_ds_needs)
+        daily_ds = await require_schema(notion, DAILY, settings.notion_ds_daily)
+
+        # The page gets written even when HoYoLAB or the map fail (DESIGN.md section 11).
+        page_warnings: list[str] = []
+        notes = None
+        cookies_expired = False
+        hoyolab = HoyolabClient.from_settings(settings)
+        try:
+            notes = await hoyolab.fetch_notes()
+        except HoyolabAuthError as exc:
+            cookies_expired = True
+            page_warnings.append(str(exc))
+        except HoyolabError as exc:
+            page_warnings.append(str(exc))
+
+        async with MapApi() as fetch:
+            map_result = await load_map(fetch, hoyomap.default_cache_dir())
+        if map_result.source not in ("fetched", "cached"):
+            page_warnings.extend(map_result.warnings)
+
+        characters, materials, needs = read_farm(
+            await fetch_all(notion, characters_ds, "Characters"),
+            await fetch_all(notion, materials_ds, "Materials"),
+            await fetch_all(notion, needs_ds, "Needs"),
+        )
+        page = build_daily(
+            clock,
+            now,
+            notes=notes,
+            materials=materials,
+            characters=characters,
+            needs=needs,
+            warnings=page_warnings,
+            map_block_id=settings.notion_map_block_id,
+        )
+        pages = await fetch_all(notion, daily_ds, "Daily Log")
+        matches = find_daily_pages(pages, page)
+        blocks = await fetch_blocks(notion, matches[0]["id"]) if len(matches) == 1 else None
+        plan = plan_daily(
+            page,
+            pages,
+            blocks,
+            clock=clock,
+            synced_at=now.isoformat(timespec="seconds"),
+            map_block_id=settings.notion_map_block_id,
+        )
+        if not dry_run:
+            await apply_daily(notion, daily_ds, plan, sleep=pace_writes)
+        return DailyRun(
+            page=page,
+            plan=plan,
+            map_line=_map_line(map_result),
+            warnings=[*page.warnings, *plan.warnings],
+            cookies_expired=cookies_expired,
+        )
+    finally:
+        await notion.aclose()
+
+
+def format_daily_run(run: DailyRun, *, dry_run: bool) -> str:
+    page, plan = run.page, run.plan
+    lines = [f"Server day: {page.title}.", run.map_line, f"Farm list: {len(page.farm)} items."]
+    lines.extend(f"  {block.text}" for block in page.blocks if block.kind == "to_do")
+    if plan.skipped:
+        lines.append(f"Daily page {page.title}: skipped.")
+    elif plan.page_id is None:
+        lines.append(f"Daily page {page.title}: {'to create' if dry_run else 'created'}.")
+    elif not plan.writes:
+        lines.append(f"Daily page {page.title}: unchanged.")
+    else:
+        parts = []
+        if plan.changes:
+            parts.append(_changes(plan.changes))
+        body = plan.body
+        if body.updates:
+            parts.append(f"{len(body.updates)} blocks edited")
+        if body.insert:
+            parts.append(f"body rewritten ({len(body.insert)} blocks, {len(body.trash)} trashed)")
+        verb = "to update" if dry_run else "updated"
+        lines.append(f"Daily page {page.title} {verb}: {'; '.join(parts)}.")
+    return "\n".join(line for line in lines if line)
+
+
+def cmd_daily(args: argparse.Namespace) -> int:
+    try:
+        settings = Settings.load()
+        run = asyncio.run(_daily(settings, dry_run=args.dry_run))
+    except (ConfigError, NotionError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_FAILED
+
+    print(format_daily_run(run, dry_run=args.dry_run))
+    if args.dry_run:
+        print("Dry run: nothing was written to Notion.")
+    _report(run.warnings, "warning")
+    return EXIT_FAILED if run.cookies_expired else EXIT_OK
+
+
 # refresh-map
 
 
@@ -444,6 +572,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="Print what would change and write nothing to Notion.",
     )
     needs.set_defaults(func=cmd_sync_needs)
+
+    daily = commands.add_parser(
+        "daily", help="Create or update today's Daily Log page: resin, checklist, farm list, map."
+    )
+    daily.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Print what would change and write nothing to Notion.",
+    )
+    daily.set_defaults(func=cmd_daily)
 
     refresh = commands.add_parser(
         "refresh-map", help="Fetch the interactive map's data if its version changed."

@@ -25,6 +25,7 @@ def test_values_are_read_and_blank_means_unset() -> None:
             "RESET_HOUR": " 3 ",
             "NOTION_TOKEN": "",
             "NOTION_DS_DAILY": "ds-id",
+            "NOTION_MAP_BLOCK_ID": "block-id",
         }
     )
     assert s.local_tz == "Europe/Berlin"
@@ -32,6 +33,7 @@ def test_values_are_read_and_blank_means_unset() -> None:
     assert s.reset_hour == 3
     assert s.notion_token is None
     assert s.notion_ds_daily == "ds-id"
+    assert s.notion_map_block_id == "block-id"
 
 
 @pytest.mark.parametrize(

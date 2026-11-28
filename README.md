@@ -2,9 +2,9 @@
 
 Keeps a Notion planner in sync with a Genshin Impact account: who you're building, what materials they still need, and what to farm today on the Asia server. Each daily page has the official Teyvat Interactive Map embedded, so where to go is one tap away.
 
-**Status:** M3 (roster, materials and needs synced into Notion). Start with [docs/DESIGN.md](docs/DESIGN.md).
+**Status:** M4 (daily page with farm list, checklist, warnings and the map). Start with [docs/DESIGN.md](docs/DESIGN.md).
 
-Commands: `gplanner init-notion`, `sync-roster`, `refresh-map`, `sync-needs`. Each takes `--dry-run`.
+Commands: `gplanner init-notion`, `sync-roster`, `refresh-map`, `sync-needs`, `daily`. Each takes `--dry-run`.
 
 ## Development
 

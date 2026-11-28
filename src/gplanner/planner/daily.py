@@ -60,6 +60,7 @@ class DailyPage:
     weekly_discounts_left: int | None
     blocks: tuple[PageBlock, ...]
     farm: tuple[FarmItem, ...]
+    warnings: tuple[str, ...] = ()
 
 
 def _priority_key(character: FarmCharacter) -> tuple[bool, int, str]:
@@ -264,4 +265,5 @@ def build_daily(
         weekly_discounts_left=notes.weekly_discounts_left if notes else None,
         blocks=tuple(blocks),
         farm=farm,
+        warnings=tuple(all_warnings),
     )
