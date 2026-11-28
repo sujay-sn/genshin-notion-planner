@@ -70,3 +70,26 @@ overrides:
   - names: [Brilliant Diamond Sliver, Brilliant Diamond Fragment, Brilliant Diamond Chunk, Brilliant Diamond Gemstone]
     type: Ascension gem
     source: Traveler only (shops and rewards)
+
+  # Common enemy drops
+  - names: [Fungal Spores, Luminescent Pollen, Crystalline Cyst Dust]
+    type: Common enemy drop
+    source: Fungi
+    region: Sumeru
+    farm_days: [Mon, Tue, Wed, Thu, Fri, Sat]
+    resin_cost: 0
+
+  # Normal boss drops
+  - names: [Quelled Creeper]
+    type: Boss drop
+    source: Dendro Hypostasis
+    region: Sumeru
+    farm_days: [Mon, Tue, Wed, Thu, Fri, Sat]
+    resin_cost: 40
+
+  # Weekly boss drops. 30 resin for the first three weekly bosses each week, 60 after.
+  - names: [Puppet Strings]
+    type: Weekly boss drop
+    source: Everlasting Lord of Arcane Wisdom
+    farm_days: [Mon, Tue, Wed, Thu, Fri, Sat]
+    resin_cost: 60
