@@ -184,3 +184,40 @@ def test_now_utc_without_an_argument_is_aware_utc(clock: Clock) -> None:
 def test_now_utc_rejects_naive(clock: Clock) -> None:
     with pytest.raises(ValueError):
         clock.now_utc(datetime(2026, 11, 28, 20, 5))  # noqa: DTZ001
+
+
+# Daily page helpers
+
+
+def test_day_names_are_english() -> None:
+    from gplanner.clock import day_title, weekday_name, weekday_short
+
+    day = date(2026, 11, 26)
+    assert (weekday_name(day), weekday_short(day), day_title(day)) == (
+        "Thursday",
+        "Thu",
+        "Thu 26 Nov",
+    )
+
+
+def test_in_seconds_rounds_to_the_minute(clock: Clock) -> None:
+    now = utc(2026, 11, 28, 20, 5, 10)
+    assert clock.in_seconds(3600, now) == utc(2026, 11, 28, 21, 5)
+    # A run 15 seconds later lands on the same minute.
+    assert clock.in_seconds(3585, utc(2026, 11, 28, 20, 5, 25)) == utc(2026, 11, 28, 21, 5)
+    assert clock.in_seconds(3600 + 40, now) == utc(2026, 11, 28, 21, 6)
+
+
+def test_parse_notion_dates(clock: Clock) -> None:
+    assert clock.parse("2026-11-28T15:00:00.000-05:00") == utc(2026, 11, 28, 20)
+    # A bare date is local midnight.
+    assert clock.parse("2026-11-28") == utc(2026, 11, 28, 5)
+    assert clock.parse("2026-07-01") == utc(2026, 7, 1, 4)
+
+
+def test_display_time_adds_the_day_only_when_it_differs(clock: Clock) -> None:
+    now = utc(2026, 11, 28, 20, 5)  # Sat 3:05 PM EST
+    assert clock.display_time(utc(2026, 11, 28, 23, 40), now) == "6:40 PM"
+    assert clock.display_time(utc(2026, 11, 29, 14, 0), now) == "Sun 9:00 AM"
+    assert clock.display_time(utc(2026, 11, 28, 17, 0), now) == "12:00 PM"
+    assert clock.display_time(utc(2026, 11, 29, 5, 0), now) == "Sun 12:00 AM"
