@@ -76,3 +76,118 @@ class RosterResult:
     characters: tuple[CharacterSnapshot, ...]
     warnings: tuple[str, ...] = ()
     notes: tuple[str, ...] = ()
+
+
+# Needs (M3)
+
+TALENT_SLOTS: tuple[str, ...] = ("normal", "skill", "burst")
+
+
+@dataclass(frozen=True)
+class TalentTargets:
+    """Target base talent levels. None means no target for that talent."""
+
+    normal: int | None = None
+    skill: int | None = None
+    burst: int | None = None
+
+
+@dataclass(frozen=True)
+class BuildTarget:
+    """A character marked Building in Notion, with current levels and your targets."""
+
+    page_id: str
+    hoyo_id: int
+    name: str
+    element: str | None
+    priority: int | None
+    level: int
+    ascended_at_cap: bool
+    talents: Talents | None
+    target_level: int | None
+    target_talents: TalentTargets
+
+
+@dataclass(frozen=True)
+class TalentStep:
+    slot: str  # one of TALENT_SLOTS
+    current: int
+    target: int
+
+
+@dataclass(frozen=True)
+class CostRequest:
+    """Everything the calculator is asked for one character.
+
+    Fully determines the answer, so it doubles as the calculator cache key.
+    """
+
+    hoyo_id: int
+    element: str | None
+    level_current: int
+    level_target: int
+    talents: tuple[TalentStep, ...] = ()
+
+    @property
+    def is_empty(self) -> bool:
+        return self.level_target <= self.level_current and not self.talents
+
+
+@dataclass(frozen=True)
+class MaterialCost:
+    """One material from the calculator, summed over level and talents."""
+
+    item_id: int
+    name: str
+    quantity: int
+
+
+@dataclass(frozen=True)
+class MapLabel:
+    """One interactive map category from the label tree."""
+
+    id: int
+    name: str
+    group: str  # top-level category, e.g. "Local Specialties" or "Enemies"
+    item_id: int  # game item ID, 0 when the map doesn't link one
+    point_count: int
+    route_url: str | None  # first harvest route share link, if any
+    region: str | None  # nation name when the map ties the category to exactly one
+
+
+@dataclass(frozen=True)
+class MapData:
+    """The parts of the map's static data the planner uses (DESIGN.md section 4.2)."""
+
+    version: str
+    labels: dict[int, MapLabel]
+    # Character HoYo ID -> label IDs (specialty, enemies, boss) from game_item.
+    character_labels: dict[int, tuple[int, ...]]
+
+    def label_for_item(self, item_id: int) -> MapLabel | None:
+        for label in self.labels.values():
+            if label.item_id == item_id:
+                return label
+        return None
+
+
+@dataclass(frozen=True)
+class Material:
+    """A classified material: one Materials row's script-owned values (DESIGN.md section 5)."""
+
+    item_id: int
+    name: str
+    type: str
+    source: str = ""
+    region: str | None = None
+    farm_days: tuple[str, ...] = ()
+    resin_cost: int | None = None
+    spawn_points: int | None = None
+    map_link: str | None = None
+
+    @property
+    def classified(self) -> bool:
+        return self.type != UNCLASSIFIED
+
+
+UNCLASSIFIED = "Unclassified"

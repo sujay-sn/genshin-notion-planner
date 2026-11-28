@@ -1,0 +1,193 @@
+"""Material classification (DESIGN.md section 5). No network."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from gplanner.hoyolab.map import parse_map_data
+from gplanner.models import UNCLASSIFIED, MaterialCost
+from gplanner.planner.classify import (
+    DAYS,
+    DataFileError,
+    DomainSchedule,
+    Overrides,
+    classify,
+    classify_all,
+    load_domain_schedule,
+    load_overrides,
+    map_hint,
+    parse_domain_schedule,
+    parse_overrides,
+)
+
+ROOT = Path(__file__).parent.parent
+MAP = Path(__file__).parent / "fixtures" / "map"
+
+
+def map_data():
+    raw = {
+        name: json.loads((MAP / f"{name}.json").read_text(encoding="utf-8"))
+        for name in ("label_tree", "game_item", "areas")
+    }
+    return parse_map_data("f" * 32, raw)
+
+
+SCHEDULE = parse_domain_schedule(
+    {
+        "talent_books": [
+            {
+                "family": "Freedom",
+                "region": "Mondstadt",
+                "domain": "Forsaken Rift",
+                "days": ["Mon", "Thu"],
+            }
+        ],
+        "weapon_materials": [
+            {
+                "family": "Fixture Tiles",
+                "region": "Mondstadt",
+                "domain": "Cecilia Garden",
+                "days": ["Wed", "Sat"],
+                "names": ["Fixture Tile I", "Fixture Tile II"],
+            }
+        ],
+    }
+)
+OVERRIDES = parse_overrides(
+    {
+        "overrides": [
+            {
+                "names": ["Mora"],
+                "type": "Mora",
+                "source": "Ley Line",
+                "farm_days": ["Mon"],
+                "resin_cost": 20,
+            },
+            # Also listed in the schedule and the map: those win.
+            {"names": ["Guide to Freedom", "Glaze Lily"], "type": "Wrong"},
+        ]
+    }
+)
+
+
+def cost(item_id: int, name: str, quantity: int = 1) -> MaterialCost:
+    return MaterialCost(item_id, name, quantity)
+
+
+def test_talent_book_tiers_come_from_the_schedule() -> None:
+    for name in ("Teachings of Freedom", "guide to  freedom", "Philosophies of Freedom"):
+        material = classify(cost(90000001, name), SCHEDULE, map_data(), OVERRIDES)
+        assert material.type == "Talent book"
+        assert material.source == "Forsaken Rift"
+        assert material.region == "Mondstadt"
+        assert material.farm_days == ("Mon", "Thu", "Sun")
+        assert material.resin_cost == 20
+
+
+def test_weapon_material_names_are_listed() -> None:
+    material = classify(cost(90000002, "Fixture Tile II"), SCHEDULE, None, Overrides())
+    assert material.type == "Weapon material"
+    assert material.farm_days == ("Wed", "Sat", "Sun")
+
+
+def test_local_specialty_comes_from_the_map_by_item_id() -> None:
+    material = classify(cost(100030, "Glaze Lily"), SCHEDULE, map_data(), OVERRIDES)
+    assert material.type == "Local specialty"
+    assert material.source == "Map: Glaze Lily"
+    assert material.region == "Liyue"
+    assert material.farm_days == DAYS
+    assert material.spawn_points == 50
+    assert material.map_link and "share_type=path" in material.map_link
+
+
+def test_without_map_data_a_specialty_falls_through() -> None:
+    material = classify(cost(100030, "Glaze Lily"), SCHEDULE, None, OVERRIDES)
+    assert material.type == "Wrong"  # the override is next in line
+
+
+def test_override_then_unclassified() -> None:
+    mora = classify(cost(202, "Mora"), SCHEDULE, map_data(), OVERRIDES)
+    assert (mora.type, mora.source, mora.resin_cost) == ("Mora", "Ley Line", 20)
+    assert mora.farm_days == ("Mon", "Sun")
+
+    slime = classify(cost(90000003, "Fixture Condensate"), SCHEDULE, map_data(), OVERRIDES)
+    assert slime.type == UNCLASSIFIED
+    assert not slime.classified
+    assert slime.farm_days == ()
+
+
+def test_classify_all_keeps_one_per_item() -> None:
+    costs = [cost(202, "Mora", 10), cost(202, "Mora", 5), cost(100030, "Glaze Lily")]
+    materials = classify_all(costs, SCHEDULE, map_data(), OVERRIDES)
+    assert sorted(materials) == [202, 100030]
+
+
+def test_map_hint_lists_the_characters_enemy_categories() -> None:
+    hint = map_hint(map_data(), [10000126])
+    assert hint == "Fatui Oprichniki, Lord of the Hidden Depths: Whisperer of Nightmares"
+    assert map_hint(None, [10000126]) == ""
+    assert map_hint(map_data(), [1]) == ""
+
+
+@pytest.mark.parametrize(
+    ("raw", "message"),
+    [
+        (
+            {"talent_books": [{"family": "X", "region": "R", "domain": "D", "days": ["Monday"]}]},
+            "unknown days",
+        ),
+        (
+            {"talent_books": [{"family": "X", "region": "R", "domain": "D", "days": []}]},
+            "non-empty list",
+        ),
+        ({"talent_books": [{"family": "X", "domain": "D", "days": ["Mon"]}]}, "region"),
+        (
+            {
+                "talent_books": [
+                    {"family": "X", "region": "R", "domain": "D", "days": ["Mon"]},
+                    {"family": "X", "region": "R", "domain": "D", "days": ["Tue"]},
+                ]
+            },
+            "also in",
+        ),
+        (
+            {"weapon_materials": [{"family": "X", "region": "R", "domain": "D", "days": ["Mon"]}]},
+            "names",
+        ),
+    ],
+)
+def test_schedule_errors_name_the_entry(raw: dict, message: str) -> None:
+    with pytest.raises(DataFileError, match=message):
+        parse_domain_schedule(raw)
+
+
+@pytest.mark.parametrize(
+    ("raw", "message"),
+    [
+        ({"overrides": [{"names": [], "type": "T"}]}, "names"),
+        ({"overrides": [{"names": ["A"]}]}, "type"),
+        ({"overrides": [{"names": ["A"], "type": "T", "resin_cost": -1}]}, "resin_cost"),
+        ({"overrides": [{"names": ["A"], "type": "T"}, {"names": ["a"], "type": "U"}]}, "also in"),
+    ],
+)
+def test_override_errors_name_the_entry(raw: dict, message: str) -> None:
+    with pytest.raises(DataFileError, match=message):
+        parse_overrides(raw)
+
+
+def test_repo_data_files_load() -> None:
+    schedule = load_domain_schedule(ROOT / "data" / "domain_schedule.yaml")
+    overrides = load_overrides(ROOT / "data" / "material_overrides.yaml")
+    assert isinstance(schedule, DomainSchedule) and schedule.families
+    assert all("Sun" in family.days for family in schedule.families)
+    assert overrides.find("Hero's Wit") is not None
+
+
+def test_bad_yaml_is_a_data_file_error(tmp_path: Path) -> None:
+    path = tmp_path / "domain_schedule.yaml"
+    path.write_text("talent_books: [unclosed", encoding="utf-8")
+    with pytest.raises(DataFileError, match="domain_schedule.yaml"):
+        load_domain_schedule(path)

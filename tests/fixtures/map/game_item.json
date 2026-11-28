@@ -1,0 +1,20 @@
+{
+ "avatar": {
+  "list": [
+   {
+    "item_id": 10000126,
+    "name": "Zibai",
+    "labels": [
+     38,
+     739,
+     769
+    ],
+    "level": 5,
+    "attr": 3
+   }
+  ]
+ },
+ "weapon": {
+  "list": []
+ }
+}

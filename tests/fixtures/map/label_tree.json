@@ -1,0 +1,252 @@
+{
+ "tree": [
+  {
+   "id": 10,
+   "name": "Local Specialties",
+   "parent_id": 0,
+   "depth": 1,
+   "node_type": 1,
+   "children": [
+    {
+     "id": 29,
+     "name": "Valberry",
+     "parent_id": 10,
+     "depth": 2,
+     "node_type": 2,
+     "children": [],
+     "area_page_label": [
+      1
+     ],
+     "is_all_area": false,
+     "area_label_list": [
+      1
+     ],
+     "recommend_route_list": [
+      {
+       "id": 142,
+       "name": "route",
+       "tag": false,
+       "url": "https://act.hoyolab.com/ys/app/interactive-map/index.html?lang=zh-cn#/map/2?share_id=fixture-route-29&share_type=path",
+       "lang": "",
+       "main_label_id": 29,
+       "point_cnt_without_trans": 19,
+       "path_name": "Valberry Harvest Routes",
+       "content": "Valberry *19",
+       "path_id": "fixture-path-29",
+       "sort": 0,
+       "account_uid": "hidden"
+      }
+     ],
+     "point_count": 26,
+     "item_id": 100022,
+     "rec_refresh_hour": 0
+    },
+    {
+     "id": 38,
+     "name": "Glaze Lily",
+     "parent_id": 10,
+     "depth": 2,
+     "node_type": 2,
+     "children": [],
+     "area_page_label": [
+      3
+     ],
+     "is_all_area": false,
+     "area_label_list": [
+      2
+     ],
+     "recommend_route_list": [
+      {
+       "id": 479,
+       "name": "route",
+       "tag": false,
+       "url": "https://act.hoyolab.com/ys/app/interactive-map/index.html?lang=zh-cn#/map/2?share_id=fixture-route-38&share_type=path",
+       "lang": "",
+       "main_label_id": 38,
+       "point_cnt_without_trans": 38,
+       "path_name": "Glaze Lily Harvest Routes",
+       "content": "Glaze Lily * 41",
+       "path_id": "fixture-path-38",
+       "sort": 0,
+       "account_uid": "hidden"
+      }
+     ],
+     "point_count": 50,
+     "item_id": 100030,
+     "rec_refresh_hour": 0
+    },
+    {
+     "id": 185,
+     "name": "Sea Ganoderma",
+     "parent_id": 10,
+     "depth": 2,
+     "node_type": 2,
+     "children": [],
+     "area_page_label": [],
+     "is_all_area": false,
+     "area_label_list": [
+      3,
+      5,
+      3,
+      5
+     ],
+     "recommend_route_list": [
+      {
+       "id": 477,
+       "name": "route",
+       "tag": false,
+       "url": "https://act.hoyolab.com/ys/app/interactive-map/index.html?lang=zh-cn#/map/2?share_id=fixture-route-185&share_type=path",
+       "lang": "",
+       "main_label_id": 185,
+       "point_cnt_without_trans": 118,
+       "path_name": "Sea Ganoderma Harvest Routes",
+       "content": "Sea Ganoderma * 118",
+       "path_id": "fixture-path-185",
+       "sort": 0,
+       "account_uid": "hidden"
+      }
+     ],
+     "point_count": 161,
+     "item_id": 101206,
+     "rec_refresh_hour": 0
+    },
+    {
+     "id": 545,
+     "name": "Lumitoile",
+     "parent_id": 10,
+     "depth": 2,
+     "node_type": 2,
+     "children": [],
+     "area_page_label": [],
+     "is_all_area": false,
+     "area_label_list": [],
+     "recommend_route_list": [
+      {
+       "id": 368,
+       "name": "route",
+       "tag": false,
+       "url": "https://act.hoyolab.com/ys/app/interactive-map/index.html?lang=zh-cn#/map/2?share_id=fixture-route-545&share_type=path",
+       "lang": "",
+       "main_label_id": 545,
+       "point_cnt_without_trans": 77,
+       "path_name": "Lumitoile Harvest Routes",
+       "content": "Lumitoile* 79",
+       "path_id": "fixture-path-545",
+       "sort": 0,
+       "account_uid": "hidden"
+      }
+     ],
+     "point_count": 79,
+     "item_id": 101237,
+     "rec_refresh_hour": 0
+    },
+    {
+     "id": 566,
+     "name": "Clearwater Jade",
+     "parent_id": 10,
+     "depth": 2,
+     "node_type": 2,
+     "children": [],
+     "area_page_label": [],
+     "is_all_area": false,
+     "area_label_list": [],
+     "recommend_route_list": [],
+     "point_count": 67,
+     "item_id": 101241,
+     "rec_refresh_hour": 0
+    }
+   ],
+   "area_page_label": [],
+   "is_all_area": false,
+   "area_label_list": [],
+   "recommend_route_list": [],
+   "point_count": 0,
+   "item_id": 0,
+   "rec_refresh_hour": 72
+  },
+  {
+   "id": 50,
+   "name": "Enemies",
+   "parent_id": 0,
+   "depth": 1,
+   "node_type": 1,
+   "children": [
+    {
+     "id": 59,
+     "name": "Slime",
+     "parent_id": 50,
+     "depth": 2,
+     "node_type": 2,
+     "children": [],
+     "area_page_label": [],
+     "is_all_area": true,
+     "area_label_list": [
+      5,
+      6,
+      5,
+      6
+     ],
+     "recommend_route_list": [],
+     "point_count": 1866,
+     "item_id": 0,
+     "rec_refresh_hour": 0
+    },
+    {
+     "id": 739,
+     "name": "Fatui Oprichniki",
+     "parent_id": 50,
+     "depth": 2,
+     "node_type": 2,
+     "children": [],
+     "area_page_label": [],
+     "is_all_area": false,
+     "area_label_list": [],
+     "recommend_route_list": [],
+     "point_count": 153,
+     "item_id": 0,
+     "rec_refresh_hour": 0
+    },
+    {
+     "id": 137,
+     "name": "Pyro Regisvine",
+     "parent_id": 50,
+     "depth": 2,
+     "node_type": 2,
+     "children": [],
+     "area_page_label": [],
+     "is_all_area": false,
+     "area_label_list": [
+      2,
+      2
+     ],
+     "recommend_route_list": [],
+     "point_count": 1,
+     "item_id": 0,
+     "rec_refresh_hour": 0
+    },
+    {
+     "id": 769,
+     "name": "Lord of the Hidden Depths: Whisperer of Nightmares",
+     "parent_id": 50,
+     "depth": 2,
+     "node_type": 2,
+     "children": [],
+     "area_page_label": [],
+     "is_all_area": false,
+     "area_label_list": [],
+     "recommend_route_list": [],
+     "point_count": 1,
+     "item_id": 0,
+     "rec_refresh_hour": 0
+    }
+   ],
+   "area_page_label": [],
+   "is_all_area": false,
+   "area_label_list": [],
+   "recommend_route_list": [],
+   "point_count": 0,
+   "item_id": 0,
+   "rec_refresh_hour": 24
+  }
+ ]
+}

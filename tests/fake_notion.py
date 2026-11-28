@@ -120,7 +120,11 @@ class _DataSources:
     async def query(self, data_source_id: str, start_cursor: str | None = None) -> dict[str, Any]:
         self.fake.record("data_sources.query", {"data_source_id": data_source_id})
         self._source(data_source_id)
-        pages = [p for p in self.fake.pages_by_id.values() if p["data_source_id"] == data_source_id]
+        pages = [
+            p
+            for p in self.fake.pages_by_id.values()
+            if p["data_source_id"] == data_source_id and not p.get("in_trash")
+        ]
         return {"results": pages, "has_more": False, "next_cursor": None}
 
 
@@ -141,9 +145,22 @@ class _Pages:
         self.fake.write_props(page, properties)
         return {"object": "page", "id": page_id}
 
-    async def update(self, page_id: str, properties: dict[str, Any]) -> dict[str, Any]:
-        self.fake.record("pages.update", {"page_id": page_id, "properties": properties})
-        self.fake.write_props(self.fake.pages_by_id[page_id], properties)
+    async def update(
+        self,
+        page_id: str,
+        properties: dict[str, Any] | None = None,
+        in_trash: bool | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {"page_id": page_id}
+        if properties is not None:
+            payload["properties"] = properties
+        if in_trash is not None:
+            payload["in_trash"] = in_trash
+        self.fake.record("pages.update", payload)
+        page = self.fake.pages_by_id[page_id]
+        self.fake.write_props(page, properties or {})
+        if in_trash is not None:
+            page["in_trash"] = in_trash
         return {"object": "page", "id": page_id}
 
 

@@ -35,6 +35,8 @@ def encode(prop_type: str, value: Any) -> dict[str, Any]:
         return {"date": {"start": value} if value else None}
     if prop_type == "url":
         return {"url": value or None}
+    if prop_type == "relation":
+        return {"relation": [{"id": page_id} for page_id in value or ()]}
     raise ValueError(f"Can't write a {prop_type} property")
 
 
@@ -52,6 +54,8 @@ def decode(prop: dict[str, Any]) -> Any:
         return tuple(sorted(option["name"] for option in value or ()))
     if prop_type == "date":
         return value["start"] if value else None
+    if prop_type == "relation":
+        return tuple(sorted(bare_id(item["id"]) for item in value or ()))
     raise ValueError(f"Can't read a {prop_type} property")
 
 
@@ -65,7 +69,14 @@ def normalize(prop_type: str, value: Any) -> Any:
         return tuple(sorted(value or ()))
     if prop_type == "checkbox":
         return bool(value)
+    if prop_type == "relation":
+        return tuple(sorted(bare_id(page_id) for page_id in value or ()))
     return value
+
+
+def bare_id(page_id: str) -> str:
+    """Page IDs come with or without dashes. Compare them without."""
+    return page_id.replace("-", "")
 
 
 def page_values(page: dict[str, Any], names: Sequence[str]) -> dict[str, Any]:

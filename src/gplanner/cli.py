@@ -5,20 +5,47 @@ from __future__ import annotations
 import argparse
 import asyncio
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from typing import Any
 
 from gplanner.clock import Clock
 from gplanner.config import ConfigError, Settings, save_env_values
-from gplanner.hoyolab.client import HoyolabClient, HoyolabError
-from gplanner.models import CharacterSnapshot, RosterResult
+from gplanner.hoyolab import cost_cache
+from gplanner.hoyolab import map as hoyomap
+from gplanner.hoyolab.client import HoyolabAuthError, HoyolabClient, HoyolabError
+from gplanner.hoyolab.map import MapApi, MapError, MapResult, load_map
+from gplanner.models import BuildTarget, CharacterSnapshot, Material, MaterialCost, RosterResult
 from gplanner.notion.client import NotionError, make_client
+from gplanner.notion.needs import (
+    MaterialsPlan,
+    NeedRow,
+    NeedsPlan,
+    apply_needs_plan,
+    fetch_all,
+    material_items,
+    plan_materials,
+    plan_needs,
+    read_build_targets,
+)
 from gplanner.notion.repo import RosterPlan, apply_plan, fetch_pages, plan_roster
-from gplanner.notion.schema import CHARACTERS, check_workspace, init_workspace, require_schema
+from gplanner.notion.schema import (
+    CHARACTERS,
+    MATERIALS,
+    NEEDS,
+    check_workspace,
+    init_workspace,
+    require_schema,
+)
+from gplanner.planner import classify
+from gplanner.planner.needs import cost_request
 
 EXIT_OK = 0
 EXIT_FAILED = 1
 EXIT_USAGE = 2
+
+# The wait between Notion writes. Tests swap it for one that doesn't sleep.
+pace_writes = asyncio.sleep
 
 _COLUMNS = ("Name", "Element", "Weapon type", "Rarity", "Lv", "Asc", "C", "N/S/B", "Weapon")
 
@@ -97,7 +124,7 @@ async def _sync_roster(settings: Settings, *, dry_run: bool) -> tuple[RosterResu
         synced_at = Clock(settings).now_utc().isoformat(timespec="seconds")
         plan = plan_roster(roster.characters, pages, synced_at)
         if not dry_run:
-            await apply_plan(notion, ds_id, plan, sleep=asyncio.sleep)
+            await apply_plan(notion, ds_id, plan, sleep=pace_writes)
         return roster, plan
     finally:
         await notion.aclose()
@@ -158,6 +185,231 @@ def cmd_init_notion(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+# sync-needs
+
+
+@dataclass
+class NeedsRun:
+    materials: MaterialsPlan = field(default_factory=MaterialsPlan)
+    needs: NeedsPlan = field(default_factory=NeedsPlan)
+    map_line: str = ""
+    calculator_line: str = ""
+    notes: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+
+
+async def _costs(
+    settings: Settings, targets: Sequence[BuildTarget], run: NeedsRun
+) -> tuple[dict[str, tuple[MaterialCost, ...]], set[str]]:
+    """Each character's materials, from the cache when their request hasn't changed.
+
+    Returns costs by character page ID, and the page IDs whose request failed.
+    The HoYoLAB client is only built if the calculator is actually needed.
+    """
+    cache = cost_cache.CostCache(cost_cache.default_cache_dir())
+    hoyolab: HoyolabClient | None = None
+    costs: dict[str, tuple[MaterialCost, ...]] = {}
+    failed: set[str] = set()
+    asked = cached = at_target = 0
+    for target in targets:
+        plan = cost_request(target)
+        run.warnings.extend(plan.warnings)
+        request = plan.request
+        if request.is_empty:
+            at_target += 1
+            costs[target.page_id] = ()
+            run.notes.append(
+                f"{target.name}: no target above the current levels, so nothing is needed. "
+                "Set Target level or Target Normal/Skill/Burst in Characters."
+            )
+            continue
+        hit = cache.get(request)
+        if hit is not None:
+            cached += 1
+            costs[target.page_id] = hit
+            continue
+        if hoyolab is None:
+            hoyolab = HoyolabClient.from_settings(settings)
+        try:
+            result = await hoyolab.fetch_cost(request)
+        except HoyolabAuthError:
+            raise
+        except HoyolabError as exc:
+            run.warnings.append(
+                f"{target.name}: calculator failed ({exc}). Their Needs rows are left as they are."
+            )
+            failed.add(target.page_id)
+            continue
+        asked += 1
+        cache.put(request, result)
+        costs[target.page_id] = result
+    run.calculator_line = (
+        f"Calculator: {len(targets)} building, {asked} asked, {cached} unchanged since last "
+        f"time, {at_target} at target, {len(failed)} failed."
+    )
+    return costs, failed
+
+
+def _map_line(result: MapResult) -> str:
+    if result.data is None:
+        return "Map: no data."
+    return f"Map: version {result.data.version} ({result.source})."
+
+
+def _unclassified_warnings(
+    materials: Mapping[int, Material],
+    targets: Sequence[BuildTarget],
+    costs: Mapping[str, tuple[MaterialCost, ...]],
+    map_result: MapResult,
+) -> list[str]:
+    warnings = []
+    for material in materials.values():
+        if material.classified:
+            continue
+        users = [
+            t
+            for t in targets
+            if any(cost.item_id == material.item_id for cost in costs.get(t.page_id, ()))
+        ]
+        names = ", ".join(t.name for t in users)
+        line = (
+            f"Unclassified: {material.name} (item {material.item_id}), needed by {names}. "
+            "Add it to data/material_overrides.yaml."
+        )
+        hint = classify.map_hint(map_result.data, [t.hoyo_id for t in users])
+        if hint:
+            line += f" The map links {names} to: {hint}."
+        warnings.append(line)
+    return warnings
+
+
+async def _sync_needs(settings: Settings, *, dry_run: bool) -> NeedsRun:
+    run = NeedsRun()
+    # Bad data files stop the run before any request.
+    data_dir = classify.default_data_dir()
+    schedule = classify.load_domain_schedule(data_dir / "domain_schedule.yaml")
+    overrides = classify.load_overrides(data_dir / "material_overrides.yaml")
+    notion = make_client(settings)
+    try:
+        characters_ds = await require_schema(notion, CHARACTERS, settings.notion_ds_characters)
+        materials_ds = await require_schema(notion, MATERIALS, settings.notion_ds_materials)
+        needs_ds = await require_schema(notion, NEEDS, settings.notion_ds_needs)
+
+        pages = await fetch_all(notion, characters_ds, "Characters")
+        targets, warnings = read_build_targets(pages)
+        run.warnings.extend(warnings)
+        costs, failed = await _costs(settings, targets, run)
+
+        async with MapApi() as fetch:
+            map_result = await load_map(fetch, hoyomap.default_cache_dir())
+        run.map_line = _map_line(map_result)
+        run.warnings.extend(map_result.warnings)
+
+        all_costs = [cost for page_costs in costs.values() for cost in page_costs]
+        materials = classify.classify_all(all_costs, schedule, map_result.data, overrides)
+        run.warnings.extend(_unclassified_warnings(materials, targets, costs, map_result))
+
+        material_pages = await fetch_all(notion, materials_ds, "Materials")
+        needs_pages = await fetch_all(notion, needs_ds, "Needs")
+        run.materials = plan_materials(materials.values(), material_pages)
+        desired = {
+            target.page_id: [
+                NeedRow(target.page_id, target.name, cost.item_id, cost.name, cost.quantity)
+                for cost in costs[target.page_id]
+            ]
+            for target in targets
+            if target.page_id in costs
+        }
+        run.needs = plan_needs(desired, failed, needs_pages, material_items(material_pages))
+        run.warnings.extend(run.materials.warnings)
+        run.warnings.extend(run.needs.warnings)
+        if not dry_run:
+            await apply_needs_plan(
+                notion, materials_ds, needs_ds, run.materials, run.needs, sleep=pace_writes
+            )
+        return run
+    finally:
+        await notion.aclose()
+
+
+def _changes(changes: Mapping[str, tuple[Any, Any]]) -> str:
+    return ", ".join(f"{name} {_show(old)} -> {_show(new)}" for name, (old, new) in changes.items())
+
+
+def format_needs_run(run: NeedsRun, *, dry_run: bool) -> str:
+    lines = [run.calculator_line, run.map_line]
+    for write in run.materials.creates:
+        lines.append(f"+ material {write.name} ({write.changes['Type'][1]})")
+    for write in run.materials.updates:
+        lines.append(f"~ material {write.name}: {_changes(write.changes)}")
+    for need in run.needs.creates:
+        lines.append(f"+ need {need.key} x{need.changes['Quantity'][1]}")
+    for need in run.needs.updates:
+        lines.append(f"~ need {need.key}: {_changes(need.changes)}")
+    for removal in run.needs.removals:
+        lines.append(f"- need {removal.key} ({removal.reason})")
+    if dry_run:
+        create, update, remove = "to create", "to update", "to remove"
+    else:
+        create, update, remove = "created", "updated", "removed"
+    m, n = run.materials, run.needs
+    lines.append(
+        f"Materials: {len(m.creates)} {create}, {len(m.updates)} {update}, {m.unchanged} unchanged."
+    )
+    lines.append(
+        f"Needs: {len(n.creates)} {create}, {len(n.updates)} {update}, "
+        f"{len(n.removals)} {remove}, {n.unchanged} unchanged."
+    )
+    return "\n".join(line for line in lines if line)
+
+
+def cmd_sync_needs(args: argparse.Namespace) -> int:
+    try:
+        settings = Settings.load()
+        run = asyncio.run(_sync_needs(settings, dry_run=args.dry_run))
+    except (ConfigError, HoyolabError, NotionError, classify.DataFileError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_FAILED
+
+    print(format_needs_run(run, dry_run=args.dry_run))
+    if args.dry_run:
+        print("Dry run: nothing was written to Notion.")
+    for note in run.notes:
+        print(f"note: {note}")
+    _report(run.warnings, "warning")
+    return EXIT_OK
+
+
+# refresh-map
+
+
+async def _refresh_map(*, dry_run: bool) -> tuple[list[str], list[str]]:
+    cache_dir = hoyomap.default_cache_dir()
+    async with MapApi() as fetch:
+        if dry_run:
+            version = await hoyomap.current_version(fetch)
+            state = "already cached" if (cache_dir / version).is_dir() else "would be fetched"
+            return [f"Map: version {version}, {state}."], []
+        result = await load_map(fetch, cache_dir)
+    lines = [_map_line(result)]
+    if result.data is not None:
+        lines.append(f"{len(result.data.labels)} map categories.")
+    return lines, list(result.warnings)
+
+
+def cmd_refresh_map(args: argparse.Namespace) -> int:
+    try:
+        lines, warnings = asyncio.run(_refresh_map(dry_run=args.dry_run))
+    except MapError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_FAILED
+    print("\n".join(lines))
+    if args.dry_run:
+        print("Dry run: nothing was fetched or cached beyond the version check.")
+    _report(warnings, "warning")
+    return EXIT_OK
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="gplanner", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -181,6 +433,25 @@ def build_parser() -> argparse.ArgumentParser:
         "--dry-run", action="store_true", help="Print what would change and write nothing."
     )
     roster.set_defaults(func=cmd_sync_roster)
+
+    needs = commands.add_parser(
+        "sync-needs",
+        help="Work out what the characters you're building need, into Materials and Needs.",
+    )
+    needs.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Print what would change and write nothing to Notion.",
+    )
+    needs.set_defaults(func=cmd_sync_needs)
+
+    refresh = commands.add_parser(
+        "refresh-map", help="Fetch the interactive map's data if its version changed."
+    )
+    refresh.add_argument(
+        "--dry-run", action="store_true", help="Only check the map version. Fetch nothing else."
+    )
+    refresh.set_defaults(func=cmd_refresh_map)
     return parser
 
 
