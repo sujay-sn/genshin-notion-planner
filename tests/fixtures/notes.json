@@ -1,0 +1,40 @@
+{
+  "current_resin": 120,
+  "max_resin": 200,
+  "resin_recovery_time": "38400",
+  "finished_task_num": 2,
+  "total_task_num": 4,
+  "is_extra_task_reward_received": false,
+  "remain_resin_discount_num": 2,
+  "resin_discount_num_limit": 3,
+  "current_expedition_num": 3,
+  "max_expedition_num": 5,
+  "expeditions": [
+    {"avatar_side_icon": "https://example.invalid/a.png", "status": "Finished", "remained_time": "0"},
+    {"avatar_side_icon": "https://example.invalid/b.png", "status": "Ongoing", "remained_time": "3600"},
+    {"avatar_side_icon": "https://example.invalid/c.png", "status": "Ongoing", "remained_time": "7200"}
+  ],
+  "current_home_coin": 1800,
+  "max_home_coin": 2400,
+  "home_coin_recovery_time": "36000",
+  "transformer": {
+    "obtained": true,
+    "recovery_time": {"Day": 0, "Hour": 5, "Minute": 0, "Second": 0, "reached": false}
+  },
+  "archon_quest_progress": {
+    "list": [],
+    "is_finish_all_mainline": true,
+    "is_open_archon_quest": true,
+    "is_finish_all_interchapter": true
+  },
+  "daily_task": {
+    "total_num": 4,
+    "finished_num": 2,
+    "is_extra_task_reward_received": false,
+    "task_rewards": [],
+    "attendance_rewards": [],
+    "attendance_visible": false,
+    "stored_attendance": "0",
+    "attendance_refresh_time": 0
+  }
+}

@@ -191,3 +191,24 @@ class Material:
 
 
 UNCLASSIFIED = "Unclassified"
+
+
+# Daily page (M4)
+
+
+@dataclass(frozen=True)
+class DailyNotes:
+    """The parts of Real-Time Notes the daily page shows (DESIGN.md section 6.3)."""
+
+    current_resin: int
+    max_resin: int
+    resin_full_in_seconds: int  # 0 when resin is already full
+    completed_commissions: int
+    max_commissions: int
+    commission_reward_claimed: bool
+    weekly_discounts_left: int
+    expeditions_finished: int
+    expeditions_out: int
+    max_expeditions: int
+    realm_currency: int
+    max_realm_currency: int

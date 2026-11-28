@@ -26,7 +26,7 @@ from gplanner.hoyolab.client import (
     HoyolabUnavailableError,
     base_talents_from_detail,
 )
-from gplanner.models import CostRequest, MaterialCost, Talents, TalentStep
+from gplanner.models import CostRequest, DailyNotes, MaterialCost, Talents, TalentStep
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -95,6 +95,10 @@ class FakeApi:
 
     async def get_character_details(self, character: int, *, uid: int | None = None) -> Any:
         self.calls.append(("calculator", character))
+        return self._next()
+
+    async def get_genshin_notes(self, uid: int | None = None, *, autoauth: bool = True) -> Any:
+        self.calls.append(("notes", autoauth))
         return self._next()
 
 
@@ -470,3 +474,40 @@ def test_fetch_cost_maps_calculator_errors() -> None:
     api = CalculatorApi(genshin.errors.GenshinException({"retcode": -1, "message": "bad level"}))
     with pytest.raises(HoyolabError, match="Calculator: .*bad level"):
         run(make_client(api).fetch_cost(request(talents=())))
+
+
+# Real-Time Notes
+
+
+def notes_model() -> genshin.models.Notes:
+    raw = json.loads((FIXTURES / "notes.json").read_text(encoding="utf-8"))
+    return genshin.models.Notes(**raw)
+
+
+def test_fetch_notes_never_turns_notes_on() -> None:
+    api = FakeApi(notes_model())
+    notes = run(make_client(api).fetch_notes())
+
+    assert api.calls == [("notes", False)]
+    assert notes == DailyNotes(
+        current_resin=120,
+        max_resin=200,
+        resin_full_in_seconds=38400,
+        completed_commissions=2,
+        max_commissions=4,
+        commission_reward_claimed=False,
+        weekly_discounts_left=2,
+        expeditions_finished=1,
+        expeditions_out=3,
+        max_expeditions=5,
+        realm_currency=1800,
+        max_realm_currency=2400,
+    )
+
+
+def test_notes_turned_off_becomes_hoyolab_error() -> None:
+    api = FakeApi(
+        genshin.errors.GenshinException({"retcode": 10102}, "Real-Time notes are not enabled.")
+    )
+    with pytest.raises(HoyolabError, match="Real-Time Notes"):
+        run(make_client(api).fetch_notes())
