@@ -1,0 +1,46 @@
+# Domain material families and the days their domain drops them (DESIGN.md section 4.3).
+#
+# Days are server days: Mon Tue Wed Thu Fri Sat. Sunday is added to every family
+# automatically, since every domain is open on Sunday.
+#
+# Talent books: give the family word only. The three tiers are always
+# "Teachings of X", "Guide to X" and "Philosophies of X".
+#
+# Only families confirmed by hand go in here. Anything not listed is
+# classified another way or shows up as Unclassified, never with guessed days.
+
+talent_books:
+  # Mondstadt: Forsaken Rift
+  - {family: Freedom, region: Mondstadt, domain: Forsaken Rift, days: [Mon, Thu]}
+  - {family: Resistance, region: Mondstadt, domain: Forsaken Rift, days: [Tue, Fri]}
+  - {family: Ballad, region: Mondstadt, domain: Forsaken Rift, days: [Wed, Sat]}
+
+  # Liyue: Taishan Mansion
+  - {family: Prosperity, region: Liyue, domain: Taishan Mansion, days: [Mon, Thu]}
+  - {family: Diligence, region: Liyue, domain: Taishan Mansion, days: [Tue, Fri]}
+  - {family: Gold, region: Liyue, domain: Taishan Mansion, days: [Wed, Sat]}
+
+  # Inazuma: Violet Court
+  - {family: Transience, region: Inazuma, domain: Violet Court, days: [Mon, Thu]}
+  - {family: Elegance, region: Inazuma, domain: Violet Court, days: [Tue, Fri]}
+  - {family: Light, region: Inazuma, domain: Violet Court, days: [Wed, Sat]}
+
+  # Sumeru: Steeple of Ignorance
+  - {family: Admonition, region: Sumeru, domain: Steeple of Ignorance, days: [Mon, Thu]}
+  - {family: Ingenuity, region: Sumeru, domain: Steeple of Ignorance, days: [Tue, Fri]}
+  - {family: Praxis, region: Sumeru, domain: Steeple of Ignorance, days: [Wed, Sat]}
+
+  # Fontaine: Pale Forgotten Glory
+  - {family: Equity, region: Fontaine, domain: Pale Forgotten Glory, days: [Mon, Thu]}
+  - {family: Justice, region: Fontaine, domain: Pale Forgotten Glory, days: [Tue, Fri]}
+  - {family: Order, region: Fontaine, domain: Pale Forgotten Glory, days: [Wed, Sat]}
+
+  # TODO(ask): Natlan. Families, days and domain name not confirmed yet.
+  # TODO(ask): Nod-Krai. Families, days and domain name not confirmed yet.
+  # TODO(ask): Snezhnaya, if it has talent books yet. Not confirmed.
+
+# Weapon ascension materials. Each family lists its four tier names.
+# Empty for now: M3 computes character level and talent costs only, and no
+# weapon target exists in Characters yet.
+# TODO(ask): fill in if weapon targets are added.
+weapon_materials: []

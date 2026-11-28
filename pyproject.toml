@@ -15,6 +15,8 @@ dependencies = [
     # Speaks Notion API 2025-09-03 (data sources) and retries 429s itself.
     "notion-client==3.1.0",
     "python-dotenv>=1.0",
+    # data/domain_schedule.yaml and data/material_overrides.yaml
+    "pyyaml>=6.0",
     # Windows has no system time zone database, so zoneinfo needs this.
     "tzdata>=2024.1",
 ]

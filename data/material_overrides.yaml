@@ -1,0 +1,72 @@
+# Classifications for materials the schedule and the map can't place (DESIGN.md section 5).
+#
+# Matched by name (case doesn't matter). Each entry:
+#   names:      list of item names exactly as the calculator gives them (en-us)
+#   type:       Materials "Type" select value
+#   source:     free text for Materials "Source"
+#   region:     optional, Materials "Region"
+#   farm_days:  optional, server days [Mon ... Sat]; Sunday is added automatically
+#   resin_cost: optional whole number
+#   map_link:   optional URL
+#
+# Common enemy drops, normal boss drops and weekly boss drops belong here too.
+# The map knows each character's enemies and boss but not what they drop, so
+# sync-needs lists them as Unclassified with the map's enemy names as a hint.
+# Add an entry when one comes up.
+
+overrides:
+  - names: [Mora]
+    type: Mora
+    source: Ley Line Outcrop (Blossom of Wealth)
+    farm_days: [Mon, Tue, Wed, Thu, Fri, Sat]
+    resin_cost: 20
+
+  - names: [Wanderer's Advice, Adventurer's Experience, Hero's Wit]
+    type: Character EXP
+    source: Ley Line Outcrop (Blossom of Revelation)
+    farm_days: [Mon, Tue, Wed, Thu, Fri, Sat]
+    resin_cost: 20
+
+  - names: [Crown of Insight]
+    type: Crown
+    source: Events and region rewards
+
+  # Ascension gems. Normal bosses of the matching element drop them.
+  - names: [Agnidus Agate Sliver, Agnidus Agate Fragment, Agnidus Agate Chunk, Agnidus Agate Gemstone]
+    type: Ascension gem
+    source: Pyro bosses
+    farm_days: [Mon, Tue, Wed, Thu, Fri, Sat]
+    resin_cost: 40
+  - names: [Varunada Lazurite Sliver, Varunada Lazurite Fragment, Varunada Lazurite Chunk, Varunada Lazurite Gemstone]
+    type: Ascension gem
+    source: Hydro bosses
+    farm_days: [Mon, Tue, Wed, Thu, Fri, Sat]
+    resin_cost: 40
+  - names: [Vayuda Turquoise Sliver, Vayuda Turquoise Fragment, Vayuda Turquoise Chunk, Vayuda Turquoise Gemstone]
+    type: Ascension gem
+    source: Anemo bosses
+    farm_days: [Mon, Tue, Wed, Thu, Fri, Sat]
+    resin_cost: 40
+  - names: [Vajrada Amethyst Sliver, Vajrada Amethyst Fragment, Vajrada Amethyst Chunk, Vajrada Amethyst Gemstone]
+    type: Ascension gem
+    source: Electro bosses
+    farm_days: [Mon, Tue, Wed, Thu, Fri, Sat]
+    resin_cost: 40
+  - names: [Shivada Jade Sliver, Shivada Jade Fragment, Shivada Jade Chunk, Shivada Jade Gemstone]
+    type: Ascension gem
+    source: Cryo bosses
+    farm_days: [Mon, Tue, Wed, Thu, Fri, Sat]
+    resin_cost: 40
+  - names: [Prithiva Topaz Sliver, Prithiva Topaz Fragment, Prithiva Topaz Chunk, Prithiva Topaz Gemstone]
+    type: Ascension gem
+    source: Geo bosses
+    farm_days: [Mon, Tue, Wed, Thu, Fri, Sat]
+    resin_cost: 40
+  - names: [Nagadus Emerald Sliver, Nagadus Emerald Fragment, Nagadus Emerald Chunk, Nagadus Emerald Gemstone]
+    type: Ascension gem
+    source: Dendro bosses
+    farm_days: [Mon, Tue, Wed, Thu, Fri, Sat]
+    resin_cost: 40
+  - names: [Brilliant Diamond Sliver, Brilliant Diamond Fragment, Brilliant Diamond Chunk, Brilliant Diamond Gemstone]
+    type: Ascension gem
+    source: Traveler only (shops and rewards)
