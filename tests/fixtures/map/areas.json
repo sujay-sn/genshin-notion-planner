@@ -1,0 +1,60 @@
+{
+ "list": [
+  {
+   "id": 16,
+   "name": "Snezhnaya"
+  },
+  {
+   "id": 1,
+   "name": "Mondstadt"
+  },
+  {
+   "id": 2,
+   "name": "Liyue"
+  },
+  {
+   "id": 3,
+   "name": "Inazuma"
+  },
+  {
+   "id": 4,
+   "name": "Sumeru"
+  },
+  {
+   "id": 8,
+   "name": "Fontaine"
+  },
+  {
+   "id": 11,
+   "name": "Natlan"
+  },
+  {
+   "id": 13,
+   "name": "Nod-Krai"
+  },
+  {
+   "id": 5,
+   "name": "Enkanomiya"
+  },
+  {
+   "id": 6,
+   "name": "The Chasm: Underground Mines"
+  },
+  {
+   "id": 9,
+   "name": "Sea of Bygone Eras"
+  },
+  {
+   "id": 12,
+   "name": "Ancient Sacred Mountain"
+  },
+  {
+   "id": 14,
+   "name": "Temple of Space"
+  },
+  {
+   "id": 15,
+   "name": "Frost Moon"
+  }
+ ]
+}
