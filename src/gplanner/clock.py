@@ -34,6 +34,20 @@ def day_title(day: date) -> str:
     return f"{weekday_short(day)} {day.day} {MONTHS[day.month - 1]}"
 
 
+def duration_text(seconds: int) -> str:
+    """A rough wait in its largest whole unit: "5 days", "3 hours", "1 minute".
+
+    For waits HoYoLAB reports coarsely (the Parametric Transformer gives only
+    days until the last day), so the text stays the same between two runs
+    instead of a clock time that drifts with each one.
+    """
+    for unit, size in (("day", 86400), ("hour", 3600), ("minute", 60)):
+        if seconds >= size:
+            count = seconds // size
+            return f"{count} {unit}{'' if count == 1 else 's'}"
+    return "under a minute"
+
+
 def _require_aware(dt: datetime, name: str) -> None:
     if dt.tzinfo is None or dt.tzinfo.utcoffset(dt) is None:
         raise ValueError(f"{name} must be timezone-aware, got naive {dt!r}")

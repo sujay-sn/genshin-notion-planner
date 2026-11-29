@@ -11,7 +11,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 
-from gplanner.clock import Clock, day_title, weekday_name, weekday_short
+from gplanner.clock import Clock, day_title, duration_text, weekday_name, weekday_short
 from gplanner.models import (
     UNCLASSIFIED,
     DailyNotes,
@@ -29,6 +29,8 @@ MAP_URL = (
 )
 # Materials tied to a domain day go first (section 6.3).
 DAY_BOUND = frozenset({TALENT_BOOK, WEAPON_MATERIAL})
+# The Type data/material_overrides.yaml gives weekly boss drops.
+WEEKLY_BOSS_DROP = "Weekly boss drop"
 # Keeps the page under Notion's 100 blocks per request.
 MAX_FARM_ITEMS = 50
 MAX_WARNINGS = 20
@@ -37,6 +39,7 @@ CHECKLIST_HEADING = "Checklist"
 FARM_HEADING = "Farm list"
 MAP_HEADING = "Map"
 WARNINGS_HEADING = "Warnings"
+WEEKLY_HEADING = "Weekly"
 
 
 @dataclass(frozen=True)
@@ -193,6 +196,32 @@ def _checklist(notes: DailyNotes | None) -> list[PageBlock]:
     ]
 
 
+def weekly_blocks(notes: DailyNotes | None, materials: Iterable[FarmMaterial]) -> list[PageBlock]:
+    """The weekly block for server Mondays (section 6.3).
+
+    Weekly bosses with discounts left and the drops you're short on, the
+    reputation bounties, and the Parametric Transformer if you have one.
+    """
+    bosses = "Weekly bosses"
+    if notes is not None:
+        bosses += f": {notes.weekly_discounts_left} of {notes.max_weekly_discounts} discounts left"
+    drops = sorted(
+        (m for m in materials if m.type == WEEKLY_BOSS_DROP and m.short_by and m.short_by > 0),
+        key=lambda m: m.name,
+    )
+    if drops:
+        listed = ", ".join(f"{m.name} ({m.source})" if m.source else m.name for m in drops)
+        bosses += f"{'.' if notes is not None else ':'} Short on {listed}"
+    blocks = [_heading(WEEKLY_HEADING), _todo(bosses), _todo("Reputation bounties")]
+    if notes is None:
+        blocks.append(_todo("Parametric Transformer"))
+    elif notes.transformer_ready_in_seconds is not None:
+        wait = notes.transformer_ready_in_seconds
+        state = "ready" if wait == 0 else f"back in {duration_text(wait)}"
+        blocks.append(_todo(f"Parametric Transformer: {state}"))
+    return blocks
+
+
 def map_block(map_block_id: str | None) -> PageBlock:
     """A synced copy of your sized map block if you set one up, else a plain embed."""
     if map_block_id:
@@ -251,6 +280,9 @@ def build_daily(
     blocks.extend(farm_block(item, clock, now) for item in farm[:MAX_FARM_ITEMS])
     if len(farm) > MAX_FARM_ITEMS:
         blocks.append(_paragraph(f"And {len(farm) - MAX_FARM_ITEMS} more in Materials."))
+
+    if clock.is_server_monday(now):
+        blocks.extend(weekly_blocks(notes, materials))
 
     blocks.append(_heading(MAP_HEADING))
     blocks.append(map_block(map_block_id))
