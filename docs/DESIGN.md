@@ -36,7 +36,7 @@ One user, one account, a few runs a day, a roster under about 150 characters. Lo
 
 ```mermaid
 flowchart LR
-    sched["Scheduler<br/>20:05 UTC daily"] --> cli
+    sched["Task Scheduler<br/>4:10 PM local daily"] --> cli
 
     subgraph repo["Repo: gplanner"]
         cli["CLI"] --> planner["planner<br/>needs, farm list"]
@@ -267,7 +267,7 @@ The Asia server is on UTC+8, with no daylight saving time. It resets daily at 04
 |---|---|---|
 | Daily reset | 3:00 PM | 4:00 PM |
 | Weekly reset | Sunday 3:00 PM | Sunday 4:00 PM |
-| Scheduled run (20:05 UTC) | 3:05 PM | 4:05 PM |
+| Scheduled run (4:10 PM local) | 4:10 PM (21:10 UTC) | 4:10 PM (20:10 UTC) |
 
 Rules:
 
@@ -330,7 +330,8 @@ genshin-notion-planner/
 │   ├── domain_schedule.yaml
 │   └── material_overrides.yaml
 ├── tools/
-│   └── har_summary.py
+│   ├── har_summary.py
+│   └── schedule_windows.ps1
 ├── docs/
 │   ├── DESIGN.md
 │   └── endpoints.md
@@ -345,8 +346,7 @@ genshin-notion-planner/
 │   ├── test_notion_daily.py
 │   └── fake_notion.py
 ├── .github/workflows/
-│   ├── ci.yml
-│   └── daily.yml
+│   └── ci.yml
 ├── .env.example
 ├── .gitignore
 ├── pyproject.toml
@@ -410,11 +410,18 @@ The daily page should get written even when parts of a run fail, with a warning 
 
 ## 13. Scheduling
 
-`run` goes daily at 20:05 UTC, five minutes after the Asia reset. That time never changes, because UTC+8 has no DST.
+`run` goes once a day on Windows Task Scheduler, at 4:10 PM local time. `tools/schedule_windows.ps1` registers the task, and `-Unregister` removes it.
 
-The run starts on a local scheduler (Windows Task Scheduler or cron). Once it's reliable, GitHub Actions is worth trying (`cron: "5 20 * * *"`, secrets stored as repo secrets). The open question is whether HoYoLAB challenges requests from GitHub's IPs. If it does, the run stays local.
+Task Scheduler triggers on local time. A fixed 3:05 PM trigger would fire an hour before the reset all through daylight saving time, so the trigger is 4:10 PM, after the reset under both EST (3 PM) and EDT (4 PM). Runs are idempotent, so the extra hour in winter costs nothing. Windows PowerShell's `New-ScheduledTaskTrigger` can write the start time in UTC, which would tick "Synchronize across time zones" and fire at 21:10 UTC all year (5:10 PM in summer). The script overwrites it with the local time and no offset.
 
-Windows Task Scheduler triggers on local time, not UTC. A fixed 3:05 PM trigger would fire an hour before the reset all through daylight saving time. Set the local trigger to 4:10 PM instead, which is after the reset under both EST and EDT. Runs are idempotent, so the extra delay in winter costs nothing.
+The task:
+
+- runs `.venv\Scripts\pythonw.exe -m gplanner.cli run` in the repo folder, so no console window opens. Output goes to `logs/run.log` (section 8), and the exit code shows as "Last Run Result".
+- runs only while you're logged on, so no password is stored.
+- starts a missed run as soon as the PC is back on (`StartWhenAvailable`). A late run still writes the right page, because the server day comes from the time of the run. `-WakeToRun` also wakes the PC from sleep.
+- never starts while another run is going (`MultipleInstances IgnoreNew`), and stops a run after 30 minutes.
+
+GitHub Actions is worth trying once the local run is reliable (`cron: "10 20 * * *"`, secrets stored as repo secrets). The open question is whether HoYoLAB challenges requests from GitHub's IPs. If it does, the run stays local.
 
 ## 14. Key decisions
 
