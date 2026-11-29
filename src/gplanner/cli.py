@@ -4,19 +4,22 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
+import io
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from pathlib import Path
+from typing import Any, TextIO
 
-from gplanner.clock import Clock
-from gplanner.config import ConfigError, Settings, save_env_values
+from gplanner.clock import Clock, day_title
+from gplanner.config import ConfigError, Settings, project_root, save_env_values
 from gplanner.hoyolab import cost_cache
 from gplanner.hoyolab import map as hoyomap
 from gplanner.hoyolab.client import HoyolabAuthError, HoyolabClient, HoyolabError
 from gplanner.hoyolab.map import MapApi, MapError, MapResult, load_map
 from gplanner.models import BuildTarget, CharacterSnapshot, Material, MaterialCost, RosterResult
-from gplanner.notion.client import NotionError, make_client
+from gplanner.notion.client import NotionError, NotionSchemaError, make_client
 from gplanner.notion.daily import (
     DailyPlan,
     apply_daily,
@@ -402,7 +405,19 @@ class DailyRun:
     cookies_expired: bool
 
 
-async def _daily(settings: Settings, *, dry_run: bool) -> DailyRun:
+async def _daily(
+    settings: Settings,
+    *,
+    dry_run: bool,
+    run_warnings: Sequence[str] = (),
+    cookies_expired: bool = False,
+) -> DailyRun:
+    """Build and write the day's page.
+
+    ``run_warnings`` are problems from earlier steps of ``run``, shown on the
+    page. With ``cookies_expired`` already known, Real-Time Notes aren't asked
+    for again.
+    """
     clock = Clock(settings)
     now = clock.now_utc()
     notion = make_client(settings)
@@ -413,17 +428,17 @@ async def _daily(settings: Settings, *, dry_run: bool) -> DailyRun:
         daily_ds = await require_schema(notion, DAILY, settings.notion_ds_daily)
 
         # The page gets written even when HoYoLAB or the map fail (DESIGN.md section 11).
-        page_warnings: list[str] = []
+        page_warnings: list[str] = list(run_warnings)
         notes = None
-        cookies_expired = False
-        hoyolab = HoyolabClient.from_settings(settings)
-        try:
-            notes = await hoyolab.fetch_notes()
-        except HoyolabAuthError as exc:
-            cookies_expired = True
-            page_warnings.append(str(exc))
-        except HoyolabError as exc:
-            page_warnings.append(str(exc))
+        if not cookies_expired:
+            hoyolab = HoyolabClient.from_settings(settings)
+            try:
+                notes = await hoyolab.fetch_notes()
+            except HoyolabAuthError as exc:
+                cookies_expired = True
+                page_warnings.append(str(exc))
+            except HoyolabError as exc:
+                page_warnings.append(str(exc))
 
         async with MapApi() as fetch:
             map_result = await load_map(fetch, hoyomap.default_cache_dir())
@@ -547,6 +562,157 @@ def cmd_refresh_map(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+# run
+
+
+def default_log_file() -> Path:
+    return project_root() / "logs" / "run.log"
+
+
+class _Tee(io.TextIOBase):
+    """Writes to every stream given. A missing console (pythonw) is skipped."""
+
+    def __init__(self, *streams: TextIO | None) -> None:
+        self._streams = [s for s in streams if s is not None]
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, text: str) -> int:
+        for stream in self._streams:
+            stream.write(text)
+        return len(text)
+
+    def flush(self) -> None:
+        for stream in self._streams:
+            stream.flush()
+
+
+@contextlib.contextmanager
+def _logging_to(path: Path | None) -> Iterator[None]:
+    """Copy stdout and stderr into ``path``, appending. None logs nothing."""
+    if path is None:
+        yield
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with (
+        path.open("a", encoding="utf-8", errors="replace") as log,
+        contextlib.redirect_stdout(_Tee(sys.stdout, log)),
+        contextlib.redirect_stderr(_Tee(sys.stderr, log)),
+    ):
+        yield
+
+
+@dataclass
+class RunResult:
+    # Steps that failed or were skipped, worded for the daily page's warnings.
+    failures: list[str] = field(default_factory=list)
+    cookies_expired: bool = False
+    daily: DailyRun | None = None
+
+
+def _section(name: str) -> None:
+    print(f"-- {name}")
+
+
+async def _run(settings: Settings, *, dry_run: bool) -> RunResult:
+    """refresh-map, sync-roster, sync-needs, then daily (DESIGN.md sections 8 and 11).
+
+    A failed step is reported and the run goes on, so the daily page still
+    gets written with a warning saying what's missing. Expired cookies skip
+    roster and needs. A broken Notion schema stops everything.
+    """
+    result = RunResult()
+
+    _section("refresh-map")
+    try:
+        lines, warnings = await _refresh_map(dry_run=dry_run)
+    except MapError as exc:
+        lines, warnings = [], [f"Map: {exc}"]
+    if lines:
+        print("\n".join(lines))
+    _report(warnings, "warning")
+
+    _section("sync-roster")
+    try:
+        roster, plan = await _sync_roster(settings, dry_run=dry_run)
+    except NotionSchemaError:
+        raise
+    except HoyolabAuthError as exc:
+        result.cookies_expired = True
+        result.failures.append(f"Roster and needs not synced: {exc}")
+        print(f"Skipped: {exc}")
+    except (ConfigError, HoyolabError, NotionError) as exc:
+        result.failures.append(f"Roster not synced: {exc}")
+        print(f"Failed: {exc}")
+    else:
+        print(format_plan(plan, dry_run=dry_run))
+        for note in roster.notes:
+            print(f"note: {note}")
+        _report([*roster.warnings, *plan.warnings], "warning")
+
+    _section("sync-needs")
+    if result.cookies_expired:
+        print("Skipped: the cookies were rejected.")
+    else:
+        try:
+            needs = await _sync_needs(settings, dry_run=dry_run)
+        except NotionSchemaError:
+            raise
+        except HoyolabAuthError as exc:
+            result.cookies_expired = True
+            result.failures.append(f"Needs not synced: {exc}")
+            print(f"Skipped: {exc}")
+        except (ConfigError, HoyolabError, NotionError, classify.DataFileError) as exc:
+            result.failures.append(f"Needs not synced: {exc}")
+            print(f"Failed: {exc}")
+        else:
+            print(format_needs_run(needs, dry_run=dry_run))
+            for note in needs.notes:
+                print(f"note: {note}")
+            _report(needs.warnings, "warning")
+
+    _section("daily")
+    result.daily = await _daily(
+        settings,
+        dry_run=dry_run,
+        run_warnings=result.failures,
+        cookies_expired=result.cookies_expired,
+    )
+    result.cookies_expired = result.cookies_expired or result.daily.cookies_expired
+    print(format_daily_run(result.daily, dry_run=dry_run))
+    _report(result.daily.warnings, "warning")
+    return result
+
+
+def cmd_run(args: argparse.Namespace) -> int:
+    log_file = None if args.no_log else (args.log_file or default_log_file())
+    with _logging_to(log_file):
+        try:
+            settings = Settings.load()
+            clock = Clock(settings)
+            now = clock.now_utc()
+            mode = ", dry run" if args.dry_run else ""
+            print(
+                f"== run at {clock.to_local(now).isoformat(timespec='minutes')} "
+                f"({now.isoformat(timespec='minutes')}), "
+                f"server day {day_title(clock.server_day(now))}{mode}"
+            )
+            result = asyncio.run(_run(settings, dry_run=args.dry_run))
+        except (ConfigError, NotionError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            print("== run failed: the daily page was not written.")
+            return EXIT_FAILED
+
+        if args.dry_run:
+            print("Dry run: nothing was written to Notion.")
+        if result.failures or result.cookies_expired:
+            print(f"== run finished with problems: {len(result.failures)} failed or skipped.")
+            return EXIT_FAILED
+        print("== run finished.")
+        return EXIT_OK
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="gplanner", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -599,6 +765,24 @@ def build_parser() -> argparse.ArgumentParser:
         "--dry-run", action="store_true", help="Only check the map version. Fetch nothing else."
     )
     refresh.set_defaults(func=cmd_refresh_map)
+
+    run = commands.add_parser(
+        "run",
+        help="refresh-map, sync-roster, sync-needs, then daily. What the scheduler calls.",
+    )
+    run.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Print what would change and write nothing to Notion.",
+    )
+    log = run.add_mutually_exclusive_group()
+    log.add_argument(
+        "--log-file",
+        type=Path,
+        help="Append the output here. Default: logs/run.log in the project folder.",
+    )
+    log.add_argument("--no-log", action="store_true", help="Only print. Keep no log file.")
+    run.set_defaults(func=cmd_run)
     return parser
 
 

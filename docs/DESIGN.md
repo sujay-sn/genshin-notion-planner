@@ -298,7 +298,7 @@ The first real run on 28 Nov 2026 built Nahida from level 80 to 90, with talent 
 
 The first live run was on 28 Nov 2026, after the 3 PM reset, so the server day was already Sunday 29 Nov. sync-needs first moved Kalpalata Lotus's Map link to `lang=en-us` without the `utm_*` parameters. `daily` then created "Sun 29 Nov" in one request with 12 farm items for Nahida. As it should on a Sunday, the list included every Ingenuity book along with the Fungi drops, bosses, Hero's Wit, Mora and Kalpalata Lotus. The map came in as a synced copy of the block on the parent page. Resin full at read back as 07:34 UTC, 2:34 AM Boston time, matching the header. You then checked three more things. The map shows at the size set on the original. A second run, after the thousands-separator fix, edited the Mora to-do in place and kept a tick you'd made. A third run reported the page unchanged. That meets M4's "Done when" (section 16).
 
-**`run`:** refresh-map, sync-roster, sync-needs, then daily. This is what the scheduler calls.
+**`run`:** refresh-map, sync-roster, sync-needs, then daily. This is what the scheduler calls. A step that fails is reported and the run goes on to the next, and daily lists each failed or skipped step under the page's warnings (section 11). The exit code is non-zero if any step failed or the cookies were rejected, so Task Scheduler's "Last Run Result" shows it. `run` appends everything it prints to `logs/run.log` in the project folder, starting with a line giving the local and UTC time and the server day, and ending with "run finished" or what went wrong. `--log-file` picks another file and `--no-log` keeps none. The individual commands only print.
 
 Every command takes `--dry-run`, which prints what would change and writes nothing to Notion. sync-needs still fills the local caches in `.cache/`, since they hold only public map data and calculator answers. `refresh-map --dry-run` only checks the map version.
 
@@ -391,13 +391,14 @@ The daily page should get written even when parts of a run fail, with a warning 
 
 | What fails | What happens |
 |---|---|
-| HoYoLAB cookies expired | Roster and needs skip. The daily page is still built from existing Notion data, with a "refresh your cookies" warning. Exit code is non-zero. |
+| HoYoLAB cookies expired | Roster and needs skip. The daily page is still built from existing Notion data, with a "refresh your cookies" warning. Real-Time Notes aren't asked for again, since they'd fail the same way. Exit code is non-zero. |
 | HoYoLAB transient error or rate limit | Up to 3 retries with backoff, then treated as a failure for that step. |
 | HoYoLAB captcha challenge (genshin.py's `GEETEST_RETCODES`) | Stop that step and say so. This most likely means the run came from a cloud IP. |
+| Any other sync-roster or sync-needs failure (HoYoLAB, a Notion request, a bad data file) | `run` reports it, goes on to the next step, and puts it under the daily page's warnings. Exit code is non-zero. Ordinary sync warnings, like a target below the current level, go to the log only. |
 | Map static calls fail | Use the newest cached version. With no cache, farm list items have no map links. |
 | Map data shape changed | Same as above, and the error is logged with the endpoint name. |
 | Notion 429 | notion-client waits for the time Notion's Retry-After header says, then retries. |
-| Notion property missing or renamed | Fail fast and name the property. `init-notion --check` explains how to fix it. |
+| Notion property missing or renamed | Fail fast and name the property. `init-notion --check` explains how to fix it. In `run` this stops everything before the daily page, which couldn't be written safely either. |
 
 ## 12. Testing
 
