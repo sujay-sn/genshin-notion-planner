@@ -21,6 +21,7 @@ from typing import Any
 
 import yaml
 
+from gplanner.config import project_root
 from gplanner.models import UNCLASSIFIED, MapData, Material, MaterialCost
 
 DAYS: tuple[str, ...] = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
@@ -41,7 +42,7 @@ class DataFileError(ValueError):
 
 
 def default_data_dir() -> Path:
-    return Path.cwd() / "data"
+    return project_root() / "data"
 
 
 def _key(name: str) -> str:

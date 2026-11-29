@@ -27,6 +27,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import aiohttp
 
+from gplanner.config import project_root
 from gplanner.models import MapData, MapLabel
 
 BASE_URL = "https://sg-public-api-static.hoyolab.com/common/map_user/ys_obc/"
@@ -64,7 +65,7 @@ class MapResult:
 
 
 def default_cache_dir() -> Path:
-    return Path.cwd() / ".cache" / "map"
+    return project_root() / ".cache" / "map"
 
 
 class MapApi:

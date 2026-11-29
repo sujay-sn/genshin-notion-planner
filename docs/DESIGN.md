@@ -374,7 +374,9 @@ SPECIALTY_RESPAWN_HOURS=48
 
 `NOTION_MAP_BLOCK_ID` is optional. It's the ID of a synced block you made that holds the sized map embed (section 6.3). Share its page with the integration.
 
-`.gitignore` includes `.env`, `*.har`, `.cache/`, and any local fixture captures that haven't been scrubbed yet.
+`.env`, `data/` and `.cache/` are found from the project folder, not the working directory, since a scheduled run can start anywhere. That folder is the nearest one above the installed package with both `pyproject.toml` and `data/`, which is the repo for an editable install or a `.venv` inside it. `GPLANNER_HOME`, set in the process environment (not `.env`, since it says where `.env` is), overrides it.
+
+`.gitignore` includes `.env`, `*.har`, `.cache/`, `logs/`, and any local fixture captures that haven't been scrubbed yet.
 
 The HoYoLAB cookies work like a login. If they ever leak, logging out of HoYoLAB everywhere should invalidate them. Changing the password definitely does.
 
