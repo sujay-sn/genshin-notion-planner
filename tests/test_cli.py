@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -8,12 +9,14 @@ import pytest
 
 from fake_notion import FakeNotion
 from gplanner import cli
+from gplanner.clock import Clock
 from gplanner.config import Settings
 from gplanner.hoyolab.client import HoyolabAuthError
 from gplanner.hoyolab.map import MapError
 from gplanner.models import (
     CharacterSnapshot,
     CostRequest,
+    DailyNotes,
     MaterialCost,
     RosterResult,
     Talents,
@@ -403,3 +406,113 @@ def test_sync_needs_names_a_character_with_no_targets(
     assert "1 at target" in out
     assert "note: Fixture A: no target above the current levels" in out
     assert needs_workspace["calculator"].requests == []
+
+
+# daily
+
+DAILY_NOW = datetime(2026, 11, 26, 19, 0, tzinfo=UTC)  # Thursday on the server
+
+
+class FixedClock(Clock):
+    def now_utc(self, now: datetime | None = None) -> datetime:
+        return super().now_utc(now or DAILY_NOW)
+
+
+def short_by(fake: FakeNotion, name: str, value: int) -> None:
+    """Notion computes Short by. The fake doesn't, so set it by hand."""
+    for page in fake.pages_by_id.values():
+        title = page["properties"].get("Name", {}).get("title") or []
+        if title and title[0]["plain_text"] == name and "Short by" in page["properties"]:
+            fake.set_property(
+                page["id"], "Short by", {"formula": {"type": "number", "number": value}}
+            )
+            return
+    raise AssertionError(f"no Materials page {name}")
+
+
+@pytest.fixture
+def daily_workspace(
+    needs_workspace: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> dict[str, Any]:
+    assert cli.main(["sync-needs"]) == cli.EXIT_OK
+    state: dict[str, Any] = {"notes": NOTES_FIXTURE}
+
+    class WithNotes:
+        async def fetch_notes(self) -> DailyNotes:
+            if isinstance(state["notes"], Exception):
+                raise state["notes"]
+            return state["notes"]
+
+    monkeypatch.setattr(cli.HoyolabClient, "from_settings", classmethod(lambda cls, s: WithNotes()))
+    monkeypatch.setattr(cli, "Clock", FixedClock)
+    fake: FakeNotion = needs_workspace["fake"]
+    short_by(fake, "Glaze Lily", 168)
+    short_by(fake, "Teachings of Freedom", 9)
+    short_by(fake, "Fixture Drop", 18)
+    needs_workspace["daily"] = state
+    return needs_workspace
+
+
+NOTES_FIXTURE = DailyNotes(
+    current_resin=120,
+    max_resin=200,
+    resin_full_in_seconds=38400,
+    completed_commissions=2,
+    max_commissions=4,
+    commission_reward_claimed=False,
+    weekly_discounts_left=2,
+    expeditions_finished=1,
+    expeditions_out=3,
+    max_expeditions=5,
+    realm_currency=1800,
+    max_realm_currency=2400,
+)
+
+
+def test_daily_creates_the_page_then_writes_nothing(
+    daily_workspace: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake: FakeNotion = daily_workspace["fake"]
+    capsys.readouterr()
+
+    assert cli.main(["daily"]) == cli.EXIT_OK
+    out, err = capsys.readouterr()
+    assert "Server day: Thu 26 Nov." in out
+    assert "Checklist:\n  Commissions: 2/4 done" in out
+    assert "Farm list: 2 items.\n  Teachings of Freedom" in out
+    assert "  Teachings of Freedom: 9 short, for Fixture A. Forsaken Rift." in out
+    assert "Daily page Thu 26 Nov: created." in out
+    assert "warning: Unclassified: Fixture Drop, needed by Fixture A." in err
+    writes = len(fake.writes())
+
+    assert cli.main(["daily"]) == cli.EXIT_OK
+    assert "Daily page Thu 26 Nov: unchanged." in capsys.readouterr().out
+    assert len(fake.writes()) == writes
+
+
+def test_daily_dry_run_writes_nothing(
+    daily_workspace: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake: FakeNotion = daily_workspace["fake"]
+    writes = len(fake.writes())
+    capsys.readouterr()
+    assert cli.main(["daily", "--dry-run"]) == cli.EXIT_OK
+    out = capsys.readouterr().out
+    assert "Daily page Thu 26 Nov: to create." in out
+    assert "Dry run: nothing was written to Notion." in out
+    assert len(fake.writes()) == writes
+
+
+def test_daily_with_expired_cookies_still_writes_the_page(
+    daily_workspace: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake: FakeNotion = daily_workspace["fake"]
+    daily_workspace["daily"]["notes"] = HoyolabAuthError("Real-Time Notes: cookies rejected")
+    capsys.readouterr()
+
+    assert cli.main(["daily"]) == cli.EXIT_FAILED
+    out, err = capsys.readouterr()
+    assert "Daily page Thu 26 Nov: created." in out
+    assert "warning: Real-Time Notes: cookies rejected" in err
+    (create,) = [p for m, p in fake.writes() if m == "pages.create" and "children" in p]
+    assert "Resin at sync" not in create["properties"]

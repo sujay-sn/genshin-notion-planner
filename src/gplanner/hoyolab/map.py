@@ -23,6 +23,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import aiohttp
 
@@ -117,11 +118,28 @@ def _area_names(areas: Mapping[str, Any]) -> dict[int, str]:
     return {int(area["id"]): str(area["name"]) for area in areas["list"]}
 
 
+def english_link(url: str) -> str:
+    """A map share link with ``lang=en-us`` and no ``utm_*`` tracking parameters.
+
+    Route links mostly come with ``lang=zh-cn`` (DESIGN.md question 5). Only the
+    query is changed. The fragment, which holds the route's share ID, stays as it is.
+    """
+    parts = urlsplit(url)
+    query = [
+        ("lang", "en-us") if key == "lang" else (key, value)
+        for key, value in parse_qsl(parts.query, keep_blank_values=True)
+        if not key.startswith("utm_")
+    ]
+    if not any(key == "lang" for key, _ in query):
+        query.append(("lang", "en-us"))
+    return urlunsplit(parts._replace(query=urlencode(query)))
+
+
 def _route_url(node: Mapping[str, Any]) -> str | None:
     for route in node.get("recommend_route_list") or ():
         url = route.get("url")
         if url:
-            return str(url)
+            return english_link(str(url))
     return None
 
 

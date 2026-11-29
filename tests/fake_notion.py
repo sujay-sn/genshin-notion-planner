@@ -23,6 +23,9 @@ WRITE_METHODS = {
     "data_sources.update",
     "pages.create",
     "pages.update",
+    "blocks.children.append",
+    "blocks.update",
+    "blocks.delete",
 }
 
 
@@ -132,8 +135,16 @@ class _Pages:
     def __init__(self, fake: FakeNotion) -> None:
         self.fake = fake
 
-    async def create(self, parent: dict[str, Any], properties: dict[str, Any]) -> dict[str, Any]:
-        self.fake.record("pages.create", {"parent": parent, "properties": properties})
+    async def create(
+        self,
+        parent: dict[str, Any],
+        properties: dict[str, Any],
+        children: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {"parent": parent, "properties": properties}
+        if children is not None:
+            payload["children"] = children
+        self.fake.record("pages.create", payload)
         ds_id = parent["data_source_id"]
         schema = self.fake.sources[ds_id]["properties"]
         page_id = f"page-{next(self.fake.ids)}"
@@ -143,6 +154,7 @@ class _Pages:
         page = {"id": page_id, "data_source_id": ds_id, "properties": stored}
         self.fake.pages_by_id[page_id] = page
         self.fake.write_props(page, properties)
+        self.fake.children[page_id] = [self.fake.stored_block(b) for b in children or ()]
         return {"object": "page", "id": page_id}
 
     async def update(
@@ -164,6 +176,62 @@ class _Pages:
         return {"object": "page", "id": page_id}
 
 
+def _read_rich_text(parts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Written rich text as a listing returns it: plain_text and href."""
+    read = []
+    for part in parts:
+        link = part["text"].get("link")
+        read.append({"plain_text": part["text"]["content"], "href": link["url"] if link else None})
+    return read
+
+
+class _BlockChildren:
+    def __init__(self, fake: FakeNotion) -> None:
+        self.fake = fake
+
+    async def list(self, block_id: str, start_cursor: str | None = None) -> dict[str, Any]:
+        self.fake.record("blocks.children.list", {"block_id": block_id})
+        blocks = [b for b in self.fake.children.get(block_id, []) if not b.get("in_trash")]
+        return {"results": blocks, "has_more": False, "next_cursor": None}
+
+    async def append(
+        self, block_id: str, children: list[dict[str, Any]], after: str | None = None
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {"block_id": block_id, "children": children}
+        if after is not None:
+            payload["after"] = after
+        self.fake.record("blocks.children.append", payload)
+        existing = self.fake.children.setdefault(block_id, [])
+        index = len(existing)
+        if after is not None:
+            index = next(i for i, b in enumerate(existing) if b["id"] == after) + 1
+        existing[index:index] = [self.fake.stored_block(b) for b in children]
+        return {"object": "list", "results": []}
+
+
+class _Blocks:
+    def __init__(self, fake: FakeNotion) -> None:
+        self.fake = fake
+        self.children = _BlockChildren(fake)
+
+    async def update(self, block_id: str, **kwargs: Any) -> dict[str, Any]:
+        self.fake.record("blocks.update", {"block_id": block_id, **kwargs})
+        block = self.fake.block(block_id)
+        for key, value in kwargs.items():
+            if key == "in_trash":
+                block["in_trash"] = value
+                continue
+            body = block[key]
+            for name, field_value in value.items():
+                body[name] = _read_rich_text(field_value) if name == "rich_text" else field_value
+        return {"object": "block", "id": block_id}
+
+    async def delete(self, block_id: str) -> dict[str, Any]:
+        self.fake.record("blocks.delete", {"block_id": block_id})
+        self.fake.block(block_id)["in_trash"] = True
+        return {"object": "block", "id": block_id}
+
+
 class FakeNotion:
     def __init__(self, *, partial_create: bool = False, honor_synced_name: bool = False) -> None:
         self.partial_create = partial_create
@@ -176,6 +244,9 @@ class FakeNotion:
         self.databases = _Databases(self)
         self.data_sources = _DataSources(self)
         self.pages = _Pages(self)
+        self.blocks = _Blocks(self)
+        # Page ID -> its top-level blocks, as a listing returns them.
+        self.children: dict[str, list[dict[str, Any]]] = {}
         self.closed = False
 
     def record(self, method: str, payload: dict[str, Any]) -> None:
@@ -188,6 +259,23 @@ class FakeNotion:
         for name, value in properties.items():
             (prop_type,) = value
             page["properties"][name] = _to_read(prop_type, value[prop_type])
+
+    def stored_block(self, written: dict[str, Any]) -> dict[str, Any]:
+        kind = written["type"]
+        body = dict(written[kind])
+        if "rich_text" in body:
+            body["rich_text"] = _read_rich_text(body["rich_text"])
+        return {"id": f"block-{next(self.ids)}", "type": kind, kind: body}
+
+    def block(self, block_id: str) -> dict[str, Any]:
+        for blocks in self.children.values():
+            for block in blocks:
+                if block["id"] == block_id:
+                    return block
+        raise not_found(f"block with ID: {block_id}")
+
+    def visible_blocks(self, page_id: str) -> list[dict[str, Any]]:
+        return [b for b in self.children.get(page_id, []) if not b.get("in_trash")]
 
     def set_property(self, page_id: str, name: str, written: dict[str, Any]) -> None:
         """Change a page the way you would in Notion, without recording a call."""

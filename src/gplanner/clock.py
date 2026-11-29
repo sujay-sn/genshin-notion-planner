@@ -10,10 +10,28 @@ instant. ``now`` must be timezone-aware.
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from gplanner.config import Settings
+
+WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def weekday_name(day: date) -> str:
+    """The full weekday, e.g. "Thursday". English on every platform, unlike strftime."""
+    return WEEKDAYS[day.weekday()]
+
+
+def weekday_short(day: date) -> str:
+    """The short weekday, e.g. "Thu": the form Materials "Farm days" uses."""
+    return WEEKDAYS[day.weekday()][:3]
+
+
+def day_title(day: date) -> str:
+    """A Daily Log title, e.g. "Thu 26 Nov"."""
+    return f"{weekday_short(day)} {day.day} {MONTHS[day.month - 1]}"
 
 
 def _require_aware(dt: datetime, name: str) -> None:
@@ -63,3 +81,34 @@ class Clock:
         """Convert an aware datetime to the local display zone."""
         _require_aware(dt, "dt")
         return dt.astimezone(self.local_tz)
+
+    def in_seconds(self, seconds: int, now: datetime | None = None) -> datetime:
+        """The instant ``seconds`` after ``now``, in UTC, rounded to the minute.
+
+        For "Resin full at": rounding keeps the value the same between two runs
+        a few seconds apart, so the second run doesn't rewrite it.
+        """
+        then = self.now_utc(now) + timedelta(seconds=seconds)
+        return (then + timedelta(seconds=30)).replace(second=0, microsecond=0)
+
+    def parse(self, value: str) -> datetime:
+        """A Notion date value as an aware datetime.
+
+        A date with no time means the start of that day in the local zone,
+        the way Notion shows it. A time with no offset is taken as local too.
+        """
+        if len(value) == 10:
+            return datetime.combine(date.fromisoformat(value), time(), tzinfo=self.local_tz)
+        parsed = datetime.fromisoformat(value)
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=self.local_tz)
+        return parsed
+
+    def display_time(self, dt: datetime, now: datetime | None = None) -> str:
+        """Local time for the page: "3:00 PM" today, "Sat 3:00 PM" on another day."""
+        local = self.to_local(dt)
+        hour = local.hour % 12 or 12
+        text = f"{hour}:{local.minute:02d} {'AM' if local.hour < 12 else 'PM'}"
+        if local.date() != self.to_local(self.now_utc(now)).date():
+            text = f"{weekday_short(local.date())} {text}"
+        return text

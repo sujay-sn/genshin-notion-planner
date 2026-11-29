@@ -18,6 +18,7 @@ import pytest
 from gplanner.hoyolab.map import (
     MapError,
     cached_versions,
+    english_link,
     load_map,
     parse_map_data,
     parse_version,
@@ -64,6 +65,7 @@ def test_parse_finds_specialties_by_item_and_regions() -> None:
     assert (glaze.name, glaze.group, glaze.region) == ("Glaze Lily", "Local Specialties", "Liyue")
     assert glaze.point_count == 50
     assert glaze.route_url and "share_type=path" in glaze.route_url
+    assert "lang=en-us" in glaze.route_url and "zh-cn" not in glaze.route_url
 
     # Two nations listed (or none, as for newer regions) means unknown.
     assert data.label_for_item(101206).region is None  # Sea Ganoderma
@@ -145,3 +147,25 @@ def test_damaged_cache_is_fetched_again(tmp_path: Path) -> None:
     result = load(fetch, tmp_path)
     assert result.source == "fetched"
     assert "label_tree" in fetch.calls
+
+
+def test_english_link_sets_lang_and_drops_tracking() -> None:
+    url = (
+        "https://act.hoyolab.com/ys/app/interactive-map/index.html?bbs_presentation_style=no_header"
+        "&utm_campaign=map&utm_id=2&utm_source=hoyolab&lang=zh-cn&bbs_theme=dark"
+        "#/map/2?share_id=fixture-route&index=15&share_type=path"
+    )
+    assert english_link(url) == (
+        "https://act.hoyolab.com/ys/app/interactive-map/index.html?bbs_presentation_style=no_header"
+        "&lang=en-us&bbs_theme=dark#/map/2?share_id=fixture-route&index=15&share_type=path"
+    )
+
+
+def test_english_link_adds_lang_when_missing_and_is_stable() -> None:
+    url = "https://act.hoyolab.com/ys/app/interactive-map/index.html?a=1#/map/2?share_id=x"
+    once = english_link(url)
+    assert (
+        once
+        == "https://act.hoyolab.com/ys/app/interactive-map/index.html?a=1&lang=en-us#/map/2?share_id=x"
+    )
+    assert english_link(once) == once

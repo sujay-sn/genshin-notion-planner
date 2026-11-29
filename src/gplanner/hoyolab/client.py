@@ -9,6 +9,9 @@ Methods used, checked against genshin.py 1.7.32 (the pinned version):
 
 * ``Client.get_genshin_detailed_characters(uid)``: ``character/list`` then
   ``character/detail`` for every owned ID. Two requests for the whole roster.
+* ``Client.get_genshin_notes(uid, autoauth=False)``: Real-Time Notes
+  (``dailyNote``), one request. ``autoauth=False`` makes it fail instead of
+  turning Real-Time Notes on for the account.
 * ``Client.get_character_details(id)``: calculator ``sync/avatar/detail``, one
   request per character. Needs calculator sync turned on in HoYoLAB. Used for
   characters whose base talents can't be worked out from character detail, and
@@ -20,7 +23,7 @@ Methods used, checked against genshin.py 1.7.32 (the pinned version):
   current levels from the response instead of the request.
 
 Calls that would change account settings are avoided on purpose:
-``get_genshin_notes`` must get ``autoauth=False`` (M4), and
+``get_genshin_notes`` always gets ``autoauth=False``, and
 ``get_calculator_characters(sync=True)`` is not used because it turns on
 calculator sync silently.
 """
@@ -42,6 +45,7 @@ from gplanner.models import (
     TALENT_SLOTS,
     CharacterSnapshot,
     CostRequest,
+    DailyNotes,
     MaterialCost,
     RosterResult,
     Talents,
@@ -99,6 +103,10 @@ class GenshinApi(Protocol):
     ) -> genshin.models.CalculatorCharacterDetails: ...
 
     def calculator(self) -> Calculator: ...
+
+    async def get_genshin_notes(
+        self, uid: int | None = None, *, autoauth: bool = True
+    ) -> genshin.models.Notes: ...
 
 
 _RETRYABLE: tuple[type[BaseException], ...] = (
@@ -276,6 +284,34 @@ class HoyolabClient:
                 calculator.add_talent(slots[step.slot].group_id, step.current, step.target)
         result = await self._call("Calculator", calculator.calculate)
         return total_costs(result)
+
+    async def fetch_notes(self) -> DailyNotes:
+        """Resin, commissions, expeditions, teapot and weekly boss discounts.
+
+        Never turns Real-Time Notes on: if they're off, this fails and says so.
+        """
+        notes = await self._call(
+            "Real-Time Notes", lambda: self._api.get_genshin_notes(self.uid, autoauth=False)
+        )
+        return notes_from(notes)
+
+
+def notes_from(notes: genshin.models.Notes) -> DailyNotes:
+    """genshin.py's ``Notes`` as the project's own model."""
+    return DailyNotes(
+        current_resin=notes.current_resin,
+        max_resin=notes.max_resin,
+        resin_full_in_seconds=max(int(notes.remaining_resin_recovery_time.total_seconds()), 0),
+        completed_commissions=notes.completed_commissions,
+        max_commissions=notes.max_commissions,
+        commission_reward_claimed=notes.claimed_commission_reward,
+        weekly_discounts_left=notes.remaining_resin_discounts,
+        expeditions_finished=sum(1 for e in notes.expeditions if e.finished),
+        expeditions_out=len(notes.expeditions),
+        max_expeditions=notes.max_expeditions,
+        realm_currency=notes.current_realm_currency,
+        max_realm_currency=notes.max_realm_currency,
+    )
 
 
 def _talent_slots(

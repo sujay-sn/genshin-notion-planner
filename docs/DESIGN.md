@@ -115,8 +115,9 @@ What the M3 data showed (fetched 28 Nov 2026):
 
 - **Only local specialties link to an item.** Among character materials, `item_id` is set only on Local Specialties categories. Every Enemies category, bosses included, has `item_id` 0. So the map can say which enemies and boss belong to a character (through `game_item`), but not which material each drops.
 - **Region only for older regions.** `area_label_list` holds one nation ID for Mondstadt through Sumeru specialties, and is empty from Fontaine on. A category counts as a region only when it lists exactly one.
+- **Route links in Chinese, with tracking.** Route share links mostly come with `lang=zh-cn` and `utm_*` parameters. The loader rewrites them to `lang=en-us` and drops the `utm_*` ones (question 5).
 
-**Optional, only if the embed can't show you logged in:** `sg-public-api.hoyolab.com/.../v1/map/get_game_exploration_rate` returns exploration by nation and area. It needs cookies, the UID and `region=os_asia`.
+**Optional, since the embed doesn't show you logged in (question 1):** `sg-public-api.hoyolab.com/.../v1/map/get_game_exploration_rate` returns exploration by nation and area. It needs cookies, the UID and `region=os_asia`.
 
 **Deliberately not used:** `point/list`, `point_group`, and the other pin and UI endpoints. The embed already shows them.
 
@@ -238,7 +239,18 @@ Top to bottom:
 3. **Checklist:** commissions, spend resin, expeditions, teapot. To-do blocks.
 4. **Farm list:** one to-do per material, like "Glaze Lily: 18 short, for Zibai. Inazuma. [route]". Built from today's server day, filtered to materials you're still short on, and ordered by character priority. Talent books and weapon materials come first, since they're tied to the day.
 5. **Weekly block (server Mondays only):** weekly bosses with discounts left, plus reputation bounties and the Parametric Transformer.
-6. **Map embed:** the official map at `https://act.hoyolab.com/ys/app/interactive-map/index.html?bbs_presentation_style=no_header&lang=en-us#/map/2`.
+6. **Map:** the official map at `https://act.hoyolab.com/ys/app/interactive-map/index.html?bbs_presentation_style=no_header&lang=en-us#/map/2`. The API can't size an embed (question 2). So if `NOTION_MAP_BLOCK_ID` is set, the page gets a synced copy of that block instead. To set it up, make a synced block once (on the parent page, say), put the map embed inside, size it the way you like, and copy the synced block's ID into `.env`. Every daily page then shows the map at that size. Without it, the script adds a plain embed at Notion's default size.
+
+The farm list skips materials marked Unclassified (they're under warnings instead) and materials with no farm days (Crown of Insight). A local specialty whose "Back at" is still in the future stays on the list, marked with the local time it's back.
+
+**Who owns the page body.** Everything from the top of the page down to the map block is the script's, except a to-do's tick, which is yours. Anything you add below the map is yours too, and the script never touches it. When `daily` runs again for the same server day, it compares its blocks with what it would write now:
+
+- Nothing changed: no writes.
+- Same blocks in the same order, with different text (resin went up, say): only those blocks are edited in place. Ticks are left alone, since an edit that leaves out `checked` keeps it.
+- A block was added or removed (a material came in or is done): the new blocks go in at the top, then the old ones are moved to the trash, so they can be restored. Each to-do keeps its tick, matched by the text before its colon ("Glaze Lily", "Commissions"). New blocks go in first: if a run stops halfway, the next run finds both sets above the last map block and tidies up.
+- No map block on the page (you deleted it): the body is left alone, with a warning.
+
+Blocks you type between the script's blocks count as the script's and go to the trash the next time the layout changes. Put your own blocks below the map.
 
 The farm list is written by the script, not built as a Notion filtered view. A Notion formula would have to compute the server day in your time zone, and that breaks twice a year with daylight saving time. The script already knows the server day (section 7).
 
@@ -277,7 +289,9 @@ Writes go one row at a time, so they aren't atomic. If a run fails partway throu
 
 The first real run on 28 Nov 2026 built Nahida from level 80 to 90, with talent targets. It created 12 Materials and 12 Needs rows. Every quantity matched the game's ascension and talent cost tables, and Short by in Notion came out right. All 12 materials were classified once the first live check had added overrides for the Fungi drops, Quelled Creeper and Puppet Strings. A second run made zero writes and answered from the calculator cache without a request. That meets M3's "Done when" (section 16).
 
-**`daily`:** fetch Real-Time Notes, compute the server day, and build the farm list from Materials that are short and farmable today. Then create or update the Daily Log page for that server day. On a server Monday, it also writes the weekly block.
+**`daily`:** check the four schemas, then fetch Real-Time Notes (`autoauth=False`) and compute the server day. Check the map version as refresh-map does, only to warn when the data is from an old cache. Read Characters, Materials and Needs, and build the farm list from Materials that are short and farmable today (section 6.3). Then create or update the Daily Log page for that server day, matched by Server day and Kind Daily. A new page is created in one request with its properties and blocks. On an existing page, only changed script-owned properties are sent, and the body follows the rules in section 6.3. Synced at is written only along with some other change, so a second run with nothing new makes zero writes. Resin full at is rounded to the minute so it doesn't drift between runs. If Real-Time Notes fail, the page is still written with a warning, and the resin and commission properties keep their last values. Expired cookies also make the exit code non-zero (section 11). Two pages for the same day get a warning, and neither is touched. The weekly block on server Mondays comes in M5.
+
+The first live run was on 28 Nov 2026, after the 3 PM reset, so the server day was already Sunday 29 Nov. sync-needs first moved Kalpalata Lotus's Map link to `lang=en-us` without the `utm_*` parameters. `daily` then created "Sun 29 Nov" in one request with 12 farm items for Nahida. As it should on a Sunday, the list included every Ingenuity book along with the Fungi drops, bosses, Hero's Wit, Mora and Kalpalata Lotus. The map came in as a synced copy of the block on the parent page. Resin full at read back as 07:34 UTC, 2:34 AM Boston time, matching the header. You then checked three more things. The map shows at the size set on the original. A second run, after the thousands-separator fix, edited the Mora to-do in place and kept a tick you'd made. A third run reported the page unchanged. That meets M4's "Done when" (section 16).
 
 **`run`:** refresh-map, sync-roster, sync-needs, then daily. This is what the scheduler calls.
 
@@ -301,7 +315,8 @@ genshin-notion-planner/
 │   │   ├── props.py
 │   │   ├── schema.py
 │   │   ├── repo.py
-│   │   └── needs.py
+│   │   ├── needs.py
+│   │   └── daily.py
 │   └── planner/
 │       ├── needs.py
 │       ├── classify.py
@@ -322,6 +337,7 @@ genshin-notion-planner/
 │   ├── test_needs.py
 │   ├── test_notion_needs.py
 │   ├── test_daily.py
+│   ├── test_notion_daily.py
 │   └── fake_notion.py
 ├── .github/workflows/
 │   ├── ci.yml
@@ -347,6 +363,7 @@ NOTION_DS_CHARACTERS=
 NOTION_DS_MATERIALS=
 NOTION_DS_NEEDS=
 NOTION_DS_DAILY=
+NOTION_MAP_BLOCK_ID=
 LOCAL_TZ=America/New_York
 SERVER_UTC_OFFSET=8
 RESET_HOUR=4
@@ -354,6 +371,8 @@ SPECIALTY_RESPAWN_HOURS=48
 ```
 
 `NOTION_PARENT_PAGE_ID` is the page the four databases are created under. Connect the integration to it before running `init-notion`. The `NOTION_DS_*` keys hold data source IDs, not database IDs. Under Notion API 2025-09-03 a database is a container, and pages, queries and relations all address its data source. `init-notion` writes each ID as soon as that database exists. If a run stops partway, the next run picks up where it left off instead of creating duplicates.
+
+`NOTION_MAP_BLOCK_ID` is optional. It's the ID of a synced block you made that holds the sized map embed (section 6.3). Share its page with the integration.
 
 `.gitignore` includes `.env`, `*.har`, `.cache/`, and any local fixture captures that haven't been scrubbed yet.
 
@@ -396,17 +415,24 @@ Windows Task Scheduler triggers on local time, not UTC. A fixed 3:05 PM trigger 
 | Storage | Notion only | SQLite plus Notion | Fewer moving parts. Fine at this scale. Revisit if runs get slow. |
 | HoYoLAB access | genshin.py behind an adapter | Own client | Maintained and released monthly. The adapter keeps a break contained. |
 | Map | Embed the official map, plus 4 small cached calls | Scrape pins, or use an unofficial map | Less code, always current, official data. The cached calls give per-character "where" and route links. |
+| Map size on the daily page | Synced copy of a block you size once, plain embed if unset | Daily Log template | The API applies templates asynchronously, with no completion signal short of a webhook, and won't take blocks in the same request (question 2). |
 | Farm list | Written by the script | Notion filtered view | Correct server day and DST-safe. Notion formulas can't do that cleanly. |
 | Domain days | Static YAML | External data API | Tiny, changes a couple of times a year, no extra dependency. |
 | Scheduler | Local first | GitHub Actions first | Unknown captcha risk from cloud IPs. |
 
 ## 15. Open questions
 
-1. **Embed login.** Does the embedded map show you logged in, in the Notion desktop app and on mobile? If not, exploration comes from the optional API call instead.
-2. **Embed size from the API.** The Notion API probably can't set an embed's height. If it can create pages from the Daily Log template, the embed gets sized once in the template. If not, the script adds the embed at the default size.
+1. ~~**Embed login.**~~ Resolved on 28 Nov 2026: no. The map page sends no `X-Frame-Options` or CSP `frame-ancestors` header, so Notion can embed it, and the embed works. But on the first live daily page, the embedded map didn't show you logged in. So the embed shows the public map only: pins and routes, without your exploration or marked pins. Exploration by region, if it's wanted, comes from the optional `get_game_exploration_rate` call (section 4.2, and "Later" in section 17). That call needs the cookie check in question 6 first.
+2. ~~**Embed size from the API.**~~ Resolved on 28 Nov 2026 from Notion's API reference and the notion-client 3.1.0 source. The API can create pages from a template: `pages.create` takes `template` (`{"type": "default"}` or `{"type": "template_id", ...}`) under a data source, and `data_sources.list_templates` lists them. It doesn't fit here, though:
+   - The template is applied asynchronously after the request returns, and the page comes back blank at first.
+   - `children` can't be sent in the same request.
+   - The only signal that the template has landed is a webhook, which a scheduled local script can't receive.
+   - The API can't set an embed's size either. An embed block has only a URL.
+
+   So with a template, the script would create the page, poll until the template appears, and then add its blocks while racing a background job. Instead, the page is created in one request with all its blocks. The map is a synced block copying an original you make once and size (section 6.3). With no original configured, the script adds a plain embed at the default size. The first live run on 28 Nov 2026 confirmed both. The API accepts a synced copy in `pages.create` on version 2025-09-03, and reading the page back showed the copy pointing at the original. The copy also shows the map at the size set on the original.
 3. **Material counts.** Not found in the first map capture. Find out whether the map exposes them anywhere, and if not, whether a scanner export (GOOD format) is worth adding.
 4. ~~**Respawn hours.**~~ Resolved: 48. Local specialties respawn 48 hours after you harvest them, not at the daily reset. The map's 72-hour default is the timer for crystal chunk and amethyst nodes. `SPECIALTY_RESPAWN_HOURS` stays at 48, and `init-notion` writes it into the Materials "Back at" formula.
-5. **Route links in English.** The route share links come with `lang=zh-cn`. Confirm that swapping in `lang=en-us` works.
+5. ~~**Route links in English.**~~ Resolved on 28 Nov 2026: swapping in `lang=en-us` works. In map version `bd70cde1...`, 113 categories have a route link. Most carry `lang=zh-cn` (a few `zh-tw`) and several `utm_*` tracking parameters. The Valberry route, opened with `lang=en-us` and no `utm_*`, showed the English interface with the route drawn. The map loader rewrites `lang` to `en-us` and drops every `utm_*` parameter. Everything else stays, including the `#/map/2?share_id=...` part that picks the route. sync-needs then updates each Materials "Map link" on its next run.
 6. **Cookies for map endpoints.** The capture was sanitized, so we don't yet know which cookies the personal map endpoint needs. Probably the same v2 cookies.
 7. ~~**genshin.py method names** for detailed talents and the calculator.~~ Resolved in M1. See section 4.1.
 8. ~~**Talent details from the M1 live test.**~~ Resolved by the live run on 25 Nov 2026 (66 characters returned):
