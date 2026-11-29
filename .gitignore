@@ -8,6 +8,7 @@
 
 # Local caches and scratch output
 .cache/
+logs/
 out/
 tests/fixtures/raw/
 

@@ -497,11 +497,13 @@ def test_fetch_notes_never_turns_notes_on() -> None:
         max_commissions=4,
         commission_reward_claimed=False,
         weekly_discounts_left=2,
+        max_weekly_discounts=3,
         expeditions_finished=1,
         expeditions_out=3,
         max_expeditions=5,
         realm_currency=1800,
         max_realm_currency=2400,
+        transformer_ready_in_seconds=18000,
     )
 
 
@@ -511,3 +513,10 @@ def test_notes_turned_off_becomes_hoyolab_error() -> None:
     )
     with pytest.raises(HoyolabError, match="Real-Time Notes"):
         run(make_client(api).fetch_notes())
+
+
+def test_notes_without_a_transformer() -> None:
+    raw = json.loads((FIXTURES / "notes.json").read_text(encoding="utf-8"))
+    raw["transformer"] = {"obtained": False, "recovery_time": {}}
+    notes = run(make_client(FakeApi(genshin.models.Notes(**raw))).fetch_notes())
+    assert notes.transformer_ready_in_seconds is None

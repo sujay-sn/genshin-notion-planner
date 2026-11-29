@@ -11,7 +11,7 @@ from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
-from gplanner.clock import Clock
+from gplanner.clock import Clock, duration_text
 from gplanner.config import Settings
 
 
@@ -221,3 +221,20 @@ def test_display_time_adds_the_day_only_when_it_differs(clock: Clock) -> None:
     assert clock.display_time(utc(2026, 11, 29, 14, 0), now) == "Sun 9:00 AM"
     assert clock.display_time(utc(2026, 11, 28, 17, 0), now) == "12:00 PM"
     assert clock.display_time(utc(2026, 11, 29, 5, 0), now) == "Sun 12:00 AM"
+
+
+@pytest.mark.parametrize(
+    ("seconds", "text"),
+    [
+        (0, "under a minute"),
+        (59, "under a minute"),
+        (60, "1 minute"),
+        (3599, "59 minutes"),
+        (3600, "1 hour"),
+        (18000, "5 hours"),
+        (86400, "1 day"),
+        (6 * 86400 + 22 * 3600, "6 days"),
+    ],
+)
+def test_duration_text(seconds: int, text: str) -> None:
+    assert duration_text(seconds) == text

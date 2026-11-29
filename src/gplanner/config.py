@@ -20,6 +20,29 @@ class ConfigError(ValueError):
     """A config value is missing or invalid."""
 
 
+# Overrides where the project lives, for an install that isn't inside the repo.
+HOME_ENV = "GPLANNER_HOME"
+
+
+def project_root() -> Path:
+    """The folder holding ``.env``, ``data/`` and ``.cache/``.
+
+    A scheduled run can start in any working directory, so paths don't come
+    from the current one. ``GPLANNER_HOME`` wins if set (process environment
+    only, since it says where ``.env`` is). Otherwise it's the nearest folder
+    above this file with both ``pyproject.toml`` and ``data/``: the repo, for
+    an editable install or a ``.venv`` inside it. The working directory is
+    the last resort.
+    """
+    home = os.environ.get(HOME_ENV, "").strip()
+    if home:
+        return Path(home).expanduser().resolve()
+    for folder in Path(__file__).resolve().parents:
+        if (folder / "pyproject.toml").is_file() and (folder / "data").is_dir():
+            return folder
+    return Path.cwd()
+
+
 @dataclass(frozen=True)
 class Settings:
     # Time model (DESIGN.md section 7)
@@ -70,7 +93,7 @@ class Settings:
         in tests so no real ``.env`` is read.
         """
         if env is None:
-            env = {**dotenv_values(Path.cwd() / ".env"), **os.environ}
+            env = {**dotenv_values(project_root() / ".env"), **os.environ}
 
         def text(key: str) -> str | None:
             value = env.get(key)
@@ -116,7 +139,7 @@ def save_env_values(values: Mapping[str, str], path: Path | None = None) -> None
     init-notion uses this to record data source IDs. Values are written
     unquoted, matching ``.env.example``.
     """
-    env_path = path or Path.cwd() / ".env"
+    env_path = path or project_root() / ".env"
     env_path.touch(exist_ok=True)
     for key, value in values.items():
         set_key(env_path, key, value, quote_mode="never")

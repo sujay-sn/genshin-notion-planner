@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from dotenv import dotenv_values
 
-from gplanner.config import ConfigError, Settings, save_env_values
+from gplanner.config import HOME_ENV, ConfigError, Settings, project_root, save_env_values
 
 
 def test_defaults_match_env_example() -> None:
@@ -87,3 +87,30 @@ def test_save_env_values_sets_keys_and_keeps_other_lines(tmp_path: Path) -> None
     assert "NOTION_DS_DAILY=ds-daily" in text
     loaded = Settings.load(dotenv_values(env))
     assert (loaded.notion_ds_needs, loaded.notion_ds_daily) == ("ds-needs", "ds-daily")
+
+
+def test_project_root_is_the_repo_whatever_the_working_directory(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.delenv(HOME_ENV, raising=False)
+    monkeypatch.chdir(tmp_path)
+    root = project_root()
+    assert (root / "pyproject.toml").is_file()
+    assert (root / "data" / "domain_schedule.yaml").is_file()
+    assert root != tmp_path
+
+
+def test_gplanner_home_overrides_the_project_root(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv(HOME_ENV, str(tmp_path))
+    assert project_root() == tmp_path.resolve()
+
+
+def test_save_env_values_defaults_to_the_project_root(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv(HOME_ENV, str(tmp_path))
+    monkeypatch.chdir(tmp_path.parent)
+    save_env_values({"NOTION_DS_DAILY": "ds-id"})
+    assert dotenv_values(tmp_path / ".env") == {"NOTION_DS_DAILY": "ds-id"}

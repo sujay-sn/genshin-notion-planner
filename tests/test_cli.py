@@ -11,7 +11,7 @@ from fake_notion import FakeNotion
 from gplanner import cli
 from gplanner.clock import Clock
 from gplanner.config import Settings
-from gplanner.hoyolab.client import HoyolabAuthError
+from gplanner.hoyolab.client import HoyolabAuthError, HoyolabCaptchaError
 from gplanner.hoyolab.map import MapError
 from gplanner.models import (
     CharacterSnapshot,
@@ -461,11 +461,13 @@ NOTES_FIXTURE = DailyNotes(
     max_commissions=4,
     commission_reward_claimed=False,
     weekly_discounts_left=2,
+    max_weekly_discounts=3,
     expeditions_finished=1,
     expeditions_out=3,
     max_expeditions=5,
     realm_currency=1800,
     max_realm_currency=2400,
+    transformer_ready_in_seconds=None,
 )
 
 
@@ -516,3 +518,164 @@ def test_daily_with_expired_cookies_still_writes_the_page(
     assert "warning: Real-Time Notes: cookies rejected" in err
     (create,) = [p for m, p in fake.writes() if m == "pages.create" and "children" in p]
     assert "Resin at sync" not in create["properties"]
+
+
+# run
+
+
+@pytest.fixture
+def run_workspace(
+    daily_workspace: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> dict[str, Any]:
+    """HoYoLAB with roster, calculator and notes, where any step can be made to fail."""
+    state: dict[str, Any] = {"roster": daily_workspace["roster"], "calls": []}
+    calculator: FakeCalculator = daily_workspace["calculator"]
+    notes_state = daily_workspace["daily"]
+
+    class Everything:
+        async def fetch_roster(self) -> RosterResult:
+            state["calls"].append("roster")
+            if isinstance(state["roster"], Exception):
+                raise state["roster"]
+            return state["roster"]
+
+        async def fetch_cost(self, request: CostRequest) -> tuple[MaterialCost, ...]:
+            state["calls"].append("cost")
+            return await calculator.fetch_cost(request)
+
+        async def fetch_notes(self) -> DailyNotes:
+            state["calls"].append("notes")
+            if isinstance(notes_state["notes"], Exception):
+                raise notes_state["notes"]
+            return notes_state["notes"]
+
+    monkeypatch.setattr(
+        cli.HoyolabClient, "from_settings", classmethod(lambda cls, s: Everything())
+    )
+    daily_workspace["run"] = state
+    return daily_workspace
+
+
+def daily_creates(fake: FakeNotion) -> list[dict[str, Any]]:
+    return [p for m, p in fake.writes() if m == "pages.create" and "children" in p]
+
+
+def page_text(create: dict[str, Any]) -> list[str]:
+    texts = []
+    for block in create["children"]:
+        body = block[block["type"]]
+        texts.append("".join(part["text"]["content"] for part in body.get("rich_text", ())))
+    return texts
+
+
+def test_run_does_every_step_then_writes_nothing(
+    run_workspace: dict[str, Any], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake: FakeNotion = run_workspace["fake"]
+    log = tmp_path / "logs" / "run.log"
+    capsys.readouterr()
+
+    assert cli.main(["run", "--log-file", str(log)]) == cli.EXIT_OK
+    out = capsys.readouterr().out
+    assert out.startswith(
+        "== run at 2026-11-26T14:00-05:00 (2026-11-26T19:00+00:00), server day Thu 26 Nov\n"
+    )
+    for section in ("-- refresh-map", "-- sync-roster", "-- sync-needs", "-- daily"):
+        assert section in out
+    assert "Daily page Thu 26 Nov: created." in out
+    assert out.rstrip().endswith("== run finished.")
+    assert len(daily_creates(fake)) == 1
+    writes = len(fake.writes())
+
+    assert cli.main(["run", "--log-file", str(log)]) == cli.EXIT_OK
+    assert "Daily page Thu 26 Nov: unchanged." in capsys.readouterr().out
+    assert len(fake.writes()) == writes
+
+    logged = log.read_text(encoding="utf-8")
+    assert logged.count("== run at ") == 2
+    assert logged.count("== run finished.") == 2
+    assert "warning: Unclassified: Fixture Drop" in logged
+
+
+def test_run_with_expired_cookies_skips_roster_and_needs_but_writes_the_page(
+    run_workspace: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake: FakeNotion = run_workspace["fake"]
+    run_workspace["run"]["roster"] = HoyolabAuthError(
+        "Character list: HoYoLAB rejected the cookies. Refresh them in .env."
+    )
+    capsys.readouterr()
+
+    assert cli.main(["run", "--no-log"]) == cli.EXIT_FAILED
+    out, err = capsys.readouterr()
+    assert "-- sync-needs\nSkipped: the cookies were rejected." in out
+    assert "Daily page Thu 26 Nov: created." in out
+    assert "== run finished with problems: 1 failed or skipped." in out
+    # Notes would fail the same way, so they aren't asked for again.
+    assert run_workspace["run"]["calls"] == ["roster"]
+    (create,) = daily_creates(fake)
+    text = page_text(create)
+    warning = (
+        "Roster and needs not synced: Character list: HoYoLAB rejected the cookies. "
+        "Refresh them in .env."
+    )
+    assert text.count(warning) == 1
+    assert "Resin and commissions unavailable this run. See warnings." in text
+    assert "Resin at sync" not in create["properties"]
+    assert f"warning: {warning}" in err
+
+
+def test_run_with_a_captcha_stops_that_step_only(
+    run_workspace: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake: FakeNotion = run_workspace["fake"]
+    run_workspace["run"]["roster"] = HoyolabCaptchaError(
+        "Character list: HoYoLAB asked for a captcha."
+    )
+    capsys.readouterr()
+
+    assert cli.main(["run", "--no-log"]) == cli.EXIT_FAILED
+    out = capsys.readouterr().out
+    assert "-- sync-roster\nFailed: Character list: HoYoLAB asked for a captcha." in out
+    assert "Needs: 0 created, 0 updated, 0 removed, 4 unchanged." in out
+    assert run_workspace["run"]["calls"] == ["roster", "notes"]
+    (create,) = daily_creates(fake)
+    assert "Roster not synced: Character list: HoYoLAB asked for a captcha." in page_text(create)
+    assert create["properties"]["Resin at sync"] == {"number": 120}
+
+
+def test_run_with_a_broken_schema_stops_before_the_page(
+    run_workspace: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake: FakeNotion = run_workspace["fake"]
+    props = fake.sources[run_workspace["env"]["NOTION_DS_CHARACTERS"]]["properties"]
+    props["Lvl"] = props.pop("Level")
+    capsys.readouterr()
+
+    assert cli.main(["run", "--no-log"]) == cli.EXIT_FAILED
+    out, err = capsys.readouterr()
+    assert "Level" in err
+    assert "== run failed: the daily page was not written." in out
+    assert daily_creates(fake) == []
+
+
+def test_run_dry_run_writes_nothing(
+    run_workspace: dict[str, Any], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake: FakeNotion = run_workspace["fake"]
+    writes = len(fake.writes())
+    capsys.readouterr()
+    assert cli.main(["run", "--dry-run", "--log-file", str(tmp_path / "run.log")]) == cli.EXIT_OK
+    out = capsys.readouterr().out
+    assert "server day Thu 26 Nov, dry run" in out
+    assert "Daily page Thu 26 Nov: to create." in out
+    assert len(fake.writes()) == writes
+
+
+def test_tee_skips_a_missing_console() -> None:
+    import io
+
+    log = io.StringIO()
+    tee = cli._Tee(None, log)
+    print("hello", file=tee)
+    assert log.getvalue() == "hello\n"

@@ -207,11 +207,14 @@ class DailyNotes:
     max_commissions: int
     commission_reward_claimed: bool
     weekly_discounts_left: int
+    max_weekly_discounts: int
     expeditions_finished: int
     expeditions_out: int
     max_expeditions: int
     realm_currency: int
     max_realm_currency: int
+    # None when the account has no Parametric Transformer, 0 when it's ready.
+    transformer_ready_in_seconds: int | None
 
 
 @dataclass(frozen=True)

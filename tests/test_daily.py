@@ -21,7 +21,7 @@ from gplanner.models import (
     PageBlock,
     Segment,
 )
-from gplanner.planner.daily import MAP_URL, build_daily, farm_list
+from gplanner.planner.daily import MAP_URL, DailyPage, build_daily, farm_list
 
 NOW = datetime(2026, 11, 26, 19, 0, tzinfo=UTC)
 EVERY_DAY = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
@@ -98,11 +98,13 @@ NOTES = DailyNotes(
     max_commissions=4,
     commission_reward_claimed=False,
     weekly_discounts_left=2,
+    max_weekly_discounts=3,
     expeditions_finished=1,
     expeditions_out=3,
     max_expeditions=5,
     realm_currency=1800,
     max_realm_currency=2400,
+    transformer_ready_in_seconds=None,
 )
 
 
@@ -238,3 +240,71 @@ def test_big_numbers_get_separators(clock: Clock) -> None:
     )
     page = build_daily(clock, NOW, notes=None, materials=[mora], characters=(), needs=())
     assert "Mora: 2,587,125 short. Ley Line." in texts(page.blocks)
+
+
+MONDAY = datetime(2026, 11, 30, 0, 0, tzinfo=UTC)  # Monday 08:00 on the server
+PUPPET = FarmMaterial(
+    "m-puppet",
+    "Puppet Strings",
+    "Weekly boss drop",
+    source="Everlasting Lord of Arcane Wisdom",
+    farm_days=EVERY_DAY,
+    short_by=6,
+)
+
+
+def weekly(page: DailyPage) -> list[str]:
+    start = texts(page.blocks).index("Weekly")
+    end = texts(page.blocks).index("Map")
+    return texts(page.blocks)[start:end]
+
+
+def test_weekly_block_only_on_server_mondays(clock: Clock) -> None:
+    page = build_daily(clock, NOW, notes=NOTES, materials=(), characters=(), needs=())
+    assert "Weekly" not in texts(page.blocks)
+    # Sunday 3:30 PM Boston is already Monday on the server.
+    sunday_afternoon = datetime(2026, 11, 29, 20, 30, tzinfo=UTC)
+    page = build_daily(clock, sunday_afternoon, notes=NOTES, materials=(), characters=(), needs=())
+    assert "Weekly" in texts(page.blocks)
+    # Monday 3:30 PM Boston is Tuesday on the server.
+    monday_afternoon = datetime(2026, 11, 30, 20, 30, tzinfo=UTC)
+    page = build_daily(clock, monday_afternoon, notes=NOTES, materials=(), characters=(), needs=())
+    assert "Weekly" not in texts(page.blocks)
+
+
+def test_weekly_block_with_notes(clock: Clock) -> None:
+    notes = replace(NOTES, transformer_ready_in_seconds=5 * 86400 + 3600)
+    page = build_daily(
+        clock, MONDAY, notes=notes, materials=[PUPPET], characters=CHARACTERS, needs=NEEDS
+    )
+    assert weekly(page) == [
+        "Weekly",
+        "Weekly bosses: 2 of 3 discounts left. "
+        "Short on Puppet Strings (Everlasting Lord of Arcane Wisdom)",
+        "Reputation bounties",
+        "Parametric Transformer: back in 5 days",
+    ]
+    keys = [b.key for b in page.blocks if b.kind == "to_do"]
+    assert len(keys) == len(set(keys))
+    assert page.blocks[-1].kind == "embed"
+
+
+def test_weekly_block_transformer_ready_or_missing(clock: Clock) -> None:
+    ready = replace(NOTES, transformer_ready_in_seconds=0)
+    page = build_daily(clock, MONDAY, notes=ready, materials=(), characters=(), needs=())
+    assert weekly(page)[1:] == [
+        "Weekly bosses: 2 of 3 discounts left",
+        "Reputation bounties",
+        "Parametric Transformer: ready",
+    ]
+    page = build_daily(clock, MONDAY, notes=NOTES, materials=(), characters=(), needs=())
+    assert weekly(page)[-1] == "Reputation bounties"
+
+
+def test_weekly_block_without_notes(clock: Clock) -> None:
+    page = build_daily(clock, MONDAY, notes=None, materials=[PUPPET], characters=(), needs=())
+    assert weekly(page)[1:] == [
+        "Weekly bosses: Short on Puppet Strings (Everlasting Lord of Arcane Wisdom)",
+        "Reputation bounties",
+        "Parametric Transformer",
+    ]

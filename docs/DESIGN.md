@@ -36,7 +36,7 @@ One user, one account, a few runs a day, a roster under about 150 characters. Lo
 
 ```mermaid
 flowchart LR
-    sched["Scheduler<br/>20:05 UTC daily"] --> cli
+    sched["Task Scheduler<br/>4:10 PM local daily"] --> cli
 
     subgraph repo["Repo: gplanner"]
         cli["CLI"] --> planner["planner<br/>needs, farm list"]
@@ -238,7 +238,12 @@ Top to bottom:
 2. **Warnings, if any:** expired cookies, unclassified materials, map data served from an old cache.
 3. **Checklist:** commissions, spend resin, expeditions, teapot. To-do blocks.
 4. **Farm list:** one to-do per material, like "Glaze Lily: 18 short, for Zibai. Inazuma. [route]". Built from today's server day, filtered to materials you're still short on, and ordered by character priority. Talent books and weapon materials come first, since they're tied to the day.
-5. **Weekly block (server Mondays only):** weekly bosses with discounts left, plus reputation bounties and the Parametric Transformer.
+5. **Weekly block (server Mondays only):** three to-dos under a "Weekly" heading.
+   - "Weekly bosses: 2 of 3 discounts left", followed by the weekly boss drops you're short on and the boss for each (Materials of Type "Weekly boss drop", from the overrides file).
+   - "Reputation bounties". HoYoLAB doesn't report them, so it's a plain reminder.
+   - "Parametric Transformer: ready" or "back in 5 days", left out if the account has none. HoYoLAB gives the wait in whole days until the last day, so it's shown as a wait, not a clock time that would change on every run.
+
+   Server Monday runs from Sunday 3 PM to Monday 3 PM Boston time in winter (4 PM in summer). The block is part of that day's Daily page, so Monday's page stays Kind Daily. The Weekly option of Kind is unused.
 6. **Map:** the official map at `https://act.hoyolab.com/ys/app/interactive-map/index.html?bbs_presentation_style=no_header&lang=en-us#/map/2`. The API can't size an embed (question 2). So if `NOTION_MAP_BLOCK_ID` is set, the page gets a synced copy of that block instead. To set it up, make a synced block once (on the parent page, say), put the map embed inside, size it the way you like, and copy the synced block's ID into `.env`. Every daily page then shows the map at that size. Without it, the script adds a plain embed at Notion's default size.
 
 The farm list skips materials marked Unclassified (they're under warnings instead) and materials with no farm days (Crown of Insight). A local specialty whose "Back at" is still in the future stays on the list, marked with the local time it's back.
@@ -262,7 +267,7 @@ The Asia server is on UTC+8, with no daylight saving time. It resets daily at 04
 |---|---|---|
 | Daily reset | 3:00 PM | 4:00 PM |
 | Weekly reset | Sunday 3:00 PM | Sunday 4:00 PM |
-| Scheduled run (20:05 UTC) | 3:05 PM | 4:05 PM |
+| Scheduled run (4:10 PM local) | 4:10 PM (21:10 UTC) | 4:10 PM (20:10 UTC) |
 
 Rules:
 
@@ -289,11 +294,11 @@ Writes go one row at a time, so they aren't atomic. If a run fails partway throu
 
 The first real run on 28 Nov 2026 built Nahida from level 80 to 90, with talent targets. It created 12 Materials and 12 Needs rows. Every quantity matched the game's ascension and talent cost tables, and Short by in Notion came out right. All 12 materials were classified once the first live check had added overrides for the Fungi drops, Quelled Creeper and Puppet Strings. A second run made zero writes and answered from the calculator cache without a request. That meets M3's "Done when" (section 16).
 
-**`daily`:** check the four schemas, then fetch Real-Time Notes (`autoauth=False`) and compute the server day. Check the map version as refresh-map does, only to warn when the data is from an old cache. Read Characters, Materials and Needs, and build the farm list from Materials that are short and farmable today (section 6.3). Then create or update the Daily Log page for that server day, matched by Server day and Kind Daily. A new page is created in one request with its properties and blocks. On an existing page, only changed script-owned properties are sent, and the body follows the rules in section 6.3. Synced at is written only along with some other change, so a second run with nothing new makes zero writes. Resin full at is rounded to the minute so it doesn't drift between runs. If Real-Time Notes fail, the page is still written with a warning, and the resin and commission properties keep their last values. Expired cookies also make the exit code non-zero (section 11). Two pages for the same day get a warning, and neither is touched. The weekly block on server Mondays comes in M5.
+**`daily`:** check the four schemas, then fetch Real-Time Notes (`autoauth=False`) and compute the server day. Check the map version as refresh-map does, only to warn when the data is from an old cache. Read Characters, Materials and Needs, and build the farm list from Materials that are short and farmable today (section 6.3). Then create or update the Daily Log page for that server day, matched by Server day and Kind Daily. A new page is created in one request with its properties and blocks. On an existing page, only changed script-owned properties are sent, and the body follows the rules in section 6.3. Synced at is written only along with some other change, so a second run with nothing new makes zero writes. Resin full at is rounded to the minute so it doesn't drift between runs. If Real-Time Notes fail, the page is still written with a warning, and the resin and commission properties keep their last values. Expired cookies also make the exit code non-zero (section 11). Two pages for the same day get a warning, and neither is touched. On a server Monday the page also gets the weekly block (section 6.3).
 
 The first live run was on 28 Nov 2026, after the 3 PM reset, so the server day was already Sunday 29 Nov. sync-needs first moved Kalpalata Lotus's Map link to `lang=en-us` without the `utm_*` parameters. `daily` then created "Sun 29 Nov" in one request with 12 farm items for Nahida. As it should on a Sunday, the list included every Ingenuity book along with the Fungi drops, bosses, Hero's Wit, Mora and Kalpalata Lotus. The map came in as a synced copy of the block on the parent page. Resin full at read back as 07:34 UTC, 2:34 AM Boston time, matching the header. You then checked three more things. The map shows at the size set on the original. A second run, after the thousands-separator fix, edited the Mora to-do in place and kept a tick you'd made. A third run reported the page unchanged. That meets M4's "Done when" (section 16).
 
-**`run`:** refresh-map, sync-roster, sync-needs, then daily. This is what the scheduler calls.
+**`run`:** refresh-map, sync-roster, sync-needs, then daily. This is what the scheduler calls. A step that fails is reported and the run goes on to the next, and daily lists each failed or skipped step under the page's warnings (section 11). The exit code is non-zero if any step failed or the cookies were rejected, so Task Scheduler's "Last Run Result" shows it. `run` appends everything it prints to `logs/run.log` in the project folder, starting with a line giving the local and UTC time and the server day, and ending with "run finished" or what went wrong. `--log-file` picks another file and `--no-log` keeps none. The individual commands only print.
 
 Every command takes `--dry-run`, which prints what would change and writes nothing to Notion. sync-needs still fills the local caches in `.cache/`, since they hold only public map data and calculator answers. `refresh-map --dry-run` only checks the map version.
 
@@ -325,7 +330,8 @@ genshin-notion-planner/
 │   ├── domain_schedule.yaml
 │   └── material_overrides.yaml
 ├── tools/
-│   └── har_summary.py
+│   ├── har_summary.py
+│   └── schedule_windows.ps1
 ├── docs/
 │   ├── DESIGN.md
 │   └── endpoints.md
@@ -340,8 +346,7 @@ genshin-notion-planner/
 │   ├── test_notion_daily.py
 │   └── fake_notion.py
 ├── .github/workflows/
-│   ├── ci.yml
-│   └── daily.yml
+│   └── ci.yml
 ├── .env.example
 ├── .gitignore
 ├── pyproject.toml
@@ -374,7 +379,9 @@ SPECIALTY_RESPAWN_HOURS=48
 
 `NOTION_MAP_BLOCK_ID` is optional. It's the ID of a synced block you made that holds the sized map embed (section 6.3). Share its page with the integration.
 
-`.gitignore` includes `.env`, `*.har`, `.cache/`, and any local fixture captures that haven't been scrubbed yet.
+`.env`, `data/` and `.cache/` are found from the project folder, not the working directory, since a scheduled run can start anywhere. That folder is the nearest one above the installed package with both `pyproject.toml` and `data/`, which is the repo for an editable install or a `.venv` inside it. `GPLANNER_HOME`, set in the process environment (not `.env`, since it says where `.env` is), overrides it.
+
+`.gitignore` includes `.env`, `*.har`, `.cache/`, `logs/`, and any local fixture captures that haven't been scrubbed yet.
 
 The HoYoLAB cookies work like a login. If they ever leak, logging out of HoYoLAB everywhere should invalidate them. Changing the password definitely does.
 
@@ -384,13 +391,14 @@ The daily page should get written even when parts of a run fail, with a warning 
 
 | What fails | What happens |
 |---|---|
-| HoYoLAB cookies expired | Roster and needs skip. The daily page is still built from existing Notion data, with a "refresh your cookies" warning. Exit code is non-zero. |
+| HoYoLAB cookies expired | Roster and needs skip. The daily page is still built from existing Notion data, with a "refresh your cookies" warning. Real-Time Notes aren't asked for again, since they'd fail the same way. Exit code is non-zero. |
 | HoYoLAB transient error or rate limit | Up to 3 retries with backoff, then treated as a failure for that step. |
 | HoYoLAB captcha challenge (genshin.py's `GEETEST_RETCODES`) | Stop that step and say so. This most likely means the run came from a cloud IP. |
+| Any other sync-roster or sync-needs failure (HoYoLAB, a Notion request, a bad data file) | `run` reports it, goes on to the next step, and puts it under the daily page's warnings. Exit code is non-zero. Ordinary sync warnings, like a target below the current level, go to the log only. |
 | Map static calls fail | Use the newest cached version. With no cache, farm list items have no map links. |
 | Map data shape changed | Same as above, and the error is logged with the endpoint name. |
 | Notion 429 | notion-client waits for the time Notion's Retry-After header says, then retries. |
-| Notion property missing or renamed | Fail fast and name the property. `init-notion --check` explains how to fix it. |
+| Notion property missing or renamed | Fail fast and name the property. `init-notion --check` explains how to fix it. In `run` this stops everything before the daily page, which couldn't be written safely either. |
 
 ## 12. Testing
 
@@ -402,11 +410,18 @@ The daily page should get written even when parts of a run fail, with a warning 
 
 ## 13. Scheduling
 
-`run` goes daily at 20:05 UTC, five minutes after the Asia reset. That time never changes, because UTC+8 has no DST.
+`run` goes once a day on Windows Task Scheduler, at 4:10 PM local time. `tools/schedule_windows.ps1` registers the task, and `-Unregister` removes it.
 
-The run starts on a local scheduler (Windows Task Scheduler or cron). Once it's reliable, GitHub Actions is worth trying (`cron: "5 20 * * *"`, secrets stored as repo secrets). The open question is whether HoYoLAB challenges requests from GitHub's IPs. If it does, the run stays local.
+Task Scheduler triggers on local time. A fixed 3:05 PM trigger would fire an hour before the reset all through daylight saving time, so the trigger is 4:10 PM, after the reset under both EST (3 PM) and EDT (4 PM). Runs are idempotent, so the extra hour in winter costs nothing. Windows PowerShell's `New-ScheduledTaskTrigger` can write the start time in UTC, which would tick "Synchronize across time zones" and fire at 21:10 UTC all year (5:10 PM in summer). The script overwrites it with the local time and no offset.
 
-Windows Task Scheduler triggers on local time, not UTC. A fixed 3:05 PM trigger would fire an hour before the reset all through daylight saving time. Set the local trigger to 4:10 PM instead, which is after the reset under both EST and EDT. Runs are idempotent, so the extra delay in winter costs nothing.
+The task:
+
+- runs `.venv\Scripts\pythonw.exe -m gplanner.cli run` in the repo folder, so no console window opens. Output goes to `logs/run.log` (section 8), and the exit code shows as "Last Run Result".
+- runs only while you're logged on, so no password is stored.
+- starts a missed run as soon as the PC is back on (`StartWhenAvailable`). A late run still writes the right page, because the server day comes from the time of the run. `-WakeToRun` also wakes the PC from sleep.
+- never starts while another run is going (`MultipleInstances IgnoreNew`), and stops a run after 30 minutes.
+
+GitHub Actions is worth trying once the local run is reliable (`cron: "10 20 * * *"`, secrets stored as repo secrets). The open question is whether HoYoLAB challenges requests from GitHub's IPs. If it does, the run stays local.
 
 ## 14. Key decisions
 

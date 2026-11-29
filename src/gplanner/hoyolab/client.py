@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import datetime
 from collections.abc import Awaitable, Callable, Sequence
 from typing import Any, Protocol, TypeVar
 
@@ -306,12 +307,22 @@ def notes_from(notes: genshin.models.Notes) -> DailyNotes:
         max_commissions=notes.max_commissions,
         commission_reward_claimed=notes.claimed_commission_reward,
         weekly_discounts_left=notes.remaining_resin_discounts,
+        max_weekly_discounts=notes.max_resin_discounts,
         expeditions_finished=sum(1 for e in notes.expeditions if e.finished),
         expeditions_out=len(notes.expeditions),
         max_expeditions=notes.max_expeditions,
         realm_currency=notes.current_realm_currency,
         max_realm_currency=notes.max_realm_currency,
+        transformer_ready_in_seconds=_seconds_left(notes.remaining_transformer_recovery_time),
     )
+
+
+def _seconds_left(remaining: datetime.timedelta | None) -> int | None:
+    # total_seconds, not .seconds: genshin.py's TransformerTimedelta redefines
+    # .seconds as the seconds part of the clock time.
+    if remaining is None:
+        return None
+    return max(int(remaining.total_seconds()), 0)
 
 
 def _talent_slots(

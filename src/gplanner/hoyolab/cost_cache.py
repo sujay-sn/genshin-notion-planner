@@ -14,6 +14,7 @@ import hashlib
 import json
 from pathlib import Path
 
+from gplanner.config import project_root
 from gplanner.models import CostRequest, MaterialCost
 
 # Bump when the cached format or the meaning of a request changes.
@@ -21,7 +22,7 @@ _FORMAT = 1
 
 
 def default_cache_dir() -> Path:
-    return Path.cwd() / ".cache" / "calculator"
+    return project_root() / ".cache" / "calculator"
 
 
 def cache_key(request: CostRequest) -> str:

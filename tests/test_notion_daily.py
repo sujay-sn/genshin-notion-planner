@@ -33,11 +33,13 @@ NOTES = DailyNotes(
     max_commissions=4,
     commission_reward_claimed=False,
     weekly_discounts_left=2,
+    max_weekly_discounts=3,
     expeditions_finished=1,
     expeditions_out=3,
     max_expeditions=5,
     realm_currency=1800,
     max_realm_currency=2400,
+    transformer_ready_in_seconds=None,
 )
 CHARACTERS = [FarmCharacter("char-a", "Fixture A", 1)]
 GLAZE = FarmMaterial(
