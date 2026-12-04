@@ -410,16 +410,34 @@ Every command takes `--dry-run`, which prints what would change and writes nothi
 
 ```
 genshin-notion-planner/
+├── meta-n8n/
+│   ├── .env.example
+│   ├── Dockerfile
+│   ├── README.md
+│   ├── docker-compose.yml
+│   ├── output/
+│   │   └── .gitkeep
+│   ├── schema/
+│   │   └── meta.schema.json
+│   └── workflows/
+│       └── weekly-meta.json
 ├── src/gplanner/
 │   ├── cli.py
 │   ├── config.py
 │   ├── models.py
 │   ├── clock.py
+│   ├── ambr/
+│   │   └── client.py
 │   ├── hoyolab/
 │   │   ├── client.py
 │   │   ├── map.py
 │   │   └── cost_cache.py
+│   ├── meta/
+│   │   ├── __init__.py
+│   │   ├── client.py
+│   │   └── schema.py
 │   ├── notion/
+│   │   ├── build_card.py
 │   │   ├── client.py
 │   │   ├── props.py
 │   │   ├── schema.py
@@ -427,6 +445,7 @@ genshin-notion-planner/
 │   │   ├── needs.py
 │   │   └── daily.py
 │   └── planner/
+│       ├── build_card.py
 │       ├── needs.py
 │       ├── classify.py
 │       └── daily.py
@@ -441,13 +460,24 @@ genshin-notion-planner/
 │   └── endpoints.md
 ├── tests/
 │   ├── fixtures/
-│   ├── test_clock.py
+│   ├── test_ambr.py
+│   ├── test_build_card.py
 │   ├── test_classify.py
-│   ├── test_map.py
-│   ├── test_needs.py
-│   ├── test_notion_needs.py
+│   ├── test_cli.py
+│   ├── test_clock.py
+│   ├── test_config.py
 │   ├── test_daily.py
+│   ├── test_hoyolab_client.py
+│   ├── test_map.py
+│   ├── test_meta.py
+│   ├── test_meta_workflow.py
+│   ├── test_models.py
+│   ├── test_needs.py
 │   ├── test_notion_daily.py
+│   ├── test_notion_needs.py
+│   ├── test_notion_props.py
+│   ├── test_notion_repo.py
+│   ├── test_notion_schema.py
 │   └── fake_notion.py
 ├── .github/workflows/
 │   └── ci.yml
@@ -487,7 +517,7 @@ SPECIALTY_RESPAWN_HOURS=48
 
 `NOTION_PARENT_PAGE_ID` is the page the databases are created under (`Characters`, `Materials`, `Needs`, `Daily Log`, plus `Teams` in M9). Connect the integration to it before running `init-notion`. The `NOTION_DS_*` keys hold data source IDs, not database IDs. Under Notion API 2025-09-03 a database is a container, and pages, queries and relations all address its data source. `init-notion` writes each ID as soon as that database exists. If a run stops partway, the next run picks up where it left off instead of creating duplicates.
 
-`META_URL` and `META_TOKEN` (M8) point to the authenticated Cloudflare Worker serving `meta.json` from R2. `META_FILE` is an optional local path override for offline development or manual snapshots.
+`META_URL` and `META_TOKEN` (M8) point to the authenticated Cloudflare Worker / endpoint serving `meta.json` from R2 (`Authorization: Bearer <META_TOKEN>`, with `meta_token` excluded from `repr` and redacted from errors). `META_FILE` is an optional local path override for offline development or manual snapshots; when set in `.env`, relative paths resolve against the project root, while `gplanner sync-meta --file PATH` resolves relative to the current working directory. Validated snapshots are cached atomically under `.cache/meta/<version>/meta.json`. Local Compose credentials for the n8n pipeline live separately in `meta-n8n/.env` (uncommitted).
 
 `NOTION_MAP_BLOCK_ID` is optional. It's the ID of a synced block you made that holds the sized map embed (section 6.3). Share its page with the integration.
 
@@ -509,6 +539,8 @@ The daily page should get written even when parts of a run fail, with a warning 
 | Any other sync-roster or sync-needs failure (HoYoLAB, a Notion request, a bad data file) | `run` reports it, goes on to the next step, and puts it under the daily page's warnings. Exit code is non-zero. Ordinary sync warnings, like a target below the current level, go to the log only. |
 | Map static calls fail | Use the newest cached version. With no cache, farm list items have no map links. |
 | Map data shape changed | Same as above, and the error is logged with the endpoint name. |
+| `META_URL` / `META_FILE` unreachable or invalid | Degrade to the newest valid `.cache/meta/<version>/meta.json` with a warning (`gplanner sync-meta` exits 0 on old cache, or 1 if no valid cache exists). |
+| Weekly n8n workflow LLM or schema check fails | Workflow throws before writing or uploading `meta.json`, leaving the previous snapshot untouched. |
 | Notion 429 | notion-client waits for the time Notion's Retry-After header says, then retries. |
 | Notion property missing or renamed | Fail fast and name the property. `init-notion --check` explains how to fix it. In `run` this stops everything before the daily page, which couldn't be written safely either. |
 
@@ -590,7 +622,7 @@ GitHub Actions is worth trying once the local run is reliable (`cron: "10 20 * *
 | M5 | Done | Scheduler, weekly block, failure warnings | A week of unattended runs with no duplicate pages |
 | M6 | Done | `v3/batch_compute` (`uid`/`region`, live `lack_num`/inventory, `drop_day`, boss/monster sources, weapon costs); full-roster equipped artifacts & live stats; patch-cached `ambr` (`gi.yatta.moe`) adapter | `sync-roster` & `sync-needs` run with zero manual `Owned` counts and auto-classify materials across all regions including Natlan/Nod-Krai/Snezhnaya |
 | M7 | Done | Visual Notion workspace: `Characters` avatar `icon` + namecard `cover` + Build Card body (preserving notes below divider); `Materials` icons; `Daily Log` domain banners | Gallery view shows character namecard cards, icons appear across databases, and Nahida's page renders her visual build sheet without touching user notes |
-| M8 | Planned | **Local-first n8n meta pipeline (`meta-n8n/`):** Docker Compose (n8n + Postgres) + exportable weekly workflow JSON fetching Abyss/Theater usage & KQM/Helper Team guides → `meta.json` + strict schema + `gplanner sync-meta` loader/cache | Local n8n workflow produces a valid `meta.json` with current meta DPS/supports, teams, and build stop-points; `gplanner` validates and caches it cleanly |
+| M8 | In progress | **Local-first n8n meta pipeline (`meta-n8n/`):** Docker Compose (n8n + Postgres) + exportable weekly workflow JSON fetching Abyss/Theater usage & KQM/Helper Team guides → `meta.json` + strict schema + `gplanner sync-meta` loader/cache *(implemented & offline-verified; live Docker/n8n execution pending)* | Local n8n workflow produces a valid `meta.json` with current meta DPS/supports, teams, and build stop-points; `gplanner` validates and caches it cleanly |
 | M9 | Planned | Pure `planner/recommend.py` matching `meta.json` against owned roster (constellations, weapons, artifacts); `Teams` database; progressive auto-pilot (2 Abyss teams → 3rd Stygian Onslaught/Theater team once Ready) setting Lv 90 char/weapon & resin-efficient talent targets in `Characters` while honoring `Manual override` | System ranks your top buildable meta teams, auto-populates build priorities and stop-points, and never overwrites `Manual override` rows |
 | M10 | Planned | Pure `planner/resin.py` dynamic daily resin budgeter (`current + regen before reset`, Condensed equivalents; Monday weekly bosses only when drops are lacked → day-locked weapon/talent domains → bosses/ley lines → shared artifact domains + 0-resin overworld routes) rendered on `Daily Log` + structured `snapshot.json` export | Daily Log shows a complete dynamic-resin run-by-run action plan (with Condensed counts & domain banners) + 0-resin map routes matching today's server day and live shortages |
 | M11a | Planned | **Local Web App & API (`web/`):** React + Vite + TypeScript (Cloudflare Vite plugin on Workers) + Hono API + D1 + R2 running locally via `cf dev`; visual Genshin build cards, meta teams, live reset/resin countdowns, interactive resin budgeter, sync logs, public demo mode, and `POST /api/ingest` sink from `gplanner` | Full end-to-end build (`gplanner` + local n8n + Notion + local `cf dev` web app) runs and passes locally with zero cloud deploy yet |

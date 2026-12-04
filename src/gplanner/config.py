@@ -11,6 +11,7 @@ import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from dotenv import dotenv_values, set_key
@@ -69,6 +70,11 @@ class Settings:
     # Optional: a synced block you made holding the sized map embed (DESIGN.md 6.3).
     notion_map_block_id: str | None = None
 
+    # Weekly meta pipeline (M8: DESIGN.md sections 4.5 and 10)
+    meta_url: str | None = None
+    meta_token: str | None = field(default=None, repr=False)
+    meta_file: str | None = None
+
     def __post_init__(self) -> None:
         try:
             ZoneInfo(self.local_tz)
@@ -84,6 +90,12 @@ class Settings:
             raise ConfigError(
                 f"SPECIALTY_RESPAWN_HOURS must be positive, got {self.specialty_respawn_hours}"
             )
+        if self.meta_url is not None:
+            parsed = urlsplit(self.meta_url.strip())
+            if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+                raise ConfigError(
+                    f"META_URL must be a valid http:// or https:// URL, got {self.meta_url!r}"
+                )
 
     @classmethod
     def load(cls, env: Mapping[str, str | None] | None = None) -> Settings:
@@ -130,6 +142,9 @@ class Settings:
             notion_ds_needs=text("NOTION_DS_NEEDS"),
             notion_ds_daily=text("NOTION_DS_DAILY"),
             notion_map_block_id=text("NOTION_MAP_BLOCK_ID"),
+            meta_url=text("META_URL"),
+            meta_token=text("META_TOKEN"),
+            meta_file=text("META_FILE"),
         )
 
 
