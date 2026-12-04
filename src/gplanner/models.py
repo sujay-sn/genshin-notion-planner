@@ -7,6 +7,8 @@ genshin.py change inside one folder (DESIGN.md section 3).
 
 from __future__ import annotations
 
+from collections import Counter
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 # Character level caps before each ascension: ascension N lifts the cap from
@@ -29,6 +31,40 @@ def ascension_for_level(level: int) -> tuple[int, bool]:
 
 
 @dataclass(frozen=True)
+class ArtifactStat:
+    """One main or sub stat on an equipped artifact."""
+
+    name: str
+    value: str
+    rolls: int = 0
+
+
+@dataclass(frozen=True)
+class ArtifactSnapshot:
+    """One equipped artifact on a character."""
+
+    id: int
+    name: str
+    slot: str
+    set_name: str
+    rarity: int
+    level: int
+    main_stat: ArtifactStat
+    sub_stats: tuple[ArtifactStat, ...]
+    icon: str | None = None
+
+
+@dataclass(frozen=True)
+class CharacterStat:
+    """One live character stat from HoYoLAB character detail."""
+
+    name: str
+    final: str
+    base: str = ""
+    add: str = ""
+
+
+@dataclass(frozen=True)
 class WeaponSnapshot:
     hoyo_id: int
     name: str
@@ -36,6 +72,7 @@ class WeaponSnapshot:
     level: int
     ascension: int
     refinement: int
+    icon: str | None = None
 
     @property
     def label(self) -> str:
@@ -67,6 +104,19 @@ class CharacterSnapshot:
     constellation: int
     talents: Talents | None
     weapon: WeaponSnapshot
+    icon: str | None = None
+    display_image: str | None = None
+    talent_icons: tuple[str, ...] = ()
+    artifacts: tuple[ArtifactSnapshot, ...] = ()
+    stats: tuple[CharacterStat, ...] = ()
+
+    @property
+    def equipped_set_summary(self) -> str:
+        """Summary of active 2pc/4pc artifact set bonuses, e.g. '4pc Deepwood Memories'."""
+        counts = Counter(a.set_name.strip() for a in self.artifacts if a.set_name.strip())
+        bonuses = [(4 if count >= 4 else 2, name) for name, count in counts.items() if count >= 2]
+        bonuses.sort(key=lambda item: (-item[0], item[1]))
+        return " / ".join(f"{pieces}pc {name}" for pieces, name in bonuses)
 
 
 @dataclass(frozen=True)
@@ -127,19 +177,57 @@ class CostRequest:
     level_current: int
     level_target: int
     talents: tuple[TalentStep, ...] = ()
+    weapon_id: int | None = None
+    weapon_level_current: int | None = None
+    weapon_level_target: int | None = None
+
+    @property
+    def has_weapon(self) -> bool:
+        return (
+            self.weapon_id is not None
+            and self.weapon_level_current is not None
+            and self.weapon_level_target is not None
+            and self.weapon_level_target > self.weapon_level_current
+        )
 
     @property
     def is_empty(self) -> bool:
-        return self.level_target <= self.level_current and not self.talents
+        return self.level_target <= self.level_current and not self.talents and not self.has_weapon
 
 
 @dataclass(frozen=True)
 class MaterialCost:
-    """One material from the calculator, summed over level and talents."""
+    """One material from the calculator, summed over level, talents, and weapon."""
 
     item_id: int
     name: str
     quantity: int
+    icon: str | None = None
+    lacking: int | None = None
+
+
+@dataclass(frozen=True)
+class BatchMaterialSource:
+    """Per-material source metadata from HoYoLAB v3/batch_compute."""
+
+    item_id: int
+    material_source: str
+    domain_name: str | None = None
+    drop_days: tuple[str, ...] = ()
+    monster_name: str | None = None
+    monster_icon: str | None = None
+    map_url: str | None = None
+
+
+@dataclass(frozen=True)
+class BatchCostResult:
+    """Combined costs, live inventory shortages, and source metadata from batch_compute."""
+
+    per_character: Mapping[int, tuple[MaterialCost, ...]]
+    overall: tuple[MaterialCost, ...]
+    available: Mapping[int, int]
+    sources: Mapping[int, BatchMaterialSource]
+    has_user_info: bool
 
 
 @dataclass(frozen=True)
@@ -184,6 +272,8 @@ class Material:
     resin_cost: int | None = None
     spawn_points: int | None = None
     map_link: str | None = None
+    icon: str | None = None
+    owned: int | None = None
 
     @property
     def classified(self) -> bool:
@@ -191,6 +281,67 @@ class Material:
 
 
 UNCLASSIFIED = "Unclassified"
+
+
+# Project Amber static game data (M6)
+
+
+@dataclass(frozen=True)
+class AmbrDomain:
+    """One daily domain entry from Project Amber."""
+
+    id: int
+    name: str
+    kind: str  # "Talent book" or "Weapon material"
+    region: str | None
+    days: tuple[str, ...]
+    reward_ids: tuple[int, ...]
+
+
+@dataclass(frozen=True)
+class AmbrAvatar:
+    """One playable character entry from Project Amber."""
+
+    id: int
+    name: str
+    element: str
+    weapon_type: str
+    rarity: int
+    region: str | None
+    icon_url: str
+    namecard_url: str | None = None
+
+
+@dataclass(frozen=True)
+class AmbrWeapon:
+    """One weapon entry from Project Amber."""
+
+    id: int
+    name: str
+    weapon_type: str
+    rarity: int
+    icon_url: str
+
+
+@dataclass(frozen=True)
+class AmbrArtifactSet:
+    """One artifact set entry from Project Amber."""
+
+    id: int
+    name: str
+    icon_url: str
+    bonuses: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class AmbrData:
+    """Patch-cached static game data from Project Amber (gi.yatta.moe)."""
+
+    version: str
+    avatars: dict[int, AmbrAvatar]
+    weapons: dict[int, AmbrWeapon]
+    artifact_sets: dict[int, AmbrArtifactSet]
+    domains_by_item: dict[int, AmbrDomain]
 
 
 # Daily page (M4)

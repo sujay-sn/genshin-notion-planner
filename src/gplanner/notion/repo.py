@@ -45,6 +45,7 @@ def character_values(c: CharacterSnapshot) -> dict[str, Any]:
         "Ascension": c.ascension,
         "Constellation": c.constellation,
         "Weapon": c.weapon.label,
+        "Equipped set": c.equipped_set_summary,
     }
     if c.talents is not None:
         values.update(Normal=c.talents.normal, Skill=c.talents.skill, Burst=c.talents.burst)

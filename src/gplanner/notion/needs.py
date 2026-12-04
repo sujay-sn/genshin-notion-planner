@@ -111,7 +111,7 @@ def read_build_targets(pages: Sequence[dict[str, Any]]) -> tuple[list[BuildTarge
 
 def material_values(m: Material) -> dict[str, Any]:
     """Script-owned Materials values for one material."""
-    return {
+    values: dict[str, Any] = {
         "Name": m.name,
         MATERIAL_KEY: m.item_id,
         "Type": m.type,
@@ -122,6 +122,9 @@ def material_values(m: Material) -> dict[str, Any]:
         "Spawn points": m.spawn_points,
         "Map link": m.map_link,
     }
+    if m.owned is not None:
+        values["Owned"] = m.owned
+    return values
 
 
 @dataclass(frozen=True)

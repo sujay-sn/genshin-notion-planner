@@ -229,3 +229,18 @@ def test_duplicate_and_broken_needs_rows() -> None:
     assert any("'Stray row' links 0 characters and 0 materials" in w for w in n_plan.warnings)
     assert any(w.startswith("An empty Needs row") for w in n_plan.warnings)
     assert len(n_plan.warnings) == 2
+
+
+def test_owned_is_synced_when_provided_and_preserved_when_none() -> None:
+    ws = Workspace()
+    a = ws.add_character("Fixture A", 90000001)
+    ws.sync({a: costs((MORA, 1000))}, [dataclasses.replace(MORA, owned=450)])
+    assert decode(ws.pages(ws.materials)[0]["properties"]["Owned"]) == 450
+
+    writes = len(ws.fake.writes())
+    ws.sync({a: costs((MORA, 1000))}, [MORA])
+    assert decode(ws.pages(ws.materials)[0]["properties"]["Owned"]) == 450
+    assert len(ws.fake.writes()) == writes
+
+    ws.sync({a: costs((MORA, 1000))}, [dataclasses.replace(MORA, owned=600)])
+    assert decode(ws.pages(ws.materials)[0]["properties"]["Owned"]) == 600

@@ -7,8 +7,9 @@ from pathlib import Path
 
 import pytest
 
+from gplanner.ambr.client import parse_ambr_data
 from gplanner.hoyolab.map import parse_map_data
-from gplanner.models import UNCLASSIFIED, MaterialCost
+from gplanner.models import UNCLASSIFIED, BatchMaterialSource, MaterialCost
 from gplanner.planner.classify import (
     DAYS,
     DataFileError,
@@ -191,3 +192,128 @@ def test_bad_yaml_is_a_data_file_error(tmp_path: Path) -> None:
     path.write_text("talent_books: [unclosed", encoding="utf-8")
     with pytest.raises(DataFileError, match="domain_schedule.yaml"):
         load_domain_schedule(path)
+
+
+# batch_compute + Project Amber classification (M6)
+
+
+def ambr_data():
+    ambr_dir = Path(__file__).parent / "fixtures" / "ambr"
+    raw = {
+        name: json.loads((ambr_dir / f"{name}.json").read_text(encoding="utf-8"))
+        for name in ("avatar", "weapon", "reliquary", "daily_dungeon", "namecard")
+    }
+    return parse_ambr_data("72f1", raw)
+
+
+def test_classify_uses_batch_sources_and_ambr_for_newer_regions() -> None:
+    sources = {
+        90200001: BatchMaterialSource(
+            90200001, "MT_DUNGEON", domain_name="Blazing Ruins", drop_days=("Mon", "Thu")
+        ),
+        90100002: BatchMaterialSource(
+            90100002,
+            "MT_MONSTER",
+            monster_name="Fixture Hypostasis",
+            monster_icon="https://example.invalid/hypostasis.png",
+        ),
+        90100004: BatchMaterialSource(
+            90100004, "MT_MONSTER", monster_name="Fixture Fungus", monster_icon=""
+        ),
+        90100006: BatchMaterialSource(
+            90100006,
+            "MT_WEEKLY_DUNGEON",
+            monster_name="Fixture Weekly Boss",
+            monster_icon="https://example.invalid/weekly.png",
+        ),
+        90100099: BatchMaterialSource(
+            90100099,
+            "MT_WORLD",
+            map_url="https://act.hoyolab.com/ys/app/interactive-map/index.html?lang=en-us#/map/2?share_id=x",
+        ),
+    }
+    ambr = ambr_data()
+    owned = {90200001: 12, 90100002: 8}
+
+    natlan_book = classify(
+        MaterialCost(90200001, "Teachings of Contention", 9, icon="https://example.invalid/b.png"),
+        DomainSchedule(()),
+        None,
+        Overrides(),
+        batch_sources=sources,
+        ambr_data=ambr,
+        owned_by_item=owned,
+    )
+    assert (natlan_book.type, natlan_book.source, natlan_book.region) == (
+        "Talent book",
+        "Blazing Ruins",
+        "Natlan",
+    )
+    assert natlan_book.farm_days == ("Mon", "Thu", "Sun")
+    assert natlan_book.owned == 12
+    assert natlan_book.icon == "https://example.invalid/b.png"
+
+    boss = classify(
+        cost(90100002, "Fixture Boss Core"),
+        DomainSchedule(()),
+        None,
+        Overrides(),
+        batch_sources=sources,
+        owned_by_item=owned,
+    )
+    assert (boss.type, boss.source, boss.resin_cost, boss.owned) == (
+        "Boss drop",
+        "Fixture Hypostasis",
+        40,
+        8,
+    )
+
+    enemy = classify(
+        cost(90100004, "Fixture Pollen"),
+        DomainSchedule(()),
+        None,
+        Overrides(),
+        batch_sources=sources,
+    )
+    assert (enemy.type, enemy.source, enemy.resin_cost) == (
+        "Common enemy drop",
+        "Fixture Fungus",
+        0,
+    )
+
+    weekly = classify(
+        cost(90100006, "Fixture Puppet String"),
+        DomainSchedule(()),
+        None,
+        Overrides(),
+        batch_sources=sources,
+    )
+    assert (weekly.type, weekly.source, weekly.resin_cost) == (
+        "Weekly boss drop",
+        "Fixture Weekly Boss",
+        60,
+    )
+
+    nod_krai_weapon = classify(
+        cost(90300001, "Nod-Krai Weapon Mat"),
+        DomainSchedule(()),
+        None,
+        Overrides(),
+        ambr_data=ambr,
+    )
+    assert (nod_krai_weapon.type, nod_krai_weapon.source, nod_krai_weapon.region) == (
+        "Weapon material",
+        "Lunar Spire",
+        "Nod-Krai",
+    )
+    assert nod_krai_weapon.farm_days == ("Mon", "Sun")
+
+    # YAML override still wins over batch_sources when present.
+    mora = classify(
+        cost(202, "Mora"),
+        SCHEDULE,
+        map_data(),
+        OVERRIDES,
+        batch_sources={202: BatchMaterialSource(202, "MT_SPECIAL")},
+    )
+    assert (mora.type, mora.source) == ("Mora", "Ley Line")

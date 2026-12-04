@@ -99,6 +99,7 @@ CHARACTERS = DatabaseSpec(
         "Skill": _number(),
         "Burst": _number(),
         "Weapon": _text(),
+        "Equipped set": _text(),
         "Last synced": _date(),
         # Yours
         "Building": _checkbox(),
@@ -123,6 +124,7 @@ CHARACTERS = DatabaseSpec(
             "Skill",
             "Burst",
             "Weapon",
+            "Equipped set",
             "Last synced",
         }
     ),
@@ -143,8 +145,8 @@ MATERIALS = DatabaseSpec(
         "Resin cost": _number(),
         "Spawn points": _number(),
         "Map link": _url(),
-        # Yours
         "Owned": _number(),
+        # Yours
         "Last collected": _date(),
     },
     script_owned=frozenset(
@@ -158,6 +160,7 @@ MATERIALS = DatabaseSpec(
             "Resin cost",
             "Spawn points",
             "Map link",
+            "Owned",
         }
     ),
     # Notion's: the reverse side of Needs.Material, and what's built on it.
@@ -266,6 +269,30 @@ async def _data_source_id(notion: AsyncClient, database: Mapping[str, Any], titl
     return sources[0]["id"]
 
 
+async def _ensure_missing_properties(
+    notion: AsyncClient,
+    spec: DatabaseSpec,
+    ds_id: str,
+    *,
+    dry_run: bool,
+) -> list[str]:
+    """Add any new schema properties to an existing database without touching existing ones."""
+    source = await call(f"Read {spec.title}", notion.data_sources.retrieve(data_source_id=ds_id))
+    existing = source["properties"]
+    missing = {
+        name: dict(config) for name, config in spec.properties.items() if name not in existing
+    }
+    if not missing:
+        return []
+    if not dry_run:
+        await call(
+            f"Update {spec.title} properties",
+            notion.data_sources.update(data_source_id=ds_id, properties=missing),
+        )
+    verb = "Would add" if dry_run else "Added"
+    return [f"{verb} to {spec.title}: {', '.join(missing)}"]
+
+
 async def init_workspace(
     notion: AsyncClient,
     settings: Settings,
@@ -281,8 +308,13 @@ async def init_workspace(
     verb = "Would create" if dry_run else "Created"
 
     for spec in DATABASES:
-        if ids[spec.env_key]:
-            log.append(f"{spec.title}: already set up ({spec.env_key}), skipped")
+        ds_id = ids[spec.env_key]
+        if ds_id:
+            added = await _ensure_missing_properties(notion, spec, ds_id, dry_run=dry_run)
+            if added:
+                log.extend(added)
+            else:
+                log.append(f"{spec.title}: already set up ({spec.env_key}), skipped")
             continue
         properties = _create_properties(spec, {k: v or "<new>" for k, v in ids.items()})
         if dry_run:

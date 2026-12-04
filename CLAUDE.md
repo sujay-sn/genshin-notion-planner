@@ -8,7 +8,7 @@ docs/endpoints.md describes the unofficial map endpoints.
 ## Hard rules
 - Never read, print, or commit .env or any *.har file. Secrets reach the code only
   through config.py. Never ask me to paste cookies or tokens into the chat.
-- Only src/gplanner/hoyolab/ and src/gplanner/notion/ make network calls.
+- Only src/gplanner/hoyolab/, src/gplanner/ambr/, and src/gplanner/notion/ make network calls.
   planner/ and clock.py are pure and make no network calls.
 - All date and time logic lives in clock.py. Compare in UTC or server time, and
   convert to local only for display. Offsets and zones come from config.

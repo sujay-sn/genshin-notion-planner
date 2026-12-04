@@ -33,7 +33,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import datetime
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any, Protocol, TypeVar
 
 import aiohttp
@@ -42,9 +42,15 @@ import pydantic
 from genshin.client.components.calculator.calculator import Calculator
 
 from gplanner.config import ConfigError, Settings
+from gplanner.hoyolab.map import english_link
 from gplanner.models import (
     TALENT_SLOTS,
+    ArtifactSnapshot,
+    ArtifactStat,
+    BatchCostResult,
+    BatchMaterialSource,
     CharacterSnapshot,
+    CharacterStat,
     CostRequest,
     DailyNotes,
     MaterialCost,
@@ -104,6 +110,17 @@ class GenshinApi(Protocol):
     ) -> genshin.models.CalculatorCharacterDetails: ...
 
     def calculator(self) -> Calculator: ...
+
+    async def request_calculator(
+        self,
+        endpoint: str,
+        *,
+        method: str = "POST",
+        lang: str | None = None,
+        params: Mapping[str, Any] | None = None,
+        data: Mapping[str, Any] | None = None,
+        api_version: int = 1,
+    ) -> Mapping[str, Any]: ...
 
     async def get_genshin_notes(
         self, uid: int | None = None, *, autoauth: bool = True
@@ -286,6 +303,56 @@ class HoyolabClient:
         result = await self._call("Calculator", calculator.calculate)
         return total_costs(result)
 
+    async def fetch_batch_costs(self, requests: Sequence[CostRequest]) -> BatchCostResult:
+        """Costs, live inventory shortages, and material sources via v3/batch_compute.
+
+        Sending top-level ``uid`` and ``region`` populates ``has_user_info`` and
+        returns real ``lack_num`` shortages (including craftable lower tiers).
+        """
+        active = [req for req in requests if not req.is_empty]
+        if not active:
+            return BatchCostResult({}, (), {}, {}, False)
+
+        items: list[dict[str, Any]] = []
+        for req in active:
+            item: dict[str, Any] = {
+                "avatar_id": req.hoyo_id,
+                "avatar_level_current": req.level_current,
+                "avatar_level_target": req.level_target,
+            }
+            if req.hoyo_id in TRAVELER_IDS and req.element:
+                element_id = _ELEMENT_IDS.get(req.element)
+                if element_id:
+                    item["element_attr_id"] = element_id
+            if req.talents:
+                slots = _talent_slots(await self._calculator_details(req.hoyo_id))
+                item["skill_list"] = [
+                    {
+                        "id": slots[step.slot].group_id,
+                        "level_current": step.current,
+                        "level_target": step.target,
+                    }
+                    for step in req.talents
+                ]
+            if req.has_weapon:
+                item["weapon"] = {
+                    "id": req.weapon_id,
+                    "level_current": req.weapon_level_current,
+                    "level_target": req.weapon_level_target,
+                }
+            items.append(item)
+
+        region = genshin.utility.recognize_genshin_server(self.uid)
+        raw = await self._call(
+            "Batch calculator",
+            lambda: self._api.request_calculator(
+                "batch_compute",
+                api_version=3,
+                data={"items": items, "uid": str(self.uid), "region": region},
+            ),
+        )
+        return parse_batch_result(raw, active)
+
     async def fetch_notes(self) -> DailyNotes:
         """Resin, commissions, expeditions, teapot and weekly boss discounts.
 
@@ -343,17 +410,139 @@ def _talent_slots(
 
 
 def total_costs(result: genshin.models.CalculatorResult) -> tuple[MaterialCost, ...]:
-    """Level and talent materials summed by item, in the calculator's order.
-
-    Weapon and artifact costs are left out: nothing asks for them.
-    """
-    consumables = [*result.character, *(m for t in result.talents for m in t.materials)]
+    """Level, talent, and weapon materials summed by item, in the calculator's order."""
+    consumables = [
+        *result.character,
+        *result.weapon,
+        *(m for t in result.talents for m in t.materials),
+    ]
     totals: dict[int, MaterialCost] = {}
     for item in consumables:
         previous = totals.get(item.id)
         quantity = item.amount + (previous.quantity if previous else 0)
-        totals[item.id] = MaterialCost(item_id=item.id, name=item.name, quantity=quantity)
+        totals[item.id] = MaterialCost(
+            item_id=item.id,
+            name=item.name,
+            quantity=quantity,
+            icon=item.icon or (previous.icon if previous else None) or None,
+        )
     return tuple(cost for cost in totals.values() if cost.quantity > 0)
+
+
+_DROP_DAY_NAMES: dict[int, str] = {
+    0: "Mon",
+    1: "Tue",
+    2: "Wed",
+    3: "Thu",
+    4: "Fri",
+    5: "Sat",
+    6: "Sun",
+}
+_ORDERED_DAYS: tuple[str, ...] = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+
+
+def parse_drop_days(raw_days: Sequence[Any]) -> tuple[str, ...]:
+    """Convert HoYoLAB ``drop_day`` weekday integers/strings (0=Mon..6=Sun) to short names."""
+    picked: set[str] = set()
+    for day in raw_days:
+        try:
+            idx = int(day)
+        except (TypeError, ValueError):
+            continue
+        name = _DROP_DAY_NAMES.get(idx)
+        if name is not None:
+            picked.add(name)
+    return tuple(name for name in _ORDERED_DAYS if name in picked)
+
+
+def _sum_raw_consumables(entries: Sequence[Mapping[str, Any]]) -> tuple[MaterialCost, ...]:
+    totals: dict[int, MaterialCost] = {}
+    for entry in entries:
+        item_id = int(entry["id"])
+        amount = int(entry.get("num") or 0)
+        if amount <= 0:
+            continue
+        previous = totals.get(item_id)
+        quantity = amount + (previous.quantity if previous else 0)
+        icon = entry.get("icon") or (previous.icon if previous else None) or None
+        totals[item_id] = MaterialCost(
+            item_id=item_id, name=str(entry["name"]), quantity=quantity, icon=icon
+        )
+    return tuple(totals.values())
+
+
+def parse_batch_result(raw: Mapping[str, Any], requests: Sequence[CostRequest]) -> BatchCostResult:
+    """Parse HoYoLAB ``v3/batch_compute`` JSON into project models."""
+    has_user_info = bool(raw.get("has_user_info"))
+    available: dict[int, int] = {}
+    for entry in raw.get("available_material") or ():
+        amount = int(entry.get("num") or 0)
+        if amount > 0:
+            available[int(entry["id"])] = amount
+
+    overall_list: list[MaterialCost] = []
+    for entry in raw.get("overall_consume") or ():
+        amount = int(entry.get("num") or 0)
+        if amount <= 0:
+            continue
+        lack = entry.get("lack_num")
+        overall_list.append(
+            MaterialCost(
+                item_id=int(entry["id"]),
+                name=str(entry["name"]),
+                quantity=amount,
+                icon=entry.get("icon") or None,
+                lacking=int(lack) if lack is not None else None,
+            )
+        )
+
+    per_character: dict[int, tuple[MaterialCost, ...]] = {}
+    for req, item in zip(requests, raw.get("items") or (), strict=False):
+        consumables = [
+            *(item.get("avatar_consume") or ()),
+            *(item.get("weapon_consume") or ()),
+            *(
+                m
+                for skill in (item.get("skills_consume") or ())
+                for m in (skill.get("consume_list") or ())
+            ),
+        ]
+        per_character[req.hoyo_id] = _sum_raw_consumables(consumables)
+
+    sources: dict[int, BatchMaterialSource] = {}
+    omc = raw.get("overall_material_consume") or {}
+    if isinstance(omc, Mapping):
+        for bucket in ("avatar_consume", "avatar_skill_consume", "weapon_consume"):
+            for entry in omc.get(bucket) or ():
+                mat_source = str(entry.get("material_source") or "")
+                domain = entry.get("dungeon_calendar") or {}
+                monster = entry.get("monster") or {}
+                raw_map_url = entry.get("map_url") or None
+                map_url = english_link(str(raw_map_url)) if raw_map_url else None
+                for consume in entry.get("consume") or ():
+                    item_id = int(consume["id"])
+                    candidate = BatchMaterialSource(
+                        item_id=item_id,
+                        material_source=mat_source,
+                        domain_name=domain.get("dungeon_name") or None,
+                        drop_days=parse_drop_days(domain.get("drop_day") or ()),
+                        monster_name=monster.get("monster_name") or None,
+                        monster_icon=monster.get("monster_icon") or None,
+                        map_url=map_url,
+                    )
+                    existing = sources.get(item_id)
+                    if existing is None or (
+                        existing.material_source == "MT_SPECIAL" and mat_source != "MT_SPECIAL"
+                    ):
+                        sources[item_id] = candidate
+
+    return BatchCostResult(
+        per_character=per_character,
+        overall=tuple(overall_list),
+        available=available,
+        sources=sources,
+        has_user_info=has_user_info,
+    )
 
 
 def _talents_from_levels(talents: Sequence[T]) -> tuple[T, T, T] | None:
@@ -435,6 +624,49 @@ def normalize_character(
     talents, reason = base_talents_from_detail(raw)
     ascension, ambiguous = ascension_for_level(raw.level)
     weapon = raw.weapon
+
+    active_skills = [s for s in raw.skills if s.skill_type == _ACTIVE_SKILL_TYPE]
+    picked_skills = _talents_from_levels(active_skills)
+    talent_icons = (
+        tuple(str(s.icon) for s in picked_skills if getattr(s, "icon", ""))
+        if picked_skills is not None
+        else ()
+    )
+
+    artifacts = tuple(
+        ArtifactSnapshot(
+            id=a.id,
+            name=a.name,
+            slot=a.pos_name,
+            set_name=a.set.name,
+            rarity=a.rarity,
+            level=a.level,
+            main_stat=ArtifactStat(
+                name=a.main_stat.info.name,
+                value=a.main_stat.value,
+                rolls=a.main_stat.times,
+            ),
+            sub_stats=tuple(
+                ArtifactStat(name=s.info.name, value=s.value, rolls=s.times) for s in a.sub_stats
+            ),
+            icon=getattr(a, "icon", None) or None,
+        )
+        for a in (getattr(raw, "artifacts", None) or ())
+    )
+
+    raw_props = [
+        *(getattr(raw, "selected_properties", None) or ()),
+        *(getattr(raw, "extra_properties", None) or ()),
+    ]
+    seen_stats: set[str] = set()
+    stats: list[CharacterStat] = []
+    for prop in raw_props:
+        stat_name = prop.info.name
+        if not stat_name or stat_name in seen_stats:
+            continue
+        seen_stats.add(stat_name)
+        stats.append(CharacterStat(name=stat_name, final=prop.final, base=prop.base, add=prop.add))
+
     snapshot = CharacterSnapshot(
         hoyo_id=raw.id,
         name=raw.name,
@@ -453,6 +685,12 @@ def normalize_character(
             level=weapon.level,
             ascension=weapon.ascension,
             refinement=weapon.refinement,
+            icon=getattr(weapon, "icon", None) or None,
         ),
+        icon=getattr(raw, "icon", None) or None,
+        display_image=getattr(raw, "display_image", None) or None,
+        talent_icons=talent_icons,
+        artifacts=artifacts,
+        stats=tuple(stats),
     )
     return snapshot, reason
