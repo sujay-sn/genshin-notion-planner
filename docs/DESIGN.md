@@ -1,71 +1,105 @@
 # Genshin Notion Planner: Design
 
-**Version:** 2 (November 2026)
+**Version:** 3 (December 2026)
 **Owner:** Sujay
-**Status:** Draft, ready to start building
+**Status:** M0–M5 live; v3 (M6–M11) designed, ready to build locally then deploy to Cloudflare
 
 ## 1. What this is
 
-A Python tool that keeps a Notion planner in sync with a Genshin Impact account (AR 59, Asia server). It pulls the character roster from HoYoLAB, works out which materials each character still needs, and writes a daily page that says what to farm today, for whom, and where. The official Teyvat Interactive Map is embedded in the daily page, so "where" is one tap away.
+A Python tool that keeps a Notion planner in sync with a Genshin Impact account (AR 59, Asia server). It pulls the character roster, equipped artifacts, and live material shortages from HoYoLAB, matches your owned roster against the current meta (fetched weekly by a self-hosted n8n pipeline on Cloudflare Containers), works out which teams and characters to build, and writes a visual, resin-efficient daily page saying exactly what to farm today, for whom, and where. The official Teyvat Interactive Map is embedded in the daily page, so "where" is one tap away.
 
-Notion is the interface. The script does the bookkeeping. You set targets and priorities, and the script handles everything else.
+Notion is the interface. The script does the bookkeeping and optimization. By default the planner runs on auto-pilot from the meta and your owned roster, with a per-character manual override whenever you want to steer things yourself.
 
 ## 2. Requirements
 
 ### What it does
 
-1. **Roster sync.** Every owned character in Notion, with level, ascension, constellation, talents and weapon.
-2. **Needs.** For each character you mark as building, the materials needed to go from current levels to your targets.
-3. **Daily page.** Created after each server reset: live resin and when it fills, commissions, expeditions, and a farm list of what's farmable today on the server, sorted by priority, with a link to the right map route.
-4. **Weekly section.** On the server's Monday: weekly boss discounts left and other weekly resets.
-5. **Map.** The official interactive map embedded in the daily page, plus per-material links that open the right harvest route.
+1. **Roster & build sync.** Every owned character in Notion, with level, ascension, constellation, base talents, equipped weapon, equipped artifacts (sets, main stats, substats), live stats, and visual card assets (avatar icon, namecard banner cover, build sheet).
+2. **Meta & team matching (M8–M9).** A weekly n8n workflow on Cloudflare Containers aggregates current endgame usage and community build guides into `meta.json` in Cloudflare R2. The planner matches `meta.json` against your owned roster to surface your strongest buildable teams (`Teams` database) and auto-prioritize characters and cost-effective targets (level, talents, weapon, artifact set), unless you lock a character with `Manual override`.
+3. **Zero-manual-entry needs (M3, upgraded in M6).** For each character being built, exact material costs *and* live in-game shortages (`lack_num`) via HoYoLAB's `v3/batch_compute`, covering character level, talents, and weapons across all regions.
+4. **Resin-efficient daily page (M4, upgraded in M10).** Created after each server reset: live resin and when it fills, commissions, expeditions, a **resin-budgeted daily action plan** (allocating ~180 resin across Monday weekly boss discounts → day-locked weapon/talent domains → bosses/ley lines → shared artifact domains, with exact run/Condensed counts and domain banners), plus separate 0-resin overworld routes linked to the map.
+5. **Weekly section.** On the server's Monday: weekly boss discounts left, prioritized weekly boss drops, reputation bounties, and Parametric Transformer status.
+6. **Map.** The official interactive map embedded in the daily page, plus per-material English links that open the right harvest route.
 
 ### What it must get right
 
 - **Idempotent runs.** Running anything twice changes nothing the second time.
-- **Never overwrite your edits.** Every Notion property is owned by either the script or you (section 6.2).
+- **Never overwrite your edits.** Every Notion property and page region is owned by either the script or you (section 6.2). Auto-pilot writes only to characters where `Manual override` is unchecked.
 - **Server time is the truth for game logic.** Display times are converted to Boston time (section 7).
 - **Secrets stay out of git.** Cookies, tokens and raw captures never get committed.
-- **Breakage stays small.** HoYoLAB APIs are unofficial. When one changes, the run degrades and says so instead of failing outright (section 11).
+- **Breakage stays small.** HoYoLAB APIs and community meta sources are unofficial. When one changes, the run degrades to cached data and says so instead of failing outright (section 11).
 
 ### Scale and constraints
 
-One user, one account, a few runs a day, a roster under about 150 characters. Load doesn't matter. The real constraint is Notion's API limit of about three requests per second on average, which a run of this size stays well under. The stack is Python 3.11+, since genshin.py is Python and async.
+One user, one account, a few runs a day, a roster under about 150 characters. Load doesn't matter. The real constraint is Notion's API limit of about three requests per second on average, which a run of this size stays well under. The local stack is Python 3.11+, since genshin.py is Python and async. The weekly meta collector runs on Cloudflare (Workers Paid plan: self-hosted n8n on Cloudflare Containers + external Postgres + R2 + Access).
 
 ## 3. Architecture
 
 ```mermaid
 flowchart LR
-    sched["Task Scheduler<br/>4:10 PM local daily"] --> cli
+    subgraph cf["Cloudflare Platform (Local via cf dev / Docker first, then Custom Subdomains)"]
+        n8n["Self-hosted n8n<br/>n8n.yourdomain<br/>Cloudflare Container"] <--> pg[("Postgres<br/>local Docker -> Neon")]
+        n8n --> r2[("R2<br/>meta.json + snapshots")]
+        web["Web App & API<br/>genshin.yourdomain<br/>Workers + Static Assets"] <--> d1[("D1<br/>roster, teams, plans, logs")]
+        web <--> r2
+    end
+
+    sched["Daily Trigger<br/>Local Task Scheduler<br/>(or CF Container Cron in M11b)"] --> cli
 
     subgraph repo["Repo: gplanner"]
-        cli["CLI"] --> planner["planner<br/>needs, farm list"]
+        cli["CLI"] --> planner["planner<br/>recommend, needs,<br/>resin budget, daily"]
         clock["clock<br/>server day, resets"] --> planner
         hoyo["hoyolab/client<br/>genshin.py"] --> planner
         mapc["hoyolab/map<br/>label tree, game_item"] --> planner
-        data[("data/*.yaml")] --> planner
-        planner --> nrepo["notion/repo"]
-        mapc <--> cache[(".cache/map")]
+        ambrc["ambr/<br/>domains, sets, assets"] --> planner
+        metac["meta/<br/>meta.json loader"] --> planner
+        data[("data/*.yaml<br/>fallback overrides")] --> planner
+        planner --> nrepo["notion/repo<br/>Sink 1: Notion"]
+        planner --> push["web sync<br/>Sink 2: D1/R2 API"]
+        mapc <--> cache[(".cache/")]
+        ambrc <--> cache
+        metac <--> cache
     end
 
     hl[("HoYoLAB APIs")] --> hoyo
     ml[("Map static APIs")] --> mapc
-    nrepo <--> notion[("Notion<br/>Characters, Materials,<br/>Needs, Daily Log")]
+    al[("Project Amber<br/>gi.yatta.moe")] --> ambrc
+    web -.->|GET /api/meta.json| metac
+    push -.->|POST /api/ingest| web
+    nrepo <--> notion[("Notion<br/>Teams, Characters,<br/>Materials, Needs, Daily Log")]
     you(("You")) --> notion
+    you --> web
     notion -.->|daily page embeds| embed["Official map"]
 ```
 
-Five pieces, each with one job:
+Nine pieces, each with one job:
 
 | Component | Job | Talks to |
 |---|---|---|
-| `hoyolab/client.py` | Roster, talents, Real-Time Notes, calculator, all through genshin.py | HoYoLAB |
-| `hoyolab/map.py` | Map categories, character-to-map links, harvest routes, map version | Map static APIs |
+| `hoyolab/client.py` | Roster, equipped artifacts & stats, talents, Real-Time Notes, `v3/batch_compute` costs & live shortages, all through genshin.py | HoYoLAB |
+| `hoyolab/map.py` | Map categories, character-to-map links, English harvest routes, map version | Map static APIs |
+| `ambr/` *(M6)* | Patch-cached static game DB: weapon/artifact domains, unowned items, domain banners, namecard covers | `gi.yatta.moe` |
+| `meta/` *(M8)* | Fetches, validates, and caches `meta.json` (local `META_FILE` during dev, Worker URL in prod) | Local file / Cloudflare API |
 | `clock.py` | Server day, next reset, local display times | Nothing |
-| `planner/` | Pure logic: needs, material classification, farm list, page content | Nothing |
-| `notion/` | Schema setup, upserts, page creation | Notion |
+| `planner/` | Pure logic: meta-to-roster matching, needs, classification, resin budgeting, daily & build-card content, structured `snapshot.json` | Nothing |
+| `notion/` | Sink 1: schema setup, upserts, visual icons/covers, build cards, daily page diffing | Notion |
+| `meta-n8n/` *(M8)* | Local Docker Compose (dev) + Cloudflare Container config (prod) for self-hosted n8n + exportable weekly workflow JSON | Local Postgres / Neon / R2 |
+| `web/` *(M11)* | Sink 2: React + Vite + TypeScript (Cloudflare Vite plugin on Workers + Hono API) backed by D1 & R2 (`cf dev` locally, `genshin.<yourdomain>` in prod) | D1 / R2 / Cloudflare Access |
 
-Only `hoyolab/` imports genshin.py or calls HoYoLAB. Only `notion/` calls Notion. `planner/` and `clock.py` work on the project's own models in `models.py` and make no network calls, which keeps them easy to test. If genshin.py breaks, or we add Enka for builds later, the change stays inside one folder.
+Only `hoyolab/`, `ambr/`, `meta/`, and `notion/` make network calls inside Python. `planner/` and `clock.py` work on the project's own models in `models.py` and make no network calls, which keeps them easy to test. One pure planning engine powers both **Notion** (personal interactive checklist & notes) and the **Web App** (interactive resin simulator, live countdowns, visual Genshin cards, Sync Now / health logs, and a public portfolio demo mode).
+
+### Local-first development & deployment strategy
+
+Every milestone is built and verified **100% locally on your PC first**, using the exact same schemas and runtimes as production, and promoted to Cloudflare only once the entire end-to-end build works cleanly:
+
+1. **Local build & verification (M6–M11a):**
+   - `gplanner` runs in `.venv` with offline `pytest` + live `--dry-run` / Notion checks.
+   - `meta-n8n/` runs locally via Docker Compose (n8n + Postgres), writing `meta.json` to a local path (`META_FILE`).
+   - `web/` runs locally via `cf dev` (Miniflare simulating Workers, D1, and R2 on `localhost`), receiving snapshots from local `gplanner`.
+2. **Staged Cloudflare deployment (M11b):**
+   - **Stage 1 (Web App & Storage):** Provision D1 + R2, deploy `web/` with `cf deploy`, verify on the preview URL, then bind `genshin.<yourdomain>` (public read-only showcase/demo mode + Cloudflare Access for personal controls).
+   - **Stage 2 (n8n Container):** Deploy `meta-n8n/` to Cloudflare Containers + Neon Postgres + Cloudflare Access on `n8n.<yourdomain>`, import the tested workflow JSON, and point `META_URL` at R2/Worker.
+   - **Stage 3 (HoYoLAB cloud-IP check):** Run a 1-minute probe of HoYoLAB from a Cloudflare Container. If HoYoLAB accepts Cloudflare egress IPs, move the daily `gplanner` Cron Trigger into a Cloudflare Container too. If HoYoLAB triggers Geetest captchas from cloud IPs, keep the tiny local Task Scheduler collector pushing snapshots to `POST https://genshin.<yourdomain>/api/ingest` (cloud control plane + local edge collector).
 
 ## 4. Data sources
 
@@ -83,12 +117,17 @@ Methods, confirmed against genshin.py 1.7.32:
 
 | Data | Method | Requests |
 |---|---|---|
-| Roster with talents and weapon | `get_genshin_detailed_characters(uid)` | 2 for the whole roster (`character/list`, then `character/detail` for every ID) |
+| Roster with talents, weapon, **artifacts & live stats** | `get_genshin_detailed_characters(uid)` | 2 for the whole roster (`character/list`, then `character/detail` for every ID) |
 | Real-Time Notes | `get_genshin_notes(uid, autoauth=False)` | 1 |
-| Calculator cost | `calculator().set_character(id, current, target).add_talent(group_id, current, target).calculate()` (`v2/compute`) | 1, plus 1 for talent group IDs when a talent is raised |
+| Calculator cost (M3) | `calculator().set_character(id, current, target).add_talent(group_id, current, target).calculate()` (`v2/compute`) | 1, plus 1 for talent group IDs when a talent is raised |
+| **Batch calculator with live inventory & sources (M6)** | `request_calculator("batch_compute", api_version=3, data={"items": [...], "uid": str(uid), "region": region})` | 1 for all building characters together (plus 1 per character for talent group IDs when raising talents) |
 | Talent group IDs, and base talent levels as a fallback | `get_character_details(id)` (calculator `sync/avatar/detail`) | 1 per character that needs it, needs calculator sync on |
 
-The cost request uses `add_talent` rather than `with_current_talents`. That helper picks talents by position without skipping passives, and it takes current levels from the response. With `add_talent`, current levels come from Notion, so the request alone settles the answer and can be cached (section 8). Only character level and talents are costed. Weapon and artifact costs are left out, since Characters has no weapon target. For the Traveler, the calculator is also sent the element.
+**What M6 adds from HoYoLAB (verified live on 2 Dec 2026):**
+- **`v3/batch_compute` with top-level `uid` and `region` (`os_asia`):** `genshin.py`'s built-in `batch_calculator()` omits `uid`/`region` and gets `has_user_info: False`. Passing top-level `uid` and `region` flips `has_user_info` to `True` and returns real live bag shortages (`overall_consume[].lack_num`), craftable lower-tier inventory (`available_material`), material icons (`icon`), and `overall_material_consume` with `material_source` (`MT_DUNGEON`, `MT_MONSTER`, `MT_WEEKLY_DUNGEON`, `MT_WORLD`, `MT_SPECIAL`), `dungeon_calendar.dungeon_name` + `drop_day` (weekdays `0=Mon..6=Sun`), and `monster` name/icon. This eliminates manual `Owned` entry and manual domain schedules across all regions (including Natlan, Nod-Krai, and Snezhnaya), and also supports weapon upgrade costs (`weapon_consume`).
+- **Full-roster equipped artifacts & stats:** `get_genshin_detailed_characters(uid)` returns `artifacts` (`DetailArtifact`: set, slot, rarity, level, `main_stat`, `sub_stats`, `icon`) and live stats (`selected_properties`, `extra_properties`) for every owned character—not just the 12 in the Enka showcase.
+
+The cost request uses `add_talent` rather than `with_current_talents`. That helper picks talents by position without skipping passives, and it takes current levels from the response. With `add_talent`, current levels come from Notion, so the request alone settles the answer. In M3 only character level and talents are costed; M6 adds weapon target costing through the same batch endpoint. For the Traveler, the calculator is also sent the element.
 
 Some genshin.py calls change account settings by default, and the client avoids them. `get_genshin_notes` turns Real-Time Notes on unless it gets `autoauth=False`. `get_calculator_characters(sync=True)` turns calculator sync on with no way to opt out, so it isn't used. On the first request in each process genshin.py also downloads character names from public sources (gi.yatta.moe, Enka and Dimbreath on GitHub). No account data goes with that request.
 
@@ -125,27 +164,55 @@ What the M3 data showed (fetched 28 Nov 2026):
 
 | File | Contents | Updated |
 |---|---|---|
-| `data/domain_schedule.yaml` | Talent book and weapon material families mapped to their domain days | By hand, when a region adds new books |
-| `data/material_overrides.yaml` | Type or source for any material the script can't classify | By hand, rarely |
+| `data/domain_schedule.yaml` | Talent book and weapon material families mapped to their domain days | Fallback override once M6 switches to `v3/batch_compute` + `ambr` |
+| `data/material_overrides.yaml` | Type or source for any material the script can't classify automatically | Fallback override, rarely needed after M6 |
 
-The calculator says which materials a character needs but not which days they can be farmed. That's the gap these files fill.
-
-`domain_schedule.yaml` lists talent book families by their one word ("Freedom"), since the three tiers are always "Teachings of", "Guide to" and "Philosophies of". Weapon families list their four tier names. Days are server days, and Sunday is added to every family. Only families confirmed by hand go in. The rest are marked TODO, so their materials show up as Unclassified rather than with guessed days. Weapon materials are empty until there's a weapon target.
-
-`material_overrides.yaml` matches by name. It starts with Mora, the EXP books, Crown of Insight and the ascension gems. Enemy and boss drops get added as they come up.
+In M3–M5, the `v2/compute` calculator didn't say which days or bosses dropped a material, so these files filled that gap. Starting in M6, `v3/batch_compute` and `ambr` supply domain days, boss/enemy sources, and icons automatically across every region; both YAML files remain as explicit overrides when you want to override or supplement HoYoLAB's metadata.
 
 Both files are read before any request, and a malformed entry stops the run with the file and entry named.
 
+### 4.4 Project Amber (`seriaati/ambr` / `gi.yatta.moe`) — M6
+
+Public, no-login static game database cached per game patch in `.cache/ambr/<version>/` (using the same atomic-rename cache pattern as `hoyolab/map.py`). Supplies what HoYoLAB doesn't:
+
+- Full domain table (`dailyDungeon` + artifact domains) across all regions, including domain preview images
+- Artifact set metadata and set-to-domain mappings (needed for shared artifact domain budgeting in M10)
+- Unowned character and weapon metadata + icons (for meta recommendations and build cards)
+- Character namecard banners (`https://gi.yatta.moe/assets/UI/namecard/UI_NameCardPic_<Char>_P.png`) for Notion page covers
+
+### 4.5 Weekly Meta Pipeline (Self-Hosted n8n on Cloudflare Containers) — M8
+
+A decoupled weekly pipeline produces a single schema-validated **`meta.json`** describing:
+
+- Current meta character tiers & roles (`On-Field DPS`, `Sub-DPS`, `Support`, `Sustain`), key constellation breakpoints (e.g. C4 Xiangling, C6 Faruzan), and build stop-points (target level, talent priority & stop levels, recommended artifact sets, main stats, ER/stat thresholds, ranked weapons)
+- Top meta teams (4-slot compositions, archetype, endgame usage/rank, flexible substitute options)
+
+**Hosting & orchestration (Workers Paid plan):**
+- **Self-hosted n8n on Cloudflare Containers (`meta-n8n/`):** Runs the official n8n Docker image inside a Cloudflare Container, backed by a free external Postgres database (e.g., Neon) for persistent workflow/credential storage across container sleeps, with **Cloudflare Access** protecting the n8n editor UI.
+- **Exportable weekly workflow JSON (committed in repo):** Pulls hybrid sources—endgame usage/teams (Spiral Abyss / Imaginarium Theater community datasets + HoYoLAB lineups) and theorycrafting build guides (KeqingMains / Genshin Helper Team)—normalizes unstructured pages via an LLM node, validates against the `meta.json` schema, and writes `meta.json` to **Cloudflare R2**.
+- **Authenticated read endpoint:** A tiny Cloudflare Worker serves `GET /meta.json` from R2 behind a bearer token. Local `gplanner` fetches and caches it in `.cache/meta/` (or reads a local `META_FILE` override). If the Worker or n8n fails, `gplanner` keeps using the newest cached `meta.json` with a warning.
+
+### 4.6 Visual Assets & Notion CDNs — M7
+
+All visual assets are external public CDN URLs—no image files are uploaded or self-hosted. Live verification on 2 Dec 2026 confirmed all three CDNs return `HTTP 200 image/png` without a `Referer` header and render cleanly inside Notion page `icon`, page `cover`, and `image` blocks:
+
+- **HoYoLAB (`act-webstatic.hoyoverse.com`):** character display portraits, equipped weapon icons, talent icons, equipped artifact icons, material icons, boss icons
+- **Enka (`enka.network/ui/...`):** character avatar icons (returned directly by `genshin.py`)
+- **Project Amber (`gi.yatta.moe/assets/UI/...`):** character namecard covers, domain images, unowned weapon/artifact/character icons
+
 ## 5. How materials get classified
 
-Each material the calculator returns gets a type, a source, farm days and a resin cost, worked out in this order:
+Each material the calculator returns gets a type, a source, farm days, an icon, and a resin cost:
 
-1. **In `domain_schedule.yaml`, by name:** talent book or weapon material. Farm days come from the schedule. The resin cost is 20.
-2. **In the map's label tree, by item ID:** local specialty. The source, region, spawn points and route link come from the label. Farm days are every day, and the resin cost is 0. Enemy and boss categories have no item ID (section 4.2), so this step can't classify common enemy or boss drops.
-3. **In `material_overrides.yaml`, by name:** whatever the override says. Enemy and boss drops are classified here.
-4. **Anything else:** marked `Unclassified`. sync-needs warns about each one, naming the characters who need it and the enemy and boss categories `game_item` links them to, as a hint for the override. M4 flags them on the daily page.
-
-Step 2 originally meant to classify enemy and boss drops from the map too. The data doesn't allow it, which is why those moved to overrides.
+- **M3–M5 order (implemented):**
+  1. `data/domain_schedule.yaml` by name (talent books / weapon mats, 20 resin)
+  2. Map label tree by item ID (local specialties, every day, 0 resin, route link + spawn count)
+  3. `data/material_overrides.yaml` by name (Mora, EXP, Crown, gems, enemy & boss drops)
+  4. Otherwise `Unclassified` (flagged with `game_item` enemy hints)
+- **M6 upgrade:**
+  1. Explicit overrides in `data/material_overrides.yaml` / `data/domain_schedule.yaml` still win if present.
+  2. Otherwise `v3/batch_compute`'s `overall_material_consume` (`MT_DUNGEON` → domain name + `drop_day`, `MT_WEEKLY_DUNGEON` → weekly boss name + icon, `MT_MONSTER` → normal boss or enemy + icon, `MT_WORLD` → local specialty enriched with `hoyolab/map.py` spawn count & English route link, `MT_SPECIAL` → Mora/EXP/Crown) plus `ambr` fallback.
+  3. Anything still unknown is marked `Unclassified` and warned.
 
 ## 6. Notion workspace
 
@@ -159,7 +226,7 @@ Step 2 originally meant to classify enemy and boss drops from the map too. The d
 
 That run created 66 Characters rows, and a second sync-roster made zero writes.
 
-**Characters:** one row per owned character.
+**Characters:** one row per owned character. Page `icon` is the character avatar; page `cover` is their namecard banner from `ambr` (M7), turning Gallery view into visual character cards.
 
 | Property | Type | Owner |
 |---|---|---|
@@ -170,16 +237,37 @@ That run created 66 Characters rows, and a second sync-roster made zero writes.
 | Normal / Skill / Burst | number, base level without constellation bonuses | script |
 | Weapon | text | script |
 | Last synced | date: when the script last changed this row's script-owned properties | script |
-| Building | checkbox | you |
+| Equipped set, Build check *(M6/M9)* | text (e.g. `4pc Deepwood Memories`, `Main stats OK · ER 142%/160%`) | script |
+| Meta role, Meta tier, Build status *(M9)* | select (`On-Field DPS`/`Sub-DPS`/`Support`/`Sustain`; `S+`–`C`; `Ready`/`Needs Artifacts`/`Building`/`Queued`) | script |
+| Recommended set, Weapon target *(M9)* | text | script |
+| Manual override *(M9)* | checkbox | you |
+| Building | checkbox | auto-pilot (you when `Manual override` is ticked) |
 | Ascended at cap | checkbox | you |
-| Priority | number (1 = first) | you |
-| Target level, Target Normal / Skill / Burst | number | you |
+| Priority | number (1 = first) | auto-pilot (you when `Manual override` is ticked) |
+| Target level, Target Normal / Skill / Burst | number | auto-pilot (you when `Manual override` is ticked) |
+
+Default auto-pilot build targets (when `Manual override` is unchecked): **Character Lv 90** and **Weapon Lv 90** on all active characters, with **resin-efficient talent stop-points** (key talents to 8–9, skipping unused Normal Attacks).
+
+**Character Build Card page body (M7):** Everything above a script divider block is script-owned and updated in place/diffed cleanly; anything you write below the divider is yours and untouched. Displays: character portrait image, current vs. recommended weapon (with icon), talent priority & current → target levels (with the 3 talent icons), equipped vs. recommended artifact set/main stats/ER thresholds (with artifact icons), and target farming domain banners.
+
+**Teams (M9):** one row per recommended meta team matched against your owned roster (100% owned first, then 3/4 owned with best owned substitute). Page `icon` is the main DPS avatar.
+
+| Property | Type | Owner |
+|---|---|---|
+| Name | title, e.g. "Nahida Hyperbloom" | script |
+| Team key | text | script (upsert key) |
+| Archetype | select (Hyperbloom, Vaporize, Freeze, etc.) | script |
+| Meta rank / Usage % | number | script |
+| Members | relation to Characters | script |
+| Readiness % | number | script |
+| Notes | text (synergy, key constellations, missing slot if any) | script |
+| Active | checkbox | auto-pilot default (top 2 non-overlapping Spiral Abyss teams = 8 chars; once both are `Ready`, expands to a 3rd non-overlapping team = 12 chars for Stygian Onslaught / Imaginarium Theater), overridden by you |
 
 Talent levels are base levels: what the talent books raise, what targets mean, and what the calculator expects. A C5 character showing 13 in game has 10 here. Section 4.1 explains how they're worked out.
 
 Ascension is the lowest value consistent with the level, since HoYoLAB doesn't report it. Tick **Ascended at cap** when a character sits at a cap level (20, 40, 50, 60, 70 or 80) and has already ascended. The planner then counts one more ascension. The calculator only takes a level, so the request starts one level up (80 becomes 81). That drops the ascension materials, but it also drops the EXP for that one level, so EXP books and Mora come out slightly low (at 80: 10 Hero's Wit and about 37,000 Mora, open question 10). Away from a cap the level settles ascension, and the box is ignored. The script can't untick the box, because you own it. If it's still ticked once the character has left the cap, sync-roster warns you to untick it, so it doesn't count at the next cap.
 
-**Materials:** one row per material used by any character you're building.
+**Materials:** one row per material used by any character you're building. Page `icon` is the material's HoYoLAB icon (M7).
 
 | Property | Type | Owner |
 |---|---|---|
@@ -194,12 +282,12 @@ Ascension is the lowest value consistent with the level, since HoYoLAB doesn't r
 | Map link | URL (harvest route if one exists) | script |
 | Needs | relation, the reverse side of Needs.Material | Notion |
 | Needed | rollup, sum of Needs quantity | formula |
-| Owned | number | you |
-| Short by | formula, max(Needed minus Owned, 0) | formula |
+| Owned | number *(M3–M5: you; M6+: synced from `v3/batch_compute` `num - lack_num`, including craftable lower tiers)* | script (M6+) |
+| Short by | formula, max(Needed minus Owned, 0) *(matches HoYoLAB `lack_num` in M6+)* | formula |
 | Last collected | date | you |
 | Back at | formula, Last collected plus respawn hours | formula |
 
-Type is one of Talent book, Weapon material, Local specialty, Unclassified, or an override's type (the overrides file starts with Mora, Character EXP, Crown and Ascension gem). Farm days use Mon to Sun. Materials no character needs any more stay, since Owned and Last collected are yours. Their Needed drops to 0.
+Type is one of Talent book, Weapon material, Local specialty, Common enemy drop, Boss drop, Weekly boss drop, Mora, Character EXP, Crown, Ascension gem, or Unclassified. Farm days use Mon to Sun. Materials no character needs any more stay, since Last collected is yours. Their Needed drops to 0.
 
 **Needs:** the join table. One row per character and material pair.
 
@@ -228,16 +316,28 @@ A Notion relation can't carry a quantity on its own, and that's why this table e
 
 ### 6.2 The ownership rule
 
-Each property belongs to the script or to you, never both. The script reads your properties and writes only its own. Change a target, and the next sync recalculates. Type a note, and nothing overwrites it. Formulas and rollups belong to Notion. `init-notion` writes them, and nothing touches them after that.
+Each property belongs to the script or to you, never both. The script reads your properties and writes only its own. Formulas and rollups belong to Notion. `init-notion` writes them, and nothing touches them after that.
+
+In v3 (M9), `Characters` adds an explicit **`Manual override`** checkbox (owned by you):
+- When **`Manual override` is unchecked** (default), the recommender owns `Building`, `Priority`, `Target level`, and `Target Normal / Skill / Burst`—driving them automatically from your active `Teams` and `meta.json` stop-points.
+- When **`Manual override` is checked**, you own those fields and the script never touches them on that character. Type a note or lock a target, and nothing overwrites it.
 
 ### 6.3 Daily page layout
 
 Top to bottom:
 
 1. **Header:** "Server: Thursday. Next reset 3:00 PM." Resin now, when it fills, and commissions.
-2. **Warnings, if any:** expired cookies, unclassified materials, map data served from an old cache.
+2. **Warnings, if any:** expired cookies, unclassified materials, map or meta data served from an old cache.
 3. **Checklist:** commissions, spend resin, expeditions, teapot. To-do blocks.
-4. **Farm list:** one to-do per material, like "Glaze Lily: 18 short, for Zibai. Inazuma. [route]". Built from today's server day, filtered to materials you're still short on, and ordered by character priority. Talent books and weapon materials come first, since they're tied to the day.
+4. **Farm list (M4–M5) → Resin-Efficient Daily Plan (M10):**
+   - *M4–M5 (live):* one to-do per short material open today, ordered by priority with day-bound books first and English route links.
+   - *M10 upgrade:* splits into two clear sections:
+     - **Today's Resin Plan (dynamic today's resin — `current + regen before next reset`, ~180/day):** allocates resin in highest-efficiency order with exact run & Condensed Resin (40 resin/run) equivalents and domain preview images (M7):
+       1. **Monday Weekly Boss Discounts:** schedules only discounted weekly bosses (up to 3× 30 resin) whose drops active characters actually lack (`lack_num > 0`), skipping unneeded bosses.
+       2. **Day-Locked Guaranteed Upgrades (Open Today):** weapon ascension domains (`Lv → 90`) and talent book domains (up to guide stop-points) for highest-priority characters with `lack_num > 0`.
+       3. **Anytime Guaranteed Upgrades:** normal bosses (40 resin) for ascensions, then ley lines (20 resin) for Mora/EXP only when `lack_num > 0`.
+       4. **Artifact Domains (Remaining Resin):** once a character's weapon, ascension, and key talents reach target, spend remaining resin on their recommended artifact domain—preferring **shared domains** that upgrade 2+ characters on active teams—until main stats, set bonus, and ER/Crit thresholds (or optional Akasha stop-point) are met.
+     - **0-Resin Overworld Tasks:** local specialties (respecting 48h `Back at`) and common enemy drops with `lack_num > 0`, paired with English Teyvat Map route links.
 5. **Weekly block (server Mondays only):** three to-dos under a "Weekly" heading.
    - "Weekly bosses: 2 of 3 discounts left", followed by the weekly boss drops you're short on and the boss for each (Materials of Type "Weekly boss drop", from the overrides file).
    - "Reputation bounties". HoYoLAB doesn't report them, so it's a plain reminder.
@@ -368,14 +468,22 @@ NOTION_DS_CHARACTERS=
 NOTION_DS_MATERIALS=
 NOTION_DS_NEEDS=
 NOTION_DS_DAILY=
+NOTION_DS_TEAMS=
 NOTION_MAP_BLOCK_ID=
+META_URL=
+META_TOKEN=
+META_FILE=
+WEB_API_URL=
+WEB_INGEST_TOKEN=
 LOCAL_TZ=America/New_York
 SERVER_UTC_OFFSET=8
 RESET_HOUR=4
 SPECIALTY_RESPAWN_HOURS=48
 ```
 
-`NOTION_PARENT_PAGE_ID` is the page the four databases are created under. Connect the integration to it before running `init-notion`. The `NOTION_DS_*` keys hold data source IDs, not database IDs. Under Notion API 2025-09-03 a database is a container, and pages, queries and relations all address its data source. `init-notion` writes each ID as soon as that database exists. If a run stops partway, the next run picks up where it left off instead of creating duplicates.
+`NOTION_PARENT_PAGE_ID` is the page the databases are created under (`Characters`, `Materials`, `Needs`, `Daily Log`, plus `Teams` in M9). Connect the integration to it before running `init-notion`. The `NOTION_DS_*` keys hold data source IDs, not database IDs. Under Notion API 2025-09-03 a database is a container, and pages, queries and relations all address its data source. `init-notion` writes each ID as soon as that database exists. If a run stops partway, the next run picks up where it left off instead of creating duplicates.
+
+`META_URL` and `META_TOKEN` (M8) point to the authenticated Cloudflare Worker serving `meta.json` from R2. `META_FILE` is an optional local path override for offline development or manual snapshots.
 
 `NOTION_MAP_BLOCK_ID` is optional. It's the ID of a synced block you made that holds the sized map embed (section 6.3). Share its page with the integration.
 
@@ -429,11 +537,18 @@ GitHub Actions is worth trying once the local run is reliable (`cron: "10 20 * *
 |---|---|---|---|
 | Storage | Notion only | SQLite plus Notion | Fewer moving parts. Fine at this scale. Revisit if runs get slow. |
 | HoYoLAB access | genshin.py behind an adapter | Own client | Maintained and released monthly. The adapter keeps a break contained. |
+| Inventory & shortages (M6) | HoYoLAB `v3/batch_compute` (`uid` + `region`) | Manual `Owned` entry or screen scanner (GOOD) | Verified live on 2 Dec 2026: returns exact `lack_num` (including craftable lower tiers), `drop_day`, bosses, and icons with zero manual entry. |
+| Static game DB & visual assets (M6–M7) | `seriaati/ambr` (`gi.yatta.moe`) + HoYoLAB/Enka CDN URLs | Self-hosting images or hand-maintained YAML | All three CDNs load cleanly in Notion with no Referer; patch-cached `ambr` supplies domains, artifact sets, namecard covers, and unowned items. |
+| Equipped artifacts (M6) | HoYoLAB `get_genshin_detailed_characters` | Enka.Network (`enka-py`) | HoYoLAB returns full equipped artifacts and stats for all 66 owned characters, not just the 12-character Showcase. |
+| Weekly meta pipeline (M8) | Self-hosted n8n on Cloudflare Containers + external Postgres + R2 + Access | Hardcoded YAML or scraping inside local `gplanner` | Decouples messy weekly web/LLM meta aggregation from the deterministic daily Python run; keeps HoYoLAB cookies local; leverages Workers Paid plan and produces a reusable workflow platform. |
+| Auto-pilot vs. ownership (M9) | Auto-pilot with per-character `Manual override` checkbox | Pure advisory or silent overwrite | Zero-friction auto-pilot by default while keeping section 6.2's hard guarantee that manual edits are never clobbered. |
+| Team & build defaults (M9) | Progressive 2 Abyss teams → 3rd Stygian Onslaught / Theater team once Ready; Lv 90 char & weapon + resin-efficient talents (8–9, skip unused NAs) | Fixed 1/2/3 teams or Lv 80/90 stops | Balances endgame Spiral Abyss efficiency first, expands automatically for wider endgame modes, and maxes guaranteed Lv 90 stats while avoiding wasted Normal Attack books. |
+| Web App stack (M11) | React + Vite + TypeScript (Cloudflare Vite plugin on Workers) + Hono API + D1 + R2 | Next.js (vinext) or Astro | Fast SPA interactivity for Genshin build cards and live resin simulation with lightweight Hono API routes on Workers. |
 | Map | Embed the official map, plus 4 small cached calls | Scrape pins, or use an unofficial map | Less code, always current, official data. The cached calls give per-character "where" and route links. |
 | Map size on the daily page | Synced copy of a block you size once, plain embed if unset | Daily Log template | The API applies templates asynchronously, with no completion signal short of a webhook, and won't take blocks in the same request (question 2). |
-| Farm list | Written by the script | Notion filtered view | Correct server day and DST-safe. Notion formulas can't do that cleanly. |
-| Domain days | Static YAML | External data API | Tiny, changes a couple of times a year, no extra dependency. |
-| Scheduler | Local first | GitHub Actions first | Unknown captcha risk from cloud IPs. |
+| Farm list & resin plan | Written by the script | Notion filtered view | Correct server day, DST-safe, and resin-budgeted. Notion formulas can't do that cleanly. |
+| Domain days | `v3/batch_compute` + `ambr` (M6), YAML as override | Hand-maintained YAML only | Automatic across Natlan, Nod-Krai, Snezhnaya, and weapon/artifact domains without manual updates. |
+| Scheduler | Local Task Scheduler for HoYoLAB/Notion; Cloudflare n8n for weekly meta | Everything in cloud | Keeps HoYoLAB cookies off cloud IPs (no Geetest captcha risk) while running weekly public meta scraping in the cloud. |
 
 ## 15. Open questions
 
@@ -445,7 +560,7 @@ GitHub Actions is worth trying once the local run is reliable (`cron: "10 20 * *
    - The API can't set an embed's size either. An embed block has only a URL.
 
    So with a template, the script would create the page, poll until the template appears, and then add its blocks while racing a background job. Instead, the page is created in one request with all its blocks. The map is a synced block copying an original you make once and size (section 6.3). With no original configured, the script adds a plain embed at the default size. The first live run on 28 Nov 2026 confirmed both. The API accepts a synced copy in `pages.create` on version 2025-09-03, and reading the page back showed the copy pointing at the original. The copy also shows the map at the size set on the original.
-3. **Material counts.** Not found in the first map capture. Find out whether the map exposes them anywhere, and if not, whether a scanner export (GOOD format) is worth adding.
+3. ~~**Material counts.**~~ Resolved on 2 Dec 2026: **yes, directly from HoYoLAB—no screen scanner needed.** Calling `v3/batch_compute` with top-level `uid` and `region` (`os_asia`) flips `has_user_info` to `True` and returns real live shortages (`overall_consume[].lack_num`) plus craftable lower-tier inventory (`available_material`). Live check for Nahida (Lv 80 → 90, Skill 6 → 8) confirmed Mora, Hero's Wit, Nagadus Emerald Gemstone, Quelled Creeper, and Philosophies of Ingenuity all came back `lack_num=0`, while Puppet Strings (`2`), Crystalline Cyst Dust (`14`), and Kalpalata Lotus (`58`) returned exact remaining counts. Moving to `v3/batch_compute` is M6.
 4. ~~**Respawn hours.**~~ Resolved: 48. Local specialties respawn 48 hours after you harvest them, not at the daily reset. The map's 72-hour default is the timer for crystal chunk and amethyst nodes. `SPECIALTY_RESPAWN_HOURS` stays at 48, and `init-notion` writes it into the Materials "Back at" formula.
 5. ~~**Route links in English.**~~ Resolved on 28 Nov 2026: swapping in `lang=en-us` works. In map version `bd70cde1...`, 113 categories have a route link. Most carry `lang=zh-cn` (a few `zh-tw`) and several `utm_*` tracking parameters. The Valberry route, opened with `lang=en-us` and no `utm_*`, showed the English interface with the route drawn. The map loader rewrites `lang` to `en-us` and drops every `utm_*` parameter. Everything else stays, including the `#/map/2?share_id=...` part that picks the route. sync-needs then updates each Materials "Map link" on its next run.
 6. **Cookies for map endpoints.** The capture was sanitized, so we don't yet know which cookies the personal map endpoint needs. Probably the same v2 cookies.
@@ -456,23 +571,31 @@ GitHub Actions is worth trying once the local run is reliable (`cron: "10 20 * *
    - **Constellation bonuses: included.** Collei at C6 shows 1/8/9 in character detail and 1/5/6 in the calculator, so detail levels include the +3s. The roster agrees: Keqing at C3 is 1/1/4, and Xingqiu at C5 is 1/11/11. Notion stores base levels (section 6.1).
 9. ~~**Is the constellation effect text reliable enough to take bonuses off?**~~ Resolved by the live run on 28 Nov 2026: yes. For all 22 C3+ characters on the account, the effect-text base levels matched the calculator exactly. No character needed the calculator fallback. The matches cover bonuses to all three talents: normal attack (Sethos, Valeriy, Freminet), skill (Bennett, Chevreuse, Collei) and burst (Keqing, Rosaria, Xingqiu). They also include the Traveler. Many of these characters are still at base level 1, so the check proves which talent gets the bonus more than it tests high levels. The calculator fallback stays as the safety net.
 10. ~~**Does starting one level up work for "Ascended at cap"?**~~ Resolved by the live run on 28 Nov 2026: yes. For Nahida, Lv 81 -> 90 instead of 80 -> 90 dropped exactly the sixth ascension's materials (6 Nagadus Emerald Gemstone, 20 Quelled Creeper, 60 Kalpalata Lotus, 24 Crystalline Cyst Dust), plus 10 Hero's Wit and about 157,000 Mora. That's 120,000 Mora for the ascension and the rest for one level of EXP. So at the 80 cap the undercount is 10 Hero's Wit and about 37,000 Mora. That's small enough to accept. The same run showed that the calculator accepts the request genshin.py builds from a `CostRequest`.
-11. **Domain days for Natlan, Nod-Krai and Snezhnaya.** Their talent book families are TODO in `domain_schedule.yaml` until confirmed. Until then their books show up as Unclassified. genshin.py's model of the batch calculator (`batch_compute`) has a per-material source and a `drop_day` weekday list for domain materials. If a live check shows those filled in, the schedule could come from HoYoLAB instead of by hand.
+11. ~~**Domain days for Natlan, Nod-Krai and Snezhnaya.**~~ Resolved on 2 Dec 2026: **yes, automatic from both `v3/batch_compute` and `ambr`.** Live `v3/batch_compute` returned `dungeon_calendar: {dungeon_name: "Steeple of Ignorance", drop_day: ["6", "1", "4"]}` (`0=Mon..6=Sun`), plus `MT_MONSTER` / `MT_WEEKLY_DUNGEON` boss names and icons. Live `gi.yatta.moe/api/v2/en/dailyDungeon` also returned HTTP 200 with all 16 Monday domains across all regions. Both are wired in M6.
+12. ~~**Do external asset CDNs load cleanly inside Notion?**~~ Resolved on 2 Dec 2026: **yes.** All 8 tested URLs across `act-webstatic.hoyoverse.com` (display portrait, weapon, talent, artifact, material), `enka.network/ui` (avatar icon), and `gi.yatta.moe/assets/UI` (avatar icon, namecard banner) returned `HTTP 200 image/png` without a `Referer` header, and a live Notion test page visually confirmed page `icon`, page `cover`, and all 7 inline `image` blocks render cleanly.
 
 ## 16. Build plan
 
-| Milestone | Delivers | Done when |
-|---|---|---|
-| M0 | Skeleton, config, `clock.py` with tests | Tests pass with no network |
-| M1 | HoYoLAB auth, `sync-roster --dry-run` printing your roster | Your real roster prints. This is the riskiest step, so it comes first. |
-| M2 | `init-notion`, roster sync writing to Notion | Characters database filled in. A second run makes zero writes. |
-| M3 | Calculator, classification, map cache, Materials and Needs | Short-by numbers look right for one character you're building |
-| M4 | Daily page with notes, farm list, warnings and map embed | Today's page matches what's actually open in game |
-| M5 | Scheduler, weekly block, failure warnings | A week of unattended runs with no duplicate pages |
+| Milestone | Status | Delivers | Done when |
+|---|---|---|---|
+| M0 | Done | Skeleton, config, `clock.py` with tests | Tests pass with no network |
+| M1 | Done | HoYoLAB auth, `sync-roster --dry-run` printing your roster | Your real roster prints. This is the riskiest step, so it comes first. |
+| M2 | Done | `init-notion`, roster sync writing to Notion | Characters database filled in. A second run makes zero writes. |
+| M3 | Done | Calculator, classification, map cache, Materials and Needs | Short-by numbers look right for one character you're building |
+| M4 | Done | Daily page with notes, farm list, warnings and map embed | Today's page matches what's actually open in game |
+| M5 | Done | Scheduler, weekly block, failure warnings | A week of unattended runs with no duplicate pages |
+| M6 | Planned | `v3/batch_compute` (`uid`/`region`, live `lack_num`/inventory, `drop_day`, boss/monster sources, weapon costs); full-roster equipped artifacts & live stats; patch-cached `ambr` (`gi.yatta.moe`) adapter | `sync-roster` & `sync-needs` run with zero manual `Owned` counts and auto-classify materials across all regions including Natlan/Nod-Krai/Snezhnaya |
+| M7 | Planned | Visual Notion workspace: `Characters` avatar `icon` + namecard `cover` + Build Card body (preserving notes below divider); `Materials` icons; `Daily Log` domain banners | Gallery view shows character namecard cards, icons appear across databases, and Nahida's page renders her visual build sheet without touching user notes |
+| M8 | Planned | **Local-first n8n meta pipeline (`meta-n8n/`):** Docker Compose (n8n + Postgres) + exportable weekly workflow JSON fetching Abyss/Theater usage & KQM/Helper Team guides → `meta.json` + strict schema + `gplanner sync-meta` loader/cache | Local n8n workflow produces a valid `meta.json` with current meta DPS/supports, teams, and build stop-points; `gplanner` validates and caches it cleanly |
+| M9 | Planned | Pure `planner/recommend.py` matching `meta.json` against owned roster (constellations, weapons, artifacts); `Teams` database; progressive auto-pilot (2 Abyss teams → 3rd Stygian Onslaught/Theater team once Ready) setting Lv 90 char/weapon & resin-efficient talent targets in `Characters` while honoring `Manual override` | System ranks your top buildable meta teams, auto-populates build priorities and stop-points, and never overwrites `Manual override` rows |
+| M10 | Planned | Pure `planner/resin.py` dynamic daily resin budgeter (`current + regen before reset`, Condensed equivalents; Monday weekly bosses only when drops are lacked → day-locked weapon/talent domains → bosses/ley lines → shared artifact domains + 0-resin overworld routes) rendered on `Daily Log` + structured `snapshot.json` export | Daily Log shows a complete dynamic-resin run-by-run action plan (with Condensed counts & domain banners) + 0-resin map routes matching today's server day and live shortages |
+| M11a | Planned | **Local Web App & API (`web/`):** React + Vite + TypeScript (Cloudflare Vite plugin on Workers) + Hono API + D1 + R2 running locally via `cf dev`; visual Genshin build cards, meta teams, live reset/resin countdowns, interactive resin budgeter, sync logs, public demo mode, and `POST /api/ingest` sink from `gplanner` | Full end-to-end build (`gplanner` + local n8n + Notion + local `cf dev` web app) runs and passes locally with zero cloud deploy yet |
+| M11b | Planned | **Staged Cloudflare Deployment:** Deploy `web/` to `genshin.<yourdomain>` (D1 + R2 + Access), deploy `meta-n8n/` to `n8n.<yourdomain>` (Cloudflare Containers + Neon Postgres + Access), and run the HoYoLAB cloud-IP check to either promote `gplanner` to a Cloudflare Container Cron or keep it as a lightweight local ingest collector | Both custom subdomains live over HTTPS, weekly n8n updates R2, daily sync updates D1 + Notion cleanly, and public showcase mode works for portfolio viewing |
 
 ## 17. Later
 
-- Material counts from a scanner export, so Owned fills itself in.
-- Enka for artifact builds on the characters you're building.
+- `seriaati/akasha-py` integration for "Top X%" artifact stop-point benchmarks (optional enhancement to M10's HoYoLAB artifact checks).
+- Optional GOOD-format scanner import (only if unequipped bag weapons/artifacts are needed for weapon/artifact swap recommendations).
 - A ping when resin is close to full.
 - An exploration-by-region view, if the embed doesn't cover it.
 - Moving storage to SQLite if Notion gets slow.
