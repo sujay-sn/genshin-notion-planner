@@ -1,0 +1,579 @@
+{
+  "name": "Weekly Genshin Meta Pipeline",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "UTC"
+  },
+  "meta": {
+    "instanceId": "genshin-notion-planner-meta-pipeline"
+  },
+  "tags": [],
+  "pinData": {},
+  "versionId": "1",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "weeksInterval": 1,
+              "triggerAtDay": [
+                0
+              ],
+              "triggerAtHour": 6,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      },
+      "id": "a1000001-0000-4000-8000-000000000001",
+      "name": "Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        180,
+        220
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "a1000001-0000-4000-8000-000000000002",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        180,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const now = new Date();\nconst isoNow = now.toISOString();\nconst gameVersion = ($env.META_GAME_VERSION || '5.3').trim();\nconst outputPath = ($env.META_OUTPUT_PATH || '/data/meta/meta.json').trim();\nconst publishMode = ($env.META_PUBLISH_MODE || 'local').trim().toLowerCase();\nconst llmBaseUrl = ($env.META_LLM_BASE_URL || 'https://api.openai.com/v1').trim();\nconst llmModel = ($env.META_LLM_MODEL || 'gpt-4o-mini').trim();\n\n// Compute ISO week tag for snapshot version (e.g. 5.3-2026w49)\nconst d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));\nconst dayNum = d.getUTCDay() || 7;\nd.setUTCDate(d.getUTCDate() + 4 - dayNum);\nconst yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));\nconst weekNo = Math.ceil((((d - yearStart) / 86400000) + 1) / 7);\nconst defaultVersion = `${gameVersion}-${d.getUTCFullYear()}w${String(weekNo).padStart(2, '0')}`;\n\nconst abyssUrl = ($env.META_ABYSS_SOURCE_URL || 'https://akashadata.com/').trim();\nconst theaterUrl = ($env.META_THEATER_SOURCE_URL || 'https://akashadata.com/theater/').trim();\nconst kqmUrl = ($env.META_KQM_SOURCE_URL || 'https://keqingmains.com/').trim();\nconst helperUrl = ($env.META_HELPER_SOURCE_URL || 'https://keqingmains.com/misc/community-resources/').trim();\n\nreturn [{\n  json: {\n    runAt: isoNow,\n    gameVersion,\n    defaultVersion,\n    outputPath,\n    publishMode,\n    llmBaseUrl,\n    llmModel,\n    abyssUrl,\n    theaterUrl,\n    kqmUrl,\n    helperUrl\n  }\n}];\n"
+      },
+      "id": "a1000001-0000-4000-8000-000000000003",
+      "name": "Config / Context",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        420,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.abyssUrl }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "text"
+            }
+          },
+          "timeout": 30000
+        }
+      },
+      "id": "a1000001-0000-4000-8000-000000000004",
+      "name": "Fetch Spiral Abyss Usage",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        680,
+        120
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.theaterUrl }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "text"
+            }
+          },
+          "timeout": 30000
+        }
+      },
+      "id": "a1000001-0000-4000-8000-000000000005",
+      "name": "Fetch Imaginarium Theater Usage",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        680,
+        260
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.kqmUrl }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "text"
+            }
+          },
+          "timeout": 30000
+        }
+      },
+      "id": "a1000001-0000-4000-8000-000000000006",
+      "name": "Fetch KeqingMains Guides",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        680,
+        400
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.helperUrl }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "text"
+            }
+          },
+          "timeout": 30000
+        }
+      },
+      "id": "a1000001-0000-4000-8000-000000000007",
+      "name": "Fetch Helper Team Guides",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        680,
+        540
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "mode": "append"
+      },
+      "id": "a1000001-0000-4000-8000-000000000008",
+      "name": "Merge Endgame Usage",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        920,
+        190
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "append"
+      },
+      "id": "a1000001-0000-4000-8000-000000000009",
+      "name": "Merge Build Guides",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        920,
+        470
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "append"
+      },
+      "id": "a1000001-0000-4000-8000-000000000010",
+      "name": "Merge All Sources",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        1140,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const fs = require('fs');\nconst cfg = $('Config / Context').first().json;\n// Ensure Merge All Sources has completed before reading individual fetch nodes\nconst mergedItems = $input.all();\n\nfunction compactPayload(raw) {\n  if (raw === undefined || raw === null) return '';\n  const str = typeof raw === 'string' ? raw : JSON.stringify(raw);\n  const noScripts = str\n    .replace(/<script[\\s\\S]*?<\\/script>/gi, ' ')\n    .replace(/<style[\\s\\S]*?<\\/style>/gi, ' ')\n    .replace(/<[^>]+>/g, ' ')\n    .replace(/\\s+/g, ' ')\n    .trim();\n  return noScripts.slice(0, 6000);\n}\n\nconst sourceDefs = [\n  { node: 'Fetch Spiral Abyss Usage', name: 'Spiral Abyss', url: cfg.abyssUrl, kind: 'endgame_usage' },\n  { node: 'Fetch Imaginarium Theater Usage', name: 'Imaginarium Theater', url: cfg.theaterUrl, kind: 'endgame_usage' },\n  { node: 'Fetch KeqingMains Guides', name: 'KeqingMains', url: cfg.kqmUrl, kind: 'build_guide' },\n  { node: 'Fetch Helper Team Guides', name: 'Genshin Helper Team', url: cfg.helperUrl, kind: 'build_guide' }\n];\n\nconst fetchedAt = new Date().toISOString();\nconst excerpts = sourceDefs.map((meta) => {\n  let item = {};\n  try {\n    const nodeItems = $(meta.node).all();\n    item = nodeItems[0] ? nodeItems[0].json : {};\n  } catch (_err) {\n    item = {};\n  }\n  const err = item.error ? String(item.error.message || item.error) : null;\n  const bodyText = err ? '' : compactPayload(item.data ?? item.body ?? item);\n  return {\n    source: { name: meta.name, url: meta.url, kind: meta.kind, fetched_at: fetchedAt },\n    error: err,\n    excerpt: bodyText\n  };\n});\n\nlet schemaText = '';\ntry {\n  schemaText = fs.readFileSync('/data/schema/meta.schema.json', 'utf8');\n} catch (_err) {\n  schemaText = 'schema_version=1 strict JSON contract (sources, characters, teams with 4 slots).';\n}\n\nconst systemPrompt = [\n  'You are a Genshin Impact meta data normalizer.',\n  'Output ONLY valid JSON matching the exact schema_version 1 contract below. Do not wrap in markdown fences.',\n  'Requirements:',\n  '- schema_version must be integer 1',\n  `- version must be \"${cfg.defaultVersion}\" (matching ^[0-9A-Za-z][0-9A-Za-z._-]{1,63}$)`,\n  `- generated_at must be \"${fetchedAt}\"`,\n  `- game_version must be \"${cfg.gameVersion}\"`,\n  '- tiers: S+, S, A, B, C; roles: On-Field DPS, Sub-DPS, Support, Sustain',\n  '- stop_points: target_level 1..90, talent_priority 1..3 distinct from [normal, skill, burst], talent_targets {normal, skill, burst} 1..10, er_target 100..400, non-empty substat_targets',\n  '- recommended_sets: non-empty array; each option has pieces (either one 4pc or two 2pc, summing to 4)',\n  '- ranked_weapons: non-empty array with strictly ascending rank >= 1 and rarity in [3,4,5]',\n  '- teams: non-empty array with unique slug key (^[a-z0-9][a-z0-9-]{1,63}$), mode in [abyss, theater, stygian, general], and EXACTLY 4 slots with unique character names',\n  '- Disallow any unknown properties not in the schema.',\n  '',\n  'JSON Schema:',\n  schemaText\n].join('\\n');\n\nconst userPrompt = JSON.stringify({\n  game_version: cfg.gameVersion,\n  version: cfg.defaultVersion,\n  generated_at: fetchedAt,\n  merged_count: mergedItems.length,\n  sources: excerpts.map((e) => e.source),\n  fetched_excerpts: excerpts.map((e) => ({\n    name: e.source.name,\n    kind: e.source.kind,\n    error: e.error,\n    excerpt: e.excerpt\n  }))\n});\n\nreturn [{\n  json: {\n    sources: excerpts.map((e) => e.source),\n    llmRequestBody: {\n      model: cfg.llmModel,\n      temperature: 0.2,\n      response_format: { type: 'json_object' },\n      messages: [\n        { role: 'system', content: systemPrompt },\n        { role: 'user', content: userPrompt }\n      ]\n    }\n  }\n}];\n"
+      },
+      "id": "a1000001-0000-4000-8000-000000000011",
+      "name": "Build LLM Prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1380,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Config / Context').first().json.llmBaseUrl.replace(/\\/+$/, '') + '/chat/completions' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + $env.META_LLM_API_KEY }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.llmRequestBody) }}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "id": "a1000001-0000-4000-8000-000000000012",
+      "name": "Normalize Meta via LLM",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1620,
+        320
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const cfg = $('Config / Context').first().json;\nconst promptSources = $('Build LLM Prompt').first().json.sources;\nconst llmResp = $input.first().json;\n\nfunction stripMarkdownFences(text) {\n  let s = String(text ?? '').trim();\n  const fenceMatch = s.match(/^```(?:json|JSON)?\\s*\\n?([\\s\\S]*?)\\n?```$/);\n  if (fenceMatch) {\n    s = fenceMatch[1].trim();\n  }\n  return s;\n}\n\nlet rawContent;\nif (llmResp && Array.isArray(llmResp.choices) && llmResp.choices[0]?.message?.content !== undefined) {\n  rawContent = llmResp.choices[0].message.content;\n} else if (llmResp && typeof llmResp.schema_version === 'number') {\n  rawContent = llmResp;\n} else {\n  throw new Error('LLM response missing choices[0].message.content');\n}\n\nconst parsed = typeof rawContent === 'string'\n  ? JSON.parse(stripMarkdownFences(rawContent))\n  : rawContent;\n\nconst VALID_TIERS = new Set(['S+', 'S', 'A', 'B', 'C']);\nconst VALID_ROLES = new Set(['On-Field DPS', 'Sub-DPS', 'Support', 'Sustain']);\nconst VALID_TALENTS = new Set(['normal', 'skill', 'burst']);\nconst VALID_SOURCE_KINDS = new Set(['endgame_usage', 'build_guide', 'curated']);\nconst VALID_MODES = new Set(['abyss', 'theater', 'stygian', 'general']);\nconst VERSION_RE = /^[0-9A-Za-z][0-9A-Za-z._-]{1,63}$/;\nconst TEAM_KEY_RE = /^[a-z0-9][a-z0-9-]{1,63}$/;\nconst TZ_ISO_RE = /^(\\d{4})-(\\d{2})-(\\d{2})[T ](\\d{2}):(\\d{2}):(\\d{2})(?:\\.\\d+)?(?:Z|([+-])(\\d{2}):?(\\d{2}))$/;\n\nfunction isObj(v) {\n  return v !== null && typeof v === 'object' && !Array.isArray(v);\n}\nfunction isInt(v) {\n  return typeof v === 'number' && Number.isInteger(v);\n}\nfunction isFiniteNum(v) {\n  return typeof v === 'number' && Number.isFinite(v);\n}\nfunction nonEmptyStr(v, path) {\n  if (typeof v !== 'string' || v.trim().length === 0) {\n    throw new Error(`${path}: must be a non-empty string`);\n  }\n  return v.trim();\n}\nfunction assertAllowedKeys(obj, allowed, path) {\n  for (const k of Object.keys(obj)) {\n    if (!allowed.has(k)) {\n      throw new Error(`${path}.${k}: unknown property not allowed`);\n    }\n  }\n}\nfunction assertTzIso(v, path) {\n  const s = nonEmptyStr(v, path);\n  const m = TZ_ISO_RE.exec(s);\n  if (!m) {\n    throw new Error(`${path}: must be a timezone-aware ISO-8601 datetime`);\n  }\n  const year = Number(m[1]);\n  const month = Number(m[2]);\n  const day = Number(m[3]);\n  const hour = Number(m[4]);\n  const minute = Number(m[5]);\n  const second = Number(m[6]);\n  const cal = new Date(Date.UTC(year, month - 1, day));\n  if (\n    cal.getUTCFullYear() !== year ||\n    cal.getUTCMonth() !== month - 1 ||\n    cal.getUTCDate() !== day ||\n    hour > 23 ||\n    minute > 59 ||\n    second > 59\n  ) {\n    throw new Error(`${path}: invalid calendar date or time`);\n  }\n  if (m[7]) {\n    const offHour = Number(m[8]);\n    const offMin = Number(m[9]);\n    if (offHour > 23 || offMin > 59) {\n      throw new Error(`${path}: invalid timezone offset`);\n    }\n  }\n  if (Number.isNaN(Date.parse(s))) {\n    throw new Error(`${path}: must be a timezone-aware ISO-8601 datetime`);\n  }\n  return s;\n}\n\nif (!isObj(parsed)) {\n  throw new Error('root: meta payload must be a JSON object');\n}\n\n// Enforce authoritative run metadata if absent or normalize\nparsed.schema_version = parsed.schema_version ?? 1;\nparsed.version = typeof parsed.version === 'string' && parsed.version.trim() ? parsed.version.trim() : cfg.defaultVersion;\nparsed.generated_at = typeof parsed.generated_at === 'string' && parsed.generated_at.trim() ? parsed.generated_at.trim() : new Date().toISOString();\nparsed.game_version = typeof parsed.game_version === 'string' && parsed.game_version.trim() ? parsed.game_version.trim() : cfg.gameVersion;\nif (!Array.isArray(parsed.sources) || parsed.sources.length === 0) {\n  parsed.sources = promptSources;\n}\n\nassertAllowedKeys(parsed, new Set(['schema_version', 'version', 'generated_at', 'game_version', 'sources', 'characters', 'teams']), 'root');\nif (parsed.schema_version !== 1) {\n  throw new Error('schema_version: must equal 1');\n}\nif (!VERSION_RE.test(parsed.version)) {\n  throw new Error('version: must match ^[0-9A-Za-z][0-9A-Za-z._-]{1,63}$');\n}\nassertTzIso(parsed.generated_at, 'generated_at');\nnonEmptyStr(parsed.game_version, 'game_version');\n\nif (!Array.isArray(parsed.sources) || parsed.sources.length === 0) {\n  throw new Error('sources: must be a non-empty array');\n}\nparsed.sources.forEach((src, i) => {\n  const p = `sources[${i}]`;\n  if (!isObj(src)) throw new Error(`${p}: must be an object`);\n  assertAllowedKeys(src, new Set(['name', 'url', 'kind', 'fetched_at']), p);\n  src.name = nonEmptyStr(src.name, `${p}.name`);\n  src.url = nonEmptyStr(src.url, `${p}.url`);\n  if (!src.url.startsWith('http://') && !src.url.startsWith('https://')) {\n    throw new Error(`${p}.url: must start with http:// or https://`);\n  }\n  let parsedUrl;\n  try {\n    parsedUrl = new URL(src.url);\n  } catch (_err) {\n    throw new Error(`${p}.url: must be a valid http:// or https:// URL`);\n  }\n  if ((parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') || parsedUrl.hostname.length === 0) {\n    throw new Error(`${p}.url: must include a valid host`);\n  }\n  if (!VALID_SOURCE_KINDS.has(src.kind)) throw new Error(`${p}.kind: invalid kind ${src.kind}`);\n  src.fetched_at = assertTzIso(src.fetched_at, `${p}.fetched_at`);\n});\n\nif (!Array.isArray(parsed.characters) || parsed.characters.length === 0) {\n  throw new Error('characters: must be a non-empty array');\n}\nconst seenChars = new Set();\nparsed.characters.forEach((ch, i) => {\n  const p = `characters[${i}]`;\n  if (!isObj(ch)) throw new Error(`${p}: must be an object`);\n  assertAllowedKeys(ch, new Set(['name', 'hoyo_id', 'tier', 'role', 'key_constellations', 'stop_points', 'recommended_sets', 'main_stats', 'ranked_weapons']), p);\n  ch.name = nonEmptyStr(ch.name, `${p}.name`);\n  const cname = ch.name.toLowerCase();\n  if (seenChars.has(cname)) throw new Error(`${p}.name: duplicate character ${ch.name}`);\n  seenChars.add(cname);\n\n  if (ch.hoyo_id !== undefined && ch.hoyo_id !== null) {\n    if (!isInt(ch.hoyo_id) || ch.hoyo_id <= 0) throw new Error(`${p}.hoyo_id: must be positive int or null`);\n  }\n  if (!VALID_TIERS.has(ch.tier)) throw new Error(`${p}.tier: invalid tier ${ch.tier}`);\n  if (!VALID_ROLES.has(ch.role)) throw new Error(`${p}.role: invalid role ${ch.role}`);\n\n  if (!Array.isArray(ch.key_constellations)) throw new Error(`${p}.key_constellations: must be array`);\n  let prevC = 0;\n  ch.key_constellations.forEach((c, ci) => {\n    if (!isInt(c) || c < 1 || c > 6) throw new Error(`${p}.key_constellations[${ci}]: must be 1..6`);\n    if (c <= prevC) throw new Error(`${p}.key_constellations[${ci}]: must be unique and ascending`);\n    prevC = c;\n  });\n\n  const sp = ch.stop_points;\n  const spPath = `${p}.stop_points`;\n  if (!isObj(sp)) throw new Error(`${spPath}: must be an object`);\n  assertAllowedKeys(sp, new Set(['target_level', 'talent_priority', 'talent_targets', 'er_target', 'substat_targets', 'stat_benchmarks']), spPath);\n  if (!isInt(sp.target_level) || sp.target_level < 1 || sp.target_level > 90) {\n    throw new Error(`${spPath}.target_level: must be int 1..90`);\n  }\n  if (!Array.isArray(sp.talent_priority) || sp.talent_priority.length < 1 || sp.talent_priority.length > 3) {\n    throw new Error(`${spPath}.talent_priority: must have 1..3 items`);\n  }\n  const seenTalents = new Set();\n  sp.talent_priority.forEach((t, ti) => {\n    if (!VALID_TALENTS.has(t) || seenTalents.has(t)) {\n      throw new Error(`${spPath}.talent_priority[${ti}]: invalid or duplicate talent slot`);\n    }\n    seenTalents.add(t);\n  });\n  if (!isObj(sp.talent_targets)) throw new Error(`${spPath}.talent_targets: must be object`);\n  assertAllowedKeys(sp.talent_targets, VALID_TALENTS, `${spPath}.talent_targets`);\n  for (const slot of ['normal', 'skill', 'burst']) {\n    const tv = sp.talent_targets[slot];\n    if (!isInt(tv) || tv < 1 || tv > 10) throw new Error(`${spPath}.talent_targets.${slot}: must be int 1..10`);\n  }\n  if (!isFiniteNum(sp.er_target) || sp.er_target < 100 || sp.er_target > 400) {\n    throw new Error(`${spPath}.er_target: must be between 100 and 400`);\n  }\n  if (!Array.isArray(sp.substat_targets) || sp.substat_targets.length === 0) {\n    throw new Error(`${spPath}.substat_targets: must be non-empty array`);\n  }\n  sp.substat_targets = sp.substat_targets.map((st, si) => nonEmptyStr(st, `${spPath}.substat_targets[${si}]`));\n  if (sp.stat_benchmarks === undefined) sp.stat_benchmarks = [];\n  if (!Array.isArray(sp.stat_benchmarks)) throw new Error(`${spPath}.stat_benchmarks: must be array`);\n  sp.stat_benchmarks.forEach((bm, bi) => {\n    const bp = `${spPath}.stat_benchmarks[${bi}]`;\n    if (!isObj(bm)) throw new Error(`${bp}: must be object`);\n    assertAllowedKeys(bm, new Set(['stat', 'min_value']), bp);\n    bm.stat = nonEmptyStr(bm.stat, `${bp}.stat`);\n    if (!isFiniteNum(bm.min_value) || bm.min_value < 0) throw new Error(`${bp}.min_value: must be finite >= 0`);\n  });\n\n  if (!Array.isArray(ch.recommended_sets) || ch.recommended_sets.length === 0) {\n    throw new Error(`${p}.recommended_sets: must be non-empty array`);\n  }\n  ch.recommended_sets.forEach((opt, oi) => {\n    const op = `${p}.recommended_sets[${oi}]`;\n    if (!isObj(opt)) throw new Error(`${op}: must be object`);\n    assertAllowedKeys(opt, new Set(['pieces', 'notes']), op);\n    if (opt.notes === undefined) opt.notes = '';\n    if (typeof opt.notes !== 'string') throw new Error(`${op}.notes: must be string`);\n    if (!Array.isArray(opt.pieces) || opt.pieces.length < 1 || opt.pieces.length > 2) {\n      throw new Error(`${op}.pieces: must have 1 or 2 entries`);\n    }\n    let sum = 0;\n    opt.pieces.forEach((pc, pci) => {\n      const pp = `${op}.pieces[${pci}]`;\n      if (!isObj(pc)) throw new Error(`${pp}: must be object`);\n      assertAllowedKeys(pc, new Set(['set_name', 'count']), pp);\n      pc.set_name = nonEmptyStr(pc.set_name, `${pp}.set_name`);\n      if (pc.count !== 2 && pc.count !== 4) throw new Error(`${pp}.count: must be 2 or 4`);\n      sum += pc.count;\n    });\n    if (sum !== 4) throw new Error(`${op}.pieces: sum of counts must equal 4`);\n  });\n\n  const ms = ch.main_stats;\n  const msp = `${p}.main_stats`;\n  if (!isObj(ms)) throw new Error(`${msp}: must be object`);\n  assertAllowedKeys(ms, new Set(['sands', 'goblet', 'circlet']), msp);\n  for (const slot of ['sands', 'goblet', 'circlet']) {\n    if (!Array.isArray(ms[slot]) || ms[slot].length === 0) {\n      throw new Error(`${msp}.${slot}: must be non-empty array`);\n    }\n    ms[slot] = ms[slot].map((v, vi) => nonEmptyStr(v, `${msp}.${slot}[${vi}]`));\n  }\n\n  if (!Array.isArray(ch.ranked_weapons) || ch.ranked_weapons.length === 0) {\n    throw new Error(`${p}.ranked_weapons: must be non-empty array`);\n  }\n  let prevRank = 0;\n  ch.ranked_weapons.forEach((w, wi) => {\n    const wp = `${p}.ranked_weapons[${wi}]`;\n    if (!isObj(w)) throw new Error(`${wp}: must be object`);\n    assertAllowedKeys(w, new Set(['name', 'rarity', 'rank', 'refinement', 'notes']), wp);\n    w.name = nonEmptyStr(w.name, `${wp}.name`);\n    if (![3, 4, 5].includes(w.rarity)) throw new Error(`${wp}.rarity: must be 3, 4, or 5`);\n    if (!isInt(w.rank) || w.rank < 1 || w.rank <= prevRank) {\n      throw new Error(`${wp}.rank: must be >= 1 and strictly ascending`);\n    }\n    prevRank = w.rank;\n    if (w.refinement !== undefined && w.refinement !== null) {\n      if (!isInt(w.refinement) || w.refinement < 1 || w.refinement > 5) {\n        throw new Error(`${wp}.refinement: must be int 1..5 or null`);\n      }\n    }\n    if (w.notes === undefined) w.notes = '';\n    if (typeof w.notes !== 'string') throw new Error(`${wp}.notes: must be string`);\n  });\n});\n\nif (!Array.isArray(parsed.teams) || parsed.teams.length === 0) {\n  throw new Error('teams: must be a non-empty array');\n}\nconst seenTeamKeys = new Set();\nparsed.teams.forEach((tm, i) => {\n  const p = `teams[${i}]`;\n  if (!isObj(tm)) throw new Error(`${p}: must be an object`);\n  assertAllowedKeys(tm, new Set(['key', 'name', 'archetype', 'rank', 'usage_pct', 'mode', 'slots', 'notes']), p);\n  tm.key = nonEmptyStr(tm.key, `${p}.key`);\n  if (!TEAM_KEY_RE.test(tm.key)) throw new Error(`${p}.key: must match ^[a-z0-9][a-z0-9-]{1,63}$`);\n  if (seenTeamKeys.has(tm.key)) throw new Error(`${p}.key: duplicate team key ${tm.key}`);\n  seenTeamKeys.add(tm.key);\n  tm.name = nonEmptyStr(tm.name, `${p}.name`);\n  tm.archetype = nonEmptyStr(tm.archetype, `${p}.archetype`);\n  if (!isInt(tm.rank) || tm.rank < 1) throw new Error(`${p}.rank: must be int >= 1`);\n  if (tm.usage_pct !== undefined && tm.usage_pct !== null) {\n    if (!isFiniteNum(tm.usage_pct) || tm.usage_pct < 0 || tm.usage_pct > 100) {\n      throw new Error(`${p}.usage_pct: must be 0..100 or null`);\n    }\n  }\n  if (tm.mode === undefined) tm.mode = 'abyss';\n  if (!VALID_MODES.has(tm.mode)) throw new Error(`${p}.mode: invalid mode ${tm.mode}`);\n  if (tm.notes === undefined) tm.notes = '';\n  if (typeof tm.notes !== 'string') throw new Error(`${p}.notes: must be string`);\n\n  if (!Array.isArray(tm.slots) || tm.slots.length !== 4) {\n    throw new Error(`${p}.slots: must have exact length 4`);\n  }\n  const slotChars = new Set();\n  tm.slots.forEach((sl, si) => {\n    const sp = `${p}.slots[${si}]`;\n    if (!isObj(sl)) throw new Error(`${sp}: must be object`);\n    assertAllowedKeys(sl, new Set(['character', 'role', 'required', 'substitutes']), sp);\n    sl.character = nonEmptyStr(sl.character, `${sp}.character`);\n    const sc = sl.character.toLowerCase();\n    if (slotChars.has(sc)) throw new Error(`${sp}.character: duplicate slot character ${sl.character}`);\n    slotChars.add(sc);\n    if (!VALID_ROLES.has(sl.role)) throw new Error(`${sp}.role: invalid role ${sl.role}`);\n    if (typeof sl.required !== 'boolean') throw new Error(`${sp}.required: must be boolean`);\n    if (!Array.isArray(sl.substitutes)) throw new Error(`${sp}.substitutes: must be array`);\n    sl.substitutes = sl.substitutes.map((sub, sbi) => nonEmptyStr(sub, `${sp}.substitutes[${sbi}]`));\n  });\n});\n\nconst publishMode = ($env.META_PUBLISH_MODE || cfg.publishMode || 'local').trim().toLowerCase();\nif (!['local', 'r2_worker', 'both'].includes(publishMode)) {\n  throw new Error(`META_PUBLISH_MODE must be one of local, r2_worker, both (got ${publishMode})`);\n}\n\nreturn [{\n  json: {\n    publishMode,\n    outputPath: cfg.outputPath,\n    meta: parsed,\n    metaJson: JSON.stringify(parsed, null, 2) + '\\n'\n  }\n}];\n"
+      },
+      "id": "a1000001-0000-4000-8000-000000000013",
+      "name": "Validate & Normalize",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1860,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-publish-local",
+              "leftValue": "={{ $json.publishMode }}",
+              "rightValue": "^(local|both)$",
+              "operator": {
+                "type": "string",
+                "operation": "regex"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a1000001-0000-4000-8000-000000000014",
+      "name": "If Publish Local",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2120,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-publish-r2",
+              "leftValue": "={{ $json.publishMode }}",
+              "rightValue": "^(r2_worker|both)$",
+              "operator": {
+                "type": "string",
+                "operation": "regex"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a1000001-0000-4000-8000-000000000015",
+      "name": "If Publish R2",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2120,
+        440
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const fs = require('fs');\nconst path = require('path');\nconst crypto = require('crypto');\n\nconst outputPath = ($env.META_OUTPUT_PATH || $json.outputPath || '/data/meta/meta.json').trim();\nconst dir = path.dirname(outputPath);\nfs.mkdirSync(dir, { recursive: true });\n\nconst tmpPath = path.join(dir, `.meta.${crypto.randomUUID()}.tmp`);\ntry {\n  fs.writeFileSync(tmpPath, $json.metaJson, 'utf8');\n  fs.renameSync(tmpPath, outputPath);\n} finally {\n  if (fs.existsSync(tmpPath)) {\n    fs.unlinkSync(tmpPath);\n  }\n}\n\nreturn {\n  json: {\n    status: 'written',\n    outputPath,\n    version: $json.meta.version,\n    characters: $json.meta.characters.length,\n    teams: $json.meta.teams.length\n  }\n};\n"
+      },
+      "id": "a1000001-0000-4000-8000-000000000016",
+      "name": "Write Local meta.json",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2380,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "={{ $env.META_R2_UPLOAD_URL }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + $env.META_R2_UPLOAD_TOKEN }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.metaJson }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "a1000001-0000-4000-8000-000000000017",
+      "name": "Upload meta.json to R2",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2380,
+        420
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    }
+  ],
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Config / Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Config / Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config / Context": {
+      "main": [
+        [
+          {
+            "node": "Fetch Spiral Abyss Usage",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Fetch Imaginarium Theater Usage",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Fetch KeqingMains Guides",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Fetch Helper Team Guides",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Spiral Abyss Usage": {
+      "main": [
+        [
+          {
+            "node": "Merge Endgame Usage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Imaginarium Theater Usage": {
+      "main": [
+        [
+          {
+            "node": "Merge Endgame Usage",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Fetch KeqingMains Guides": {
+      "main": [
+        [
+          {
+            "node": "Merge Build Guides",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Helper Team Guides": {
+      "main": [
+        [
+          {
+            "node": "Merge Build Guides",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Merge Endgame Usage": {
+      "main": [
+        [
+          {
+            "node": "Merge All Sources",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge Build Guides": {
+      "main": [
+        [
+          {
+            "node": "Merge All Sources",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Merge All Sources": {
+      "main": [
+        [
+          {
+            "node": "Build LLM Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build LLM Prompt": {
+      "main": [
+        [
+          {
+            "node": "Normalize Meta via LLM",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Meta via LLM": {
+      "main": [
+        [
+          {
+            "node": "Validate & Normalize",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate & Normalize": {
+      "main": [
+        [
+          {
+            "node": "If Publish Local",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "If Publish R2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If Publish Local": {
+      "main": [
+        [
+          {
+            "node": "Write Local meta.json",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "If Publish R2": {
+      "main": [
+        [
+          {
+            "node": "Upload meta.json to R2",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    }
+  }
+}

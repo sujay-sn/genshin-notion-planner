@@ -33,3 +33,8 @@ dist/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Weekly meta n8n pipeline
+meta-n8n/.env
+meta-n8n/output/*.json
+meta-n8n/data/
