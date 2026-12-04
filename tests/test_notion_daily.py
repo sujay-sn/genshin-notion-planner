@@ -19,6 +19,7 @@ from gplanner.notion.daily import (
     plan_daily,
     read_farm,
 )
+from gplanner.notion.props import external_url
 from gplanner.notion.schema import DAILY
 from gplanner.planner.daily import DailyPage, build_daily
 
@@ -366,3 +367,43 @@ def test_read_farm_reads_formulas_and_relations() -> None:
     )
     assert (mats[1].type, mats[1].short_by, mats[1].back_at) == ("Unclassified", None, None)
     assert need_rows == [FarmNeed("aaaa1", "bbbb1", 18)]
+
+
+def test_daily_page_visuals_and_domain_callout_round_trip(fake: FakeNotion, clock: Clock) -> None:
+    chars = [
+        FarmCharacter(
+            "char-a",
+            "Fixture A",
+            1,
+            icon="https://example.invalid/a-icon.png",
+            cover="https://example.invalid/a-cover.png",
+        )
+    ]
+    book = FarmMaterial(
+        "m-book",
+        "Teachings of Freedom",
+        "Talent book",
+        source="Forsaken Rift",
+        region="Mondstadt",
+        farm_days=("Thu", "Sun"),
+        short_by=9,
+        icon="https://example.invalid/book.png",
+    )
+    page = page_for(
+        clock,
+        materials=[book],
+        characters=chars,
+        needs=[FarmNeed("char-a", "m-book", 9)],
+    )
+    sync(fake, clock, page)
+    created = only_page(fake)
+    assert external_url(created.get("icon")) == "https://example.invalid/a-icon.png"
+    assert external_url(created.get("cover")) == "https://example.invalid/a-cover.png"
+    callouts = [b for b in fake.visible_blocks(created["id"]) if b["type"] == "callout"]
+    assert len(callouts) == 1
+    assert external_url(callouts[0]["callout"].get("icon")) == "https://example.invalid/book.png"
+
+    writes_before = len(fake.writes())
+    plan = sync(fake, clock, page)
+    assert not plan.writes
+    assert len(fake.writes()) == writes_before
