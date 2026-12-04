@@ -333,5 +333,11 @@ def test_docker_compose_defines_postgres_and_n8n_services() -> None:
 
     if isinstance(env, dict):
         assert str(env["N8N_BLOCK_ENV_ACCESS_IN_NODE"]).lower() == "false"
+        assert str(env["DB_POSTGRESDB_SSL_REJECT_UNAUTHORIZED"]).endswith(":-true}")
     else:
         assert any(str(item).startswith("N8N_BLOCK_ENV_ACCESS_IN_NODE=false") for item in env)
+        assert any(
+            str(item).startswith("DB_POSTGRESDB_SSL_REJECT_UNAUTHORIZED=")
+            and str(item).endswith(":-true}")
+            for item in env
+        )

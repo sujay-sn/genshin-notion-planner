@@ -48,7 +48,7 @@ meta-n8n/
 ## 2. Import & Run the Weekly Workflow
 
 1. Open `http://localhost:5678` and complete initial local owner setup.
-2. Click **Add workflow → Import from File...** and select `meta-n8n/workflows/weekly-meta.json` (mounted read-only inside the container at `/data/workflows/weekly-meta.json`).
+2. Click **Add workflow → Import from File...** and select `meta-n8n/workflows/weekly-meta.json` (mounted read-only inside the container at `/data/workflows/weekly-meta.json`). If importing via the n8n CLI after owner setup, pass `--separate --input=/data/workflows` (single-workflow object format).
 3. Leave the workflow **inactive** during initial testing, then click **Test workflow** (Manual Trigger) to execute:
    - **Config / Context** reads `$env.META_*` configuration and source URLs.
    - Four parallel **HTTP Request** nodes fetch Abyss usage, Theater usage, KeqingMains, and Helper Team guides (`retryOnFail` + `continueRegularOutput`).
@@ -73,7 +73,7 @@ meta-n8n/
 |---|---|---|
 | `DB_POSTGRESDB_HOST` | `postgres` | Neon Postgres host (`*.neon.tech`) |
 | `DB_POSTGRESDB_SSL_ENABLED` | `false` | `true` |
-| `DB_POSTGRESDB_SSL_REJECT_UNAUTHORIZED` | `false` | `true` |
+| `DB_POSTGRESDB_SSL_REJECT_UNAUTHORIZED` | `true` | `true` |
 | `N8N_PROTOCOL` | `http` | `https` |
 | `N8N_HOST` | `localhost` | `n8n.<yourdomain>` |
 | `N8N_SECURE_COOKIE` | `false` | `true` |
