@@ -28,7 +28,9 @@ from gplanner.models import (
     Material,
     MaterialCost,
     RosterResult,
+    TalentTargets,
 )
+from gplanner.notion.build_card import CardPlan, apply_build_cards, plan_build_card
 from gplanner.notion.client import NotionError, NotionSchemaError, make_client
 from gplanner.notion.daily import (
     DailyPlan,
@@ -49,6 +51,7 @@ from gplanner.notion.needs import (
     plan_needs,
     read_build_targets,
 )
+from gplanner.notion.props import page_values
 from gplanner.notion.repo import RosterPlan, apply_plan, fetch_pages, plan_roster
 from gplanner.notion.schema import (
     CHARACTERS,
@@ -60,6 +63,7 @@ from gplanner.notion.schema import (
     require_schema,
 )
 from gplanner.planner import classify
+from gplanner.planner.build_card import build_character_card
 from gplanner.planner.daily import CHECKLIST_HEADING, FARM_HEADING, DailyPage, build_daily
 from gplanner.planner.needs import cost_request
 
@@ -136,19 +140,85 @@ def _report(problems: Sequence[str], label: str) -> None:
         print(f"{label}: {line}", file=sys.stderr)
 
 
-async def _sync_roster(settings: Settings, *, dry_run: bool) -> tuple[RosterResult, RosterPlan]:
+@dataclass
+class RosterRun:
+    roster: RosterResult
+    plan: RosterPlan
+    cards: tuple[CardPlan, ...] = ()
+    warnings: tuple[str, ...] = ()
+
+
+def _whole_int(value: Any) -> int | None:
+    if isinstance(value, int | float) and float(value).is_integer():
+        return int(value)
+    return None
+
+
+def format_cards_summary(cards: Sequence[CardPlan], *, dry_run: bool) -> str | None:
+    if not cards:
+        return None
+    changed = sum(1 for c in cards if c.body.writes > 0)
+    unchanged = sum(1 for c in cards if c.body.writes == 0 and not c.body.warning)
+    verb = "to update" if dry_run else "updated"
+    return f"Build cards: {changed} {verb}, {unchanged} unchanged."
+
+
+async def _sync_roster(settings: Settings, *, dry_run: bool, all_cards: bool = False) -> RosterRun:
     notion = make_client(settings)
     try:
         # Check Notion first: it's cheap, and a broken schema should stop the run
         # before any HoYoLAB requests.
         ds_id = await require_schema(notion, CHARACTERS, settings.notion_ds_characters)
         roster = await HoyolabClient.from_settings(settings).fetch_roster()
+        async with AmbrApi() as fetch:
+            ambr_result = await load_ambr(fetch, ambr_client.default_cache_dir())
         pages = await fetch_pages(notion, ds_id)
         synced_at = Clock(settings).now_utc().isoformat(timespec="seconds")
-        plan = plan_roster(roster.characters, pages, synced_at)
+        plan = plan_roster(roster.characters, pages, synced_at, ambr_data=ambr_result.data)
+
+        by_hoyo: dict[int, list[dict[str, Any]]] = {}
+        for page in pages:
+            hid = _whole_int(page_values(page, ["HoYo ID"]).get("HoYo ID"))
+            if hid is not None:
+                by_hoyo.setdefault(hid, []).append(page)
+
+        card_plans: list[CardPlan] = []
+        for character in roster.characters:
+            matches = by_hoyo.get(character.hoyo_id, [])
+            if len(matches) != 1:
+                continue
+            page = matches[0]
+            v = page_values(
+                page,
+                ["Building", "Target level", "Target Normal", "Target Skill", "Target Burst"],
+            )
+            if not (all_cards or v.get("Building")):
+                continue
+            desired_blocks = build_character_card(
+                character,
+                target_level=_whole_int(v.get("Target level")),
+                target_talents=TalentTargets(
+                    normal=_whole_int(v.get("Target Normal")),
+                    skill=_whole_int(v.get("Target Skill")),
+                    burst=_whole_int(v.get("Target Burst")),
+                ),
+            )
+            existing_blocks = await fetch_blocks(notion, page["id"])
+            card_plans.append(
+                plan_build_card(character.name, page["id"], desired_blocks, existing_blocks)
+            )
+
         if not dry_run:
             await apply_plan(notion, ds_id, plan, sleep=pace_writes)
-        return roster, plan
+            await apply_build_cards(notion, card_plans, sleep=pace_writes)
+
+        warnings = (
+            *ambr_result.warnings,
+            *roster.warnings,
+            *plan.warnings,
+            *(c.body.warning for c in card_plans if c.body.warning),
+        )
+        return RosterRun(roster=roster, plan=plan, cards=tuple(card_plans), warnings=warnings)
     finally:
         await notion.aclose()
 
@@ -156,17 +226,19 @@ async def _sync_roster(settings: Settings, *, dry_run: bool) -> tuple[RosterResu
 def cmd_sync_roster(args: argparse.Namespace) -> int:
     try:
         settings = Settings.load()
-        roster, plan = asyncio.run(_sync_roster(settings, dry_run=args.dry_run))
+        result = asyncio.run(_sync_roster(settings, dry_run=args.dry_run, all_cards=args.all_cards))
     except (ConfigError, HoyolabError, NotionError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_FAILED
 
-    print(format_plan(plan, dry_run=args.dry_run))
+    print(format_plan(result.plan, dry_run=args.dry_run))
+    if summary := format_cards_summary(result.cards, dry_run=args.dry_run):
+        print(summary)
     if args.dry_run:
         print("Dry run: nothing was written.")
-    for note in roster.notes:
+    for note in result.roster.notes:
         print(f"note: {note}")
-    _report([*roster.warnings, *plan.warnings], "warning")
+    _report(result.warnings, "warning")
     return EXIT_OK
 
 
@@ -772,7 +844,7 @@ async def _run(settings: Settings, *, dry_run: bool) -> RunResult:
 
     _section("sync-roster")
     try:
-        roster, plan = await _sync_roster(settings, dry_run=dry_run)
+        roster_run = await _sync_roster(settings, dry_run=dry_run)
     except NotionSchemaError:
         raise
     except HoyolabAuthError as exc:
@@ -783,10 +855,12 @@ async def _run(settings: Settings, *, dry_run: bool) -> RunResult:
         result.failures.append(f"Roster not synced: {exc}")
         print(f"Failed: {exc}")
     else:
-        print(format_plan(plan, dry_run=dry_run))
-        for note in roster.notes:
+        print(format_plan(roster_run.plan, dry_run=dry_run))
+        if summary := format_cards_summary(roster_run.cards, dry_run=dry_run):
+            print(summary)
+        for note in roster_run.roster.notes:
             print(f"note: {note}")
-        _report([*roster.warnings, *plan.warnings], "warning")
+        _report(roster_run.warnings, "warning")
 
     _section("sync-needs")
     if result.cookies_expired:
@@ -871,6 +945,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     roster.add_argument(
         "--dry-run", action="store_true", help="Print what would change and write nothing."
+    )
+    roster.add_argument(
+        "--all-cards",
+        action="store_true",
+        help="Build or refresh Build Card bodies for every character, not only Building ones.",
     )
     roster.set_defaults(func=cmd_sync_roster)
 
