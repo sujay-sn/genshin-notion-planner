@@ -140,10 +140,16 @@ class _Pages:
         parent: dict[str, Any],
         properties: dict[str, Any],
         children: list[dict[str, Any]] | None = None,
+        icon: dict[str, Any] | None = None,
+        cover: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {"parent": parent, "properties": properties}
         if children is not None:
             payload["children"] = children
+        if icon is not None:
+            payload["icon"] = icon
+        if cover is not None:
+            payload["cover"] = cover
         self.fake.record("pages.create", payload)
         ds_id = parent["data_source_id"]
         schema = self.fake.sources[ds_id]["properties"]
@@ -151,7 +157,13 @@ class _Pages:
         stored = {
             name: {"type": p["type"], p["type"]: _empty(p["type"])} for name, p in schema.items()
         }
-        page = {"id": page_id, "data_source_id": ds_id, "properties": stored}
+        page = {
+            "id": page_id,
+            "data_source_id": ds_id,
+            "properties": stored,
+            "icon": icon,
+            "cover": cover,
+        }
         self.fake.pages_by_id[page_id] = page
         self.fake.write_props(page, properties)
         self.fake.children[page_id] = [self.fake.stored_block(b) for b in children or ()]
@@ -162,17 +174,27 @@ class _Pages:
         page_id: str,
         properties: dict[str, Any] | None = None,
         in_trash: bool | None = None,
+        icon: dict[str, Any] | None = None,
+        cover: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {"page_id": page_id}
         if properties is not None:
             payload["properties"] = properties
         if in_trash is not None:
             payload["in_trash"] = in_trash
+        if icon is not None:
+            payload["icon"] = icon
+        if cover is not None:
+            payload["cover"] = cover
         self.fake.record("pages.update", payload)
         page = self.fake.pages_by_id[page_id]
         self.fake.write_props(page, properties or {})
         if in_trash is not None:
             page["in_trash"] = in_trash
+        if icon is not None:
+            page["icon"] = icon
+        if cover is not None:
+            page["cover"] = cover
         return {"object": "page", "id": page_id}
 
 
