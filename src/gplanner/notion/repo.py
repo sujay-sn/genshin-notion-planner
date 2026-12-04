@@ -16,9 +16,9 @@ from typing import Any
 from notion_client import AsyncClient
 from notion_client.helpers import async_collect_paginated_api
 
-from gplanner.models import ASCENSION_CAPS, CharacterSnapshot
+from gplanner.models import ASCENSION_CAPS, AmbrData, CharacterSnapshot
 from gplanner.notion.client import call
-from gplanner.notion.props import encode, normalize, page_values
+from gplanner.notion.props import encode, external_file, external_url, normalize, page_values
 from gplanner.notion.schema import CHARACTERS
 
 KEY = "HoYo ID"
@@ -59,6 +59,8 @@ class RowWrite:
     # property -> (old, new). For a create, old is None.
     changes: Mapping[str, tuple[Any, Any]]
     properties: Mapping[str, Any]  # encoded payload, script-owned properties only
+    icon: str | None = None
+    cover: str | None = None
 
 
 @dataclass(frozen=True)
@@ -81,6 +83,8 @@ def plan_roster(
     roster: Sequence[CharacterSnapshot],
     pages: Sequence[dict[str, Any]],
     synced_at: str,
+    *,
+    ambr_data: AmbrData | None = None,
 ) -> RosterPlan:
     """What to write to Characters so it matches ``roster``.
 
@@ -104,6 +108,9 @@ def plan_roster(
     for character in roster:
         roster_keys.add(character.hoyo_id)
         desired = character_values(character)
+        avatar = ambr_data.avatars.get(character.hoyo_id) if ambr_data else None
+        desired_icon = character.icon or (avatar.icon_url if avatar and avatar.icon_url else None)
+        desired_cover = avatar.namecard_url if avatar else None
         matches = by_key.get(character.hoyo_id, [])
 
         if len(matches) > 1:
@@ -115,12 +122,19 @@ def plan_roster(
 
         if not matches:
             values = {**desired, LAST_SYNCED: synced_at}
+            changes = {name: (None, v) for name, v in values.items()}
+            if desired_icon:
+                changes["Icon"] = (None, desired_icon)
+            if desired_cover:
+                changes["Cover"] = (None, desired_cover)
             creates.append(
                 RowWrite(
                     name=character.name,
                     page_id=None,
-                    changes={name: (None, v) for name, v in values.items()},
+                    changes=changes,
                     properties=_encode_all(values),
+                    icon=desired_icon,
+                    cover=desired_cover,
                 )
             )
             continue
@@ -139,10 +153,21 @@ def plan_roster(
             old = current.get(name)
             if normalize(prop_type, old) != normalize(prop_type, new):
                 changes[name] = (old, new)
+        old_icon = external_url(page.get("icon"))
+        icon_write = desired_icon if desired_icon and desired_icon != old_icon else None
+        if icon_write:
+            changes["Icon"] = (old_icon, icon_write)
+        old_cover = external_url(page.get("cover"))
+        cover_write = desired_cover if desired_cover and desired_cover != old_cover else None
+        if cover_write:
+            changes["Cover"] = (old_cover, cover_write)
+
         if not changes:
             unchanged += 1
             continue
-        values = {name: new for name, (_, new) in changes.items()}
+        values = {
+            name: new for name, (_, new) in changes.items() if name in CHARACTERS.script_owned
+        }
         values[LAST_SYNCED] = synced_at
         updates.append(
             RowWrite(
@@ -150,6 +175,8 @@ def plan_roster(
                 page_id=page["id"],
                 changes=changes,
                 properties=_encode_all(values),
+                icon=icon_write,
+                cover=cover_write,
             )
         )
 
@@ -180,16 +207,24 @@ async def apply_plan(
     for index, write in enumerate(plan.writes):
         if index:
             await sleep(interval)
+        extras: dict[str, Any] = {}
+        if write.icon:
+            extras["icon"] = external_file(write.icon)
+        if write.cover:
+            extras["cover"] = external_file(write.cover)
         if write.page_id is None:
             await call(
                 f"Create {write.name}",
                 notion.pages.create(
                     parent={"type": "data_source_id", "data_source_id": ds_id},
                     properties=dict(write.properties),
+                    **extras,
                 ),
             )
         else:
             await call(
                 f"Update {write.name}",
-                notion.pages.update(page_id=write.page_id, properties=dict(write.properties)),
+                notion.pages.update(
+                    page_id=write.page_id, properties=dict(write.properties), **extras
+                ),
             )

@@ -19,7 +19,7 @@ from gplanner.notion.needs import (
     plan_needs,
     read_build_targets,
 )
-from gplanner.notion.props import decode, encode
+from gplanner.notion.props import decode, encode, external_url
 from gplanner.notion.schema import CHARACTERS, MATERIALS, NEEDS, init_workspace
 
 
@@ -244,3 +244,21 @@ def test_owned_is_synced_when_provided_and_preserved_when_none() -> None:
 
     ws.sync({a: costs((MORA, 1000))}, [dataclasses.replace(MORA, owned=600)])
     assert decode(ws.pages(ws.materials)[0]["properties"]["Owned"]) == 600
+
+
+def test_material_icon_is_synced_and_idempotent() -> None:
+    ws = Workspace()
+    a = ws.add_character("Fixture A", 90000001)
+    mora_icon = dataclasses.replace(MORA, icon="https://example.invalid/mora.png")
+    ws.sync({a: costs((mora_icon, 1000))}, [mora_icon])
+    assert external_url(ws.pages(ws.materials)[0].get("icon")) == "https://example.invalid/mora.png"
+
+    writes = len(ws.fake.writes())
+    ws.sync({a: costs((mora_icon, 1000))}, [mora_icon])
+    assert len(ws.fake.writes()) == writes
+
+    mora_new_icon = dataclasses.replace(MORA, icon="https://example.invalid/mora2.png")
+    ws.sync({a: costs((mora_new_icon, 1000))}, [mora_new_icon])
+    assert (
+        external_url(ws.pages(ws.materials)[0].get("icon")) == "https://example.invalid/mora2.png"
+    )
