@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
+from typing import Any
 
 from gplanner.clock import Clock, day_title, duration_text, weekday_name, weekday_short
 from gplanner.models import (
@@ -63,6 +64,8 @@ class DailyPage:
     weekly_discounts_left: int | None
     blocks: tuple[PageBlock, ...]
     farm: tuple[FarmItem, ...]
+    icon: str | None = None
+    cover: str | None = None
     warnings: tuple[str, ...] = ()
 
 
@@ -229,6 +232,44 @@ def map_block(map_block_id: str | None) -> PageBlock:
     return PageBlock("embed", url=MAP_URL)
 
 
+def _domain_banners(farm: Sequence[FarmItem]) -> list[PageBlock]:
+    """One callout banner per day-bound domain that has an icon URL."""
+    grouped: dict[tuple[str, str | None], dict[str, Any]] = {}
+    for item in farm:
+        m = item.material
+        if m.type not in DAY_BOUND or not m.source or not m.icon:
+            continue
+        key = (m.source, m.region)
+        entry = grouped.setdefault(key, {"icon": m.icon, "materials": [], "characters": []})
+        if m.name not in entry["materials"]:
+            entry["materials"].append(m.name)
+        for char in item.characters:
+            if char.name not in entry["characters"]:
+                entry["characters"].append(char.name)
+
+    banners: list[PageBlock] = []
+    for (source, region), entry in grouped.items():
+        where = f"{source} ({region})" if region else source
+        text = f"{where} — {', '.join(entry['materials'])}"
+        if entry["characters"]:
+            text += f" · for {', '.join(entry['characters'])}"
+        banners.append(PageBlock("callout", (Segment(text),), icon=entry["icon"]))
+    return banners
+
+
+def _page_visuals(
+    farm: Sequence[FarmItem], characters: Sequence[FarmCharacter]
+) -> tuple[str | None, str | None]:
+    """Pick Daily Log icon and cover from the top-priority character being farmed."""
+    candidates = [
+        *(c for item in farm for c in item.characters),
+        *sorted(characters, key=_priority_key),
+    ]
+    icon = next((c.icon for c in candidates if c.icon), None)
+    cover = next((c.cover for c in candidates if c.cover), None)
+    return icon, cover
+
+
 def build_daily(
     clock: Clock,
     now: datetime,
@@ -277,7 +318,10 @@ def build_daily(
     blocks.append(_heading(FARM_HEADING))
     if not farm:
         blocks.append(_paragraph("Nothing you're short on is farmable today."))
-    blocks.extend(farm_block(item, clock, now) for item in farm[:MAX_FARM_ITEMS])
+    else:
+        shown_farm = farm[:MAX_FARM_ITEMS]
+        blocks.extend(_domain_banners(shown_farm))
+        blocks.extend(farm_block(item, clock, now) for item in shown_farm)
     if len(farm) > MAX_FARM_ITEMS:
         blocks.append(_paragraph(f"And {len(farm) - MAX_FARM_ITEMS} more in Materials."))
 
@@ -287,6 +331,7 @@ def build_daily(
     blocks.append(_heading(MAP_HEADING))
     blocks.append(map_block(map_block_id))
 
+    page_icon, page_cover = _page_visuals(farm, characters)
     return DailyPage(
         server_day=day,
         title=day_title(day),
@@ -297,5 +342,7 @@ def build_daily(
         weekly_discounts_left=notes.weekly_discounts_left if notes else None,
         blocks=tuple(blocks),
         farm=farm,
+        icon=page_icon,
+        cover=page_cover,
         warnings=tuple(all_warnings),
     )

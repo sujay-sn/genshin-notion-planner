@@ -7,7 +7,7 @@ so the two can be compared to decide whether a write is needed.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from gplanner.notion.client import plain_text
@@ -83,3 +83,16 @@ def page_values(page: dict[str, Any], names: Sequence[str]) -> dict[str, Any]:
     """Decoded values of the named properties on a queried page."""
     properties = page["properties"]
     return {name: decode(properties[name]) for name in names if name in properties}
+
+
+def external_file(url: str) -> dict[str, Any]:
+    """Notion external file/icon/cover object."""
+    return {"type": "external", "external": {"url": url}}
+
+
+def external_url(obj: Mapping[str, Any] | None) -> str | None:
+    """Extract the URL from a Notion external file/icon/cover object, if present."""
+    if not isinstance(obj, Mapping) or obj.get("type") != "external":
+        return None
+    url = (obj.get("external") or {}).get("url")
+    return str(url) if url else None

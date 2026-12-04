@@ -387,8 +387,9 @@ class PageBlock:
 
     kind: str
     segments: tuple[Segment, ...] = ()
-    url: str | None = None  # embed
+    url: str | None = None  # embed or image
     synced_from: str | None = None  # synced_block copy of this block ID
+    icon: str | None = None  # callout external icon URL
 
     @property
     def text(self) -> str:
@@ -400,7 +401,8 @@ class PageBlock:
 
         A to-do is matched by its text before the colon ("Glaze Lily",
         "Commissions"), which is also how a tick carries over a rewrite.
-        A heading by its text. Other blocks only by their kind.
+        A heading by its text, a callout by its prefix before ``—``, an image
+        by its URL, and a divider by ``"divider"``.
         """
         if self.kind == "to_do":
             return self.text.split(":", 1)[0].strip()
@@ -408,6 +410,12 @@ class PageBlock:
             return self.text
         if self.kind == "synced_block":
             return self.synced_from or ""
+        if self.kind == "image":
+            return self.url or ""
+        if self.kind == "callout":
+            return self.text.split("—", 1)[0].strip()
+        if self.kind == "divider":
+            return "divider"
         return ""
 
 
@@ -424,6 +432,7 @@ class FarmMaterial:
     map_link: str | None = None
     short_by: int | None = None
     back_at: str | None = None  # Notion date value of the "Back at" formula
+    icon: str | None = None
 
 
 @dataclass(frozen=True)
@@ -431,6 +440,8 @@ class FarmCharacter:
     page_id: str
     name: str
     priority: int | None = None
+    icon: str | None = None
+    cover: str | None = None
 
 
 @dataclass(frozen=True)

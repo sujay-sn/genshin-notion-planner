@@ -25,6 +25,7 @@ from gplanner.models import (
     Talents,
     WeaponSnapshot,
 )
+from gplanner.notion.props import external_url
 from gplanner.notion.repo import plan_roster
 
 
@@ -88,6 +89,28 @@ def test_format_roster_orders_and_marks_ambiguous_ascension() -> None:
 # sync-roster
 
 
+AMBR_FIXTURES = Path(__file__).parent / "fixtures" / "ambr"
+
+
+class FakeAmbrApi:
+    """Stands in for ambr.client.AmbrApi, serving the Project Amber fixtures."""
+
+    calls: list[str] = []
+    fail = False
+
+    async def __aenter__(self) -> FakeAmbrApi:
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        return None
+
+    async def __call__(self, name: str) -> Any:
+        FakeAmbrApi.calls.append(name)
+        if FakeAmbrApi.fail:
+            raise AmbrError(f"{name}: HTTP 503")
+        return json.loads((AMBR_FIXTURES / f"{name}.json").read_text(encoding="utf-8"))
+
+
 class FakeHoyolab:
     def __init__(self, roster: RosterResult) -> None:
         self.roster = roster
@@ -97,7 +120,7 @@ class FakeHoyolab:
 
 
 @pytest.fixture
-def workspace(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+def workspace(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, Any]:
     """CLI wired to a fake Notion, a fake HoYoLAB and an in-memory .env."""
     fake = FakeNotion()
     env: dict[str, str] = {"NOTION_TOKEN": "fake", "NOTION_PARENT_PAGE_ID": "parent-page"}
@@ -107,6 +130,11 @@ def workspace(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     monkeypatch.setattr(cli.Settings, "load", classmethod(lambda cls: real_load(dict(env))))
     monkeypatch.setattr(cli, "make_client", lambda settings: fake)
     monkeypatch.setattr(cli, "save_env_values", lambda values: env.update(values))
+    monkeypatch.setattr(cli, "AmbrApi", FakeAmbrApi)
+    monkeypatch.setattr(cli, "pace_writes", no_sleep)
+    FakeAmbrApi.calls = []
+    FakeAmbrApi.fail = False
+    monkeypatch.setattr(cli.ambr_client, "default_cache_dir", lambda: tmp_path / "ambr")
     monkeypatch.setattr(
         cli.HoyolabClient, "from_settings", classmethod(lambda cls, s: FakeHoyolab(state["roster"]))
     )
@@ -223,7 +251,6 @@ def test_init_notion_dry_run_writes_nothing(
 
 ROOT = Path(__file__).parent.parent
 MAP_FIXTURES = Path(__file__).parent / "fixtures" / "map"
-AMBR_FIXTURES = Path(__file__).parent / "fixtures" / "ambr"
 
 
 class FakeMapApi:
@@ -243,25 +270,6 @@ class FakeMapApi:
         if FakeMapApi.fail:
             raise MapError(f"{name}: HTTP 503")
         return json.loads((MAP_FIXTURES / f"{name}.json").read_text(encoding="utf-8"))
-
-
-class FakeAmbrApi:
-    """Stands in for ambr.client.AmbrApi, serving the Project Amber fixtures."""
-
-    calls: list[str] = []
-    fail = False
-
-    async def __aenter__(self) -> FakeAmbrApi:
-        return self
-
-    async def __aexit__(self, *exc: object) -> None:
-        return None
-
-    async def __call__(self, name: str) -> Any:
-        FakeAmbrApi.calls.append(name)
-        if FakeAmbrApi.fail:
-            raise AmbrError(f"{name}: HTTP 503")
-        return json.loads((AMBR_FIXTURES / f"{name}.json").read_text(encoding="utf-8"))
 
 
 async def no_sleep(seconds: float) -> None:
@@ -436,7 +444,7 @@ def test_sync_needs_names_a_character_with_no_targets(
 
 
 def test_refresh_ambr_fetches_then_reuses_the_cache(
-    needs_workspace: dict[str, Any], capsys: pytest.CaptureFixture[str]
+    workspace: dict[str, Any], capsys: pytest.CaptureFixture[str]
 ) -> None:
     capsys.readouterr()
     assert cli.main(["refresh-ambr", "--dry-run"]) == cli.EXIT_OK
@@ -483,7 +491,7 @@ def test_sync_needs_uses_batch_compute_with_live_inventory(
     assert cli.main(["sync-needs"]) == cli.EXIT_OK
     out, err = capsys.readouterr()
     assert "1 in batch (live inventory synced)" in out
-    assert "Ambr: version 72f1 (fetched)." in out
+    assert "Ambr: version 72f1 (cached)." in out
     assert "+ material Teachings of Contention (Talent book)" in out
     assert err == ""
 
@@ -795,3 +803,50 @@ def test_tee_skips_a_missing_console() -> None:
     tee = cli._Tee(None, log)
     print("hello", file=tee)
     assert log.getvalue() == "hello\n"
+
+
+def test_sync_roster_writes_visuals_and_build_card_for_building_character(
+    workspace: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    cli.main(["init-notion"])
+    fake: FakeNotion = workspace["fake"]
+    workspace["roster"] = RosterResult(
+        (
+            snapshot(
+                hoyo_id=10000073,
+                name="Nahida",
+                element="Dendro",
+                weapon_type="Catalyst",
+                icon="https://example.invalid/nahida-icon.png",
+                display_image="https://example.invalid/nahida-display.png",
+            ),
+        )
+    )
+    assert cli.main(["sync-roster"]) == cli.EXIT_OK
+    (page,) = [
+        p
+        for p in fake.pages_by_id.values()
+        if p["data_source_id"] == workspace["env"]["NOTION_DS_CHARACTERS"]
+    ]
+    assert external_url(page.get("icon")) == "https://example.invalid/nahida-icon.png"
+    assert (
+        external_url(page.get("cover"))
+        == "https://gi.yatta.moe/assets/UI/namecard/UI_NameCardPic_Nahida_P.png"
+    )
+    assert fake.visible_blocks(page["id"]) == []
+
+    # Mark Building and add a user note; sync-roster writes Build Card only for Building.
+    fake.set_property(page["id"], "Building", {"checkbox": True})
+    fake.set_property(page["id"], "Target level", {"number": 90})
+    capsys.readouterr()
+
+    assert cli.main(["sync-roster"]) == cli.EXIT_OK
+    out = capsys.readouterr().out
+    assert "Build cards: 1 updated, 0 unchanged." in out
+    assert fake.visible_blocks(page["id"])[-1]["type"] == "divider"
+
+    # Rerun makes zero writes.
+    writes = len(fake.writes())
+    assert cli.main(["sync-roster"]) == cli.EXIT_OK
+    assert "Build cards: 0 updated, 1 unchanged." in capsys.readouterr().out
+    assert len(fake.writes()) == writes

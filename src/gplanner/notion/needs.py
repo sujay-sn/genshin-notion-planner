@@ -24,7 +24,14 @@ from notion_client.helpers import async_collect_paginated_api
 
 from gplanner.models import BuildTarget, Material, Talents, TalentTargets
 from gplanner.notion.client import call
-from gplanner.notion.props import bare_id, encode, normalize, page_values
+from gplanner.notion.props import (
+    bare_id,
+    encode,
+    external_file,
+    external_url,
+    normalize,
+    page_values,
+)
 from gplanner.notion.repo import WRITE_INTERVAL_SECONDS
 from gplanner.notion.schema import MATERIALS, NEEDS
 
@@ -134,6 +141,7 @@ class MaterialWrite:
     page_id: str | None  # None means create
     changes: Mapping[str, tuple[Any, Any]]
     properties: Mapping[str, Any]
+    icon: str | None = None
 
 
 @dataclass(frozen=True)
@@ -176,13 +184,17 @@ def plan_materials(materials: Iterable[Material], pages: Sequence[dict[str, Any]
         desired = material_values(material)
         matches = by_key.get(material.item_id, [])
         if not matches:
+            changes = {name: (None, value) for name, value in desired.items()}
+            if material.icon:
+                changes["Icon"] = (None, material.icon)
             creates.append(
                 MaterialWrite(
                     item_id=material.item_id,
                     name=material.name,
                     page_id=None,
-                    changes={name: (None, value) for name, value in desired.items()},
+                    changes=changes,
                     properties=_encode(types, desired),
+                    icon=material.icon,
                 )
             )
             continue
@@ -194,16 +206,22 @@ def plan_materials(materials: Iterable[Material], pages: Sequence[dict[str, Any]
             for name, new in desired.items()
             if normalize(types[name], current.get(name)) != normalize(types[name], new)
         }
+        old_icon = external_url(matches[0].get("icon"))
+        icon_write = material.icon if material.icon and material.icon != old_icon else None
+        if icon_write:
+            changes["Icon"] = (old_icon, icon_write)
         if not changes:
             unchanged += 1
             continue
+        prop_changes = {name: new for name, (_, new) in changes.items() if name in types}
         updates.append(
             MaterialWrite(
                 item_id=material.item_id,
                 name=material.name,
                 page_id=matches[0]["id"],
                 changes=changes,
-                properties=_encode(types, {name: new for name, (_, new) in changes.items()}),
+                properties=_encode(types, prop_changes),
+                icon=icon_write,
             )
         )
     return MaterialsPlan(tuple(creates), tuple(updates), unchanged, existing, tuple(warnings))
@@ -397,19 +415,28 @@ async def apply_needs_plan(
 
     for write in materials.creates:
         await pace()
+        create_kwargs: dict[str, Any] = {}
+        if write.icon:
+            create_kwargs["icon"] = external_file(write.icon)
         created = await call(
             f"Create material {write.name}",
             notion.pages.create(
                 parent={"type": "data_source_id", "data_source_id": materials_ds},
                 properties=dict(write.properties),
+                **create_kwargs,
             ),
         )
         pages[write.item_id] = created["id"]
     for write in materials.updates:
         await pace()
+        update_kwargs: dict[str, Any] = {}
+        if write.properties:
+            update_kwargs["properties"] = dict(write.properties)
+        if write.icon:
+            update_kwargs["icon"] = external_file(write.icon)
         await call(
             f"Update material {write.name}",
-            notion.pages.update(page_id=write.page_id, properties=dict(write.properties)),
+            notion.pages.update(page_id=write.page_id, **update_kwargs),
         )
 
     for write in needs.creates:

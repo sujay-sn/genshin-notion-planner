@@ -8,13 +8,15 @@ from typing import Any
 
 from fake_notion import FakeNotion
 from gplanner.models import (
+    AmbrAvatar,
+    AmbrData,
     ArtifactSnapshot,
     ArtifactStat,
     CharacterSnapshot,
     Talents,
     WeaponSnapshot,
 )
-from gplanner.notion.props import decode, encode
+from gplanner.notion.props import decode, encode, external_url
 from gplanner.notion.repo import apply_plan, fetch_pages, plan_roster
 from gplanner.notion.schema import CHARACTERS
 
@@ -238,4 +240,38 @@ def test_equipped_set_is_synced_and_idempotent() -> None:
     writes = len(fake.writes())
     plan = sync(fake, ds_id, [char], SYNC_2)
     assert plan.writes == ()
+    assert len(fake.writes()) == writes
+
+
+def test_character_icon_and_ambr_namecard_cover_are_synced_and_idempotent() -> None:
+    fake, ds_id = characters_db()
+    ambr = AmbrData(
+        version="72f1",
+        avatars={
+            90000001: AmbrAvatar(
+                id=90000001,
+                name="Fixture A",
+                element="Pyro",
+                weapon_type="Sword",
+                rarity=5,
+                region="Mondstadt",
+                icon_url="https://example.invalid/ambr-icon.png",
+                namecard_url="https://example.invalid/namecard.png",
+            )
+        },
+        weapons={},
+        artifact_sets={},
+        domains_by_item={},
+    )
+    char = character(icon="https://example.invalid/hoyo-icon.png")
+    plan = plan_roster([char], run(fetch_pages(fake, ds_id)), SYNC_1, ambr_data=ambr)
+    run(apply_plan(fake, ds_id, plan, sleep=NoSleep()))
+
+    page = page_of(fake, "Fixture A")
+    assert external_url(page.get("icon")) == "https://example.invalid/hoyo-icon.png"
+    assert external_url(page.get("cover")) == "https://example.invalid/namecard.png"
+
+    writes = len(fake.writes())
+    plan2 = plan_roster([char], run(fetch_pages(fake, ds_id)), SYNC_2, ambr_data=ambr)
+    assert plan2.writes == ()
     assert len(fake.writes()) == writes

@@ -308,3 +308,29 @@ def test_weekly_block_without_notes(clock: Clock) -> None:
         "Reputation bounties",
         "Parametric Transformer",
     ]
+
+
+def test_daily_page_emits_domain_callout_banners_and_character_visuals(clock: Clock) -> None:
+    chars = (
+        FarmCharacter(
+            "char-b",
+            "Fixture B",
+            1,
+            icon="https://example.invalid/b-icon.png",
+            cover="https://example.invalid/b-cover.png",
+        ),
+        FarmCharacter("char-a", "Fixture A", 2),
+    )
+    mats = (
+        replace(MATERIALS[0], icon="https://example.invalid/book.png"),
+        MATERIALS[1],
+    )
+    page = build_daily(clock, NOW, notes=NOTES, materials=mats, characters=chars, needs=NEEDS[:3])
+    assert page.icon == "https://example.invalid/b-icon.png"
+    assert page.cover == "https://example.invalid/b-cover.png"
+    callouts = [b for b in page.blocks if b.kind == "callout"]
+    assert len(callouts) == 1
+    assert callouts[0].icon == "https://example.invalid/book.png"
+    assert "Forsaken Rift (Mondstadt) — Teachings of Freedom · for Fixture B, Fixture A" in (
+        callouts[0].text
+    )
