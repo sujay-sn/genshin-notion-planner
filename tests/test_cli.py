@@ -14,6 +14,8 @@ from gplanner.clock import Clock
 from gplanner.config import Settings
 from gplanner.hoyolab.client import HoyolabAuthError, HoyolabCaptchaError, HoyolabError
 from gplanner.hoyolab.map import MapError
+from gplanner.meta import client as meta_client
+from gplanner.meta.client import MetaError
 from gplanner.models import (
     BatchCostResult,
     BatchMaterialSource,
@@ -850,3 +852,125 @@ def test_sync_roster_writes_visuals_and_build_card_for_building_character(
     assert cli.main(["sync-roster"]) == cli.EXIT_OK
     assert "Build cards: 0 updated, 1 unchanged." in capsys.readouterr().out
     assert len(fake.writes()) == writes
+
+
+# sync-meta
+
+
+META_FIXTURE = Path(__file__).parent / "fixtures" / "meta" / "meta_valid.json"
+
+
+class FakeMetaApi:
+    """Stands in for gplanner.meta.client.MetaApi, serving meta_valid.json."""
+
+    calls: list[tuple[str, str | None]] = []
+    fail: Exception | None = None
+    payload: dict[str, Any] | None = None
+
+    def __init__(self, url: str, *, token: str | None = None, **_: Any) -> None:
+        self.url = url
+        self.token = token
+
+    async def __aenter__(self) -> FakeMetaApi:
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        return None
+
+    async def __call__(self) -> Any:
+        FakeMetaApi.calls.append((self.url, self.token))
+        if FakeMetaApi.fail is not None:
+            raise FakeMetaApi.fail
+        if FakeMetaApi.payload is not None:
+            return FakeMetaApi.payload
+        return json.loads(META_FIXTURE.read_text(encoding="utf-8"))
+
+
+@pytest.fixture
+def meta_workspace(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, Any]:
+    env: dict[str, str] = {}
+    real_load = Settings.load
+    monkeypatch.setenv("GPLANNER_HOME", str(tmp_path))
+    monkeypatch.setattr(cli.Settings, "load", classmethod(lambda cls: real_load(dict(env))))
+    monkeypatch.setattr(meta_client, "MetaApi", FakeMetaApi)
+    FakeMetaApi.calls = []
+    FakeMetaApi.fail = None
+    FakeMetaApi.payload = None
+    return {"env": env, "cache_dir": tmp_path / ".cache" / "meta"}
+
+
+def test_sync_meta_file_dry_run_then_caches(
+    meta_workspace: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    cache_dir: Path = meta_workspace["cache_dir"]
+
+    assert cli.main(["sync-meta", "--dry-run", "--file", str(META_FIXTURE)]) == cli.EXIT_OK
+    out, err = capsys.readouterr()
+    assert "Meta: version 5.3-2026w49 (game 5.3, file)." in out
+    assert "5 characters, 2 teams, 4 sources." in out
+    assert "would be cached" in out
+    assert "Dry run: nothing was cached." in out
+    assert err == ""
+    assert not cache_dir.exists()
+
+    assert cli.main(["sync-meta", "--file", str(META_FIXTURE)]) == cli.EXIT_OK
+    out, err = capsys.readouterr()
+    assert "Meta: version 5.3-2026w49 (game 5.3, file)." in out
+    assert "Dry run" not in out
+    assert err == ""
+    assert (cache_dir / "5.3-2026w49" / "meta.json").is_file()
+
+    assert cli.main(["sync-meta", "--dry-run", "--file", str(META_FIXTURE)]) == cli.EXIT_OK
+    out, err = capsys.readouterr()
+    assert "already cached" in out
+    assert "would be cached" not in out
+    assert err == ""
+
+
+def test_sync_meta_remote_fetches_reuses_cache_and_falls_back(
+    meta_workspace: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    meta_workspace["env"]["META_URL"] = "https://meta.example.invalid/meta.json"
+    meta_workspace["env"]["META_TOKEN"] = "cli-secret-token"
+
+    assert cli.main(["sync-meta"]) == cli.EXIT_OK
+    out, err = capsys.readouterr()
+    assert "Meta: version 5.3-2026w49 (game 5.3, fetched)." in out
+    assert FakeMetaApi.calls == [("https://meta.example.invalid/meta.json", "cli-secret-token")]
+    assert err == ""
+
+    assert cli.main(["sync-meta"]) == cli.EXIT_OK
+    out, _ = capsys.readouterr()
+    assert "Meta: version 5.3-2026w49 (game 5.3, cached)." in out
+
+    FakeMetaApi.fail = MetaError("HTTP 503")
+    assert cli.main(["sync-meta"]) == cli.EXIT_OK
+    out, err = capsys.readouterr()
+    assert "Meta: version 5.3-2026w49 (game 5.3, old cache)." in out
+    assert "warning: Meta: HTTP 503" in err
+
+    # On old cache, --dry-run must not report "already cached" or "would be cached".
+    assert cli.main(["sync-meta", "--dry-run"]) == cli.EXIT_OK
+    out, err = capsys.readouterr()
+    assert "Meta: version 5.3-2026w49 (game 5.3, old cache)." in out
+    assert "already cached" not in out
+    assert "would be cached" not in out
+    assert "Dry run: nothing was cached." in out
+    assert "warning: Meta: HTTP 503" in err
+
+
+def test_sync_meta_missing_source_without_cache_exits_failed(
+    meta_workspace: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert cli.main(["sync-meta"]) == cli.EXIT_FAILED
+    out, err = capsys.readouterr()
+    assert "Meta: no data." in out
+    assert "warning: Meta: neither META_FILE nor META_URL is configured." in err
+
+
+def test_sync_meta_invalid_config_exits_failed(
+    meta_workspace: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    meta_workspace["env"]["META_URL"] = "ftp://invalid.example/meta.json"
+    assert cli.main(["sync-meta"]) == cli.EXIT_FAILED
+    assert "error: META_URL" in capsys.readouterr().err
