@@ -1,0 +1,18 @@
+{
+ "items": {
+  "210140": {
+   "id": 210140,
+   "name": "Nahida: Crescent",
+   "type": "character",
+   "rank": 4,
+   "icon": "UI_NameCardIcon_Nahida"
+  },
+  "210218": {
+   "id": 210218,
+   "name": "Xilonen: Cue Point",
+   "type": "character",
+   "rank": 4,
+   "icon": "UI_NameCardIcon_Xilonen"
+  }
+ }
+}

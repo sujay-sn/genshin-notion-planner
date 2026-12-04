@@ -1,0 +1,40 @@
+{
+ "monday": {
+  "domainofMasteryNatlan": {
+   "id": 6001,
+   "name": "Domain of Mastery: Blazing Ruins",
+   "reward": [102, 202, 105, 90200001, 90200002, 90200003],
+   "city": 6
+  },
+  "domainofForgeryNodKrai": {
+   "id": 7001,
+   "name": "Domain of Forgery: Lunar Spire",
+   "reward": [102, 202, 105, 90300001],
+   "city": 7
+  }
+ },
+ "tuesday": {
+  "domainofMasterySnezhnaya": {
+   "id": 8001,
+   "name": "Domain of Mastery: Frost Palace",
+   "reward": [102, 202, 105, 90400001],
+   "city": 8
+  }
+ },
+ "thursday": {
+  "domainofMasteryNatlan": {
+   "id": 6001,
+   "name": "Domain of Mastery: Blazing Ruins",
+   "reward": [102, 202, 105, 90200001, 90200002, 90200003],
+   "city": 6
+  }
+ },
+ "sunday": {
+  "domainofMasteryNatlan": {
+   "id": 6001,
+   "name": "Domain of Mastery: Blazing Ruins",
+   "reward": [102, 202, 105, 90200001, 90200002, 90200003],
+   "city": 6
+  }
+ }
+}

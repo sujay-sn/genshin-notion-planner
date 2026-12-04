@@ -1,0 +1,14 @@
+{
+ "items": {
+  "15025": {
+   "id": 15025,
+   "name": "Deepwood Memories",
+   "levelList": [4, 5],
+   "affixList": {
+    "2150250": "Dendro DMG Bonus +15%.",
+    "2150251": "After Elemental Skills or Bursts hit opponents, the targets' Dendro RES will be decreased by 30% for 8s."
+   },
+   "icon": "UI_RelicIcon_15025_4"
+  }
+ }
+}
