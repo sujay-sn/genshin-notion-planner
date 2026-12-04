@@ -146,7 +146,7 @@ def test_dry_run_on_a_fresh_page_makes_no_calls() -> None:
     log = init(fake, settings(), dry_run=True)
     assert fake.calls == []
     assert log[:4] == [
-        "Would create Characters with 20 properties",
+        "Would create Characters with 21 properties",
         "Would create Materials with 11 properties",
         "Would create Needs with 4 properties",
         "Would create Daily Log with 9 properties",
@@ -212,3 +212,18 @@ def test_require_schema_fails_fast_naming_the_property() -> None:
     del fake.sources[ids[CHARACTERS.env_key]]["properties"]["HoYo ID"]
     with pytest.raises(NotionSchemaError, match="'HoYo ID' is missing"):
         run(require_schema(fake, CHARACTERS, ids[CHARACTERS.env_key]))
+
+
+def test_init_adds_missing_properties_to_existing_database() -> None:
+    fake, ids = set_up()
+    del fake.sources[ids[CHARACTERS.env_key]]["properties"]["Equipped set"]
+    writes_before = len(fake.writes())
+
+    log = init(fake, settings_from(ids))
+    assert "Added to Characters: Equipped set" in log
+    assert "Equipped set" in fake.sources[ids[CHARACTERS.env_key]]["properties"]
+    assert len(fake.writes()) == writes_before + 1
+
+    writes_after = len(fake.writes())
+    init(fake, settings_from(ids))
+    assert len(fake.writes()) == writes_after

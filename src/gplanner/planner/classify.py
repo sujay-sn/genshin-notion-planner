@@ -15,14 +15,21 @@ Pure apart from reading the two YAML files: no network calls, no date math.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
 import yaml
 
 from gplanner.config import project_root
-from gplanner.models import UNCLASSIFIED, MapData, Material, MaterialCost
+from gplanner.models import (
+    UNCLASSIFIED,
+    AmbrData,
+    BatchMaterialSource,
+    MapData,
+    Material,
+    MaterialCost,
+)
 
 DAYS: tuple[str, ...] = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 SUNDAY = "Sun"  # every domain is open on Sunday (DESIGN.md section 7)
@@ -215,11 +222,20 @@ def load_overrides(path: Path) -> Overrides:
 # Classification
 
 
-def classify(
+def _with_sunday(days: Sequence[str]) -> tuple[str, ...]:
+    if not days:
+        return ()
+    with_sun = {*days, SUNDAY}
+    return tuple(day for day in DAYS if day in with_sun)
+
+
+def _classify_base(
     cost: MaterialCost,
     schedule: DomainSchedule,
     map_data: MapData | None,
     overrides: Overrides,
+    batch_sources: Mapping[int, BatchMaterialSource] | None,
+    ambr_data: AmbrData | None,
 ) -> Material:
     family = schedule.find(cost.name)
     if family is not None:
@@ -260,7 +276,93 @@ def classify(
             map_link=override.map_link,
         )
 
+    ambr_domain = ambr_data.domains_by_item.get(cost.item_id) if ambr_data else None
+    batch = batch_sources.get(cost.item_id) if batch_sources else None
+    if batch is not None:
+        if batch.material_source == "MT_DUNGEON":
+            kind = (
+                ambr_domain.kind
+                if ambr_domain is not None
+                else (
+                    TALENT_BOOK
+                    if cost.name.startswith(("Teachings of ", "Guide to ", "Philosophies of "))
+                    else WEAPON_MATERIAL
+                )
+            )
+            return Material(
+                item_id=cost.item_id,
+                name=cost.name,
+                type=kind,
+                source=batch.domain_name or (ambr_domain.name if ambr_domain else ""),
+                region=ambr_domain.region if ambr_domain else None,
+                farm_days=_with_sunday(
+                    batch.drop_days or (ambr_domain.days if ambr_domain else ())
+                ),
+                resin_cost=DOMAIN_RESIN,
+            )
+        if batch.material_source == "MT_WEEKLY_DUNGEON":
+            return Material(
+                item_id=cost.item_id,
+                name=cost.name,
+                type="Weekly boss drop",
+                source=batch.monster_name or "",
+                farm_days=DAYS,
+                resin_cost=60,
+            )
+        if batch.material_source == "MT_MONSTER":
+            is_boss = bool(batch.monster_icon)
+            return Material(
+                item_id=cost.item_id,
+                name=cost.name,
+                type="Boss drop" if is_boss else "Common enemy drop",
+                source=batch.monster_name or "",
+                farm_days=DAYS,
+                resin_cost=40 if is_boss else 0,
+            )
+        if batch.material_source == "MT_WORLD":
+            return Material(
+                item_id=cost.item_id,
+                name=cost.name,
+                type=LOCAL_SPECIALTY,
+                source=f"Map: {cost.name}",
+                farm_days=DAYS,
+                resin_cost=0,
+                map_link=batch.map_url,
+            )
+
+    if ambr_domain is not None:
+        return Material(
+            item_id=cost.item_id,
+            name=cost.name,
+            type=ambr_domain.kind,
+            source=ambr_domain.name,
+            region=ambr_domain.region,
+            farm_days=ambr_domain.days,
+            resin_cost=DOMAIN_RESIN,
+        )
+
     return Material(item_id=cost.item_id, name=cost.name, type=UNCLASSIFIED)
+
+
+def classify(
+    cost: MaterialCost,
+    schedule: DomainSchedule,
+    map_data: MapData | None,
+    overrides: Overrides,
+    *,
+    batch_sources: Mapping[int, BatchMaterialSource] | None = None,
+    ambr_data: AmbrData | None = None,
+    owned_by_item: Mapping[int, int] | None = None,
+) -> Material:
+    material = _classify_base(cost, schedule, map_data, overrides, batch_sources, ambr_data)
+    owned = owned_by_item.get(cost.item_id) if owned_by_item is not None else None
+    if cost.icon is not None or owned is not None:
+        material = replace(
+            material,
+            icon=cost.icon if cost.icon is not None else material.icon,
+            owned=owned if owned is not None else material.owned,
+        )
+    return material
 
 
 def classify_all(
@@ -268,12 +370,24 @@ def classify_all(
     schedule: DomainSchedule,
     map_data: MapData | None,
     overrides: Overrides,
+    *,
+    batch_sources: Mapping[int, BatchMaterialSource] | None = None,
+    ambr_data: AmbrData | None = None,
+    owned_by_item: Mapping[int, int] | None = None,
 ) -> dict[int, Material]:
     """Each distinct material once, by item ID."""
     materials: dict[int, Material] = {}
     for cost in costs:
         if cost.item_id not in materials:
-            materials[cost.item_id] = classify(cost, schedule, map_data, overrides)
+            materials[cost.item_id] = classify(
+                cost,
+                schedule,
+                map_data,
+                overrides,
+                batch_sources=batch_sources,
+                ambr_data=ambr_data,
+                owned_by_item=owned_by_item,
+            )
     return materials
 
 

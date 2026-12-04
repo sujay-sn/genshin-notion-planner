@@ -9,11 +9,14 @@ import pytest
 
 from fake_notion import FakeNotion
 from gplanner import cli
+from gplanner.ambr.client import AmbrError
 from gplanner.clock import Clock
 from gplanner.config import Settings
-from gplanner.hoyolab.client import HoyolabAuthError, HoyolabCaptchaError
+from gplanner.hoyolab.client import HoyolabAuthError, HoyolabCaptchaError, HoyolabError
 from gplanner.hoyolab.map import MapError
 from gplanner.models import (
+    BatchCostResult,
+    BatchMaterialSource,
     CharacterSnapshot,
     CostRequest,
     DailyNotes,
@@ -210,7 +213,7 @@ def test_init_notion_dry_run_writes_nothing(
 ) -> None:
     assert cli.main(["init-notion", "--dry-run"]) == cli.EXIT_OK
     out = capsys.readouterr().out
-    assert "Would create Characters with 20 properties" in out
+    assert "Would create Characters with 21 properties" in out
     assert "Dry run: nothing was written." in out
     assert workspace["fake"].calls == []
     assert "NOTION_DS_CHARACTERS" not in workspace["env"]
@@ -220,6 +223,7 @@ def test_init_notion_dry_run_writes_nothing(
 
 ROOT = Path(__file__).parent.parent
 MAP_FIXTURES = Path(__file__).parent / "fixtures" / "map"
+AMBR_FIXTURES = Path(__file__).parent / "fixtures" / "ambr"
 
 
 class FakeMapApi:
@@ -239,6 +243,25 @@ class FakeMapApi:
         if FakeMapApi.fail:
             raise MapError(f"{name}: HTTP 503")
         return json.loads((MAP_FIXTURES / f"{name}.json").read_text(encoding="utf-8"))
+
+
+class FakeAmbrApi:
+    """Stands in for ambr.client.AmbrApi, serving the Project Amber fixtures."""
+
+    calls: list[str] = []
+    fail = False
+
+    async def __aenter__(self) -> FakeAmbrApi:
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        return None
+
+    async def __call__(self, name: str) -> Any:
+        FakeAmbrApi.calls.append(name)
+        if FakeAmbrApi.fail:
+            raise AmbrError(f"{name}: HTTP 503")
+        return json.loads((AMBR_FIXTURES / f"{name}.json").read_text(encoding="utf-8"))
 
 
 async def no_sleep(seconds: float) -> None:
@@ -274,11 +297,15 @@ def needs_workspace(
         cli.HoyolabClient, "from_settings", classmethod(lambda cls, s: Both(workspace["roster"]))
     )
     monkeypatch.setattr(cli, "MapApi", FakeMapApi)
+    monkeypatch.setattr(cli, "AmbrApi", FakeAmbrApi)
     monkeypatch.setattr(cli, "pace_writes", no_sleep)
     FakeMapApi.calls = []
     FakeMapApi.fail = False
+    FakeAmbrApi.calls = []
+    FakeAmbrApi.fail = False
     monkeypatch.setattr(cli.classify, "default_data_dir", lambda: ROOT / "data")
     monkeypatch.setattr(cli.hoyomap, "default_cache_dir", lambda: tmp_path / "map")
+    monkeypatch.setattr(cli.ambr_client, "default_cache_dir", lambda: tmp_path / "ambr")
     monkeypatch.setattr(cli.cost_cache, "default_cache_dir", lambda: tmp_path / "calculator")
 
     workspace["roster"] = RosterResult((snapshot(level=70, ascension=4),))
@@ -406,6 +433,95 @@ def test_sync_needs_names_a_character_with_no_targets(
     assert "1 at target" in out
     assert "note: Fixture A: no target above the current levels" in out
     assert needs_workspace["calculator"].requests == []
+
+
+def test_refresh_ambr_fetches_then_reuses_the_cache(
+    needs_workspace: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    capsys.readouterr()
+    assert cli.main(["refresh-ambr", "--dry-run"]) == cli.EXIT_OK
+    assert "would be fetched" in capsys.readouterr().out
+    assert FakeAmbrApi.calls == ["version"]
+
+    assert cli.main(["refresh-ambr"]) == cli.EXIT_OK
+    out = capsys.readouterr().out
+    assert "Ambr: version 72f1 (fetched)." in out
+    assert "3 characters, 2 weapons, 5 domain items." in out
+    assert cli.main(["refresh-ambr", "--dry-run"]) == cli.EXIT_OK
+    assert "already cached" in capsys.readouterr().out
+
+
+def test_sync_needs_uses_batch_compute_with_live_inventory(
+    needs_workspace: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    class BatchFake(FakeHoyolab):
+        async def fetch_batch_costs(self, requests: Any) -> BatchCostResult:
+            return BatchCostResult(
+                per_character={90000001: (MaterialCost(90200001, "Teachings of Contention", 9),)},
+                overall=(MaterialCost(90200001, "Teachings of Contention", 9, lacking=4),),
+                available={},
+                sources={
+                    90200001: BatchMaterialSource(
+                        90200001,
+                        "MT_DUNGEON",
+                        domain_name="Blazing Ruins",
+                        drop_days=("Mon", "Thu", "Sun"),
+                    )
+                },
+                has_user_info=True,
+            )
+
+    monkeypatch.setattr(
+        cli.HoyolabClient,
+        "from_settings",
+        classmethod(lambda cls, s: BatchFake(needs_workspace["roster"])),
+    )
+    capsys.readouterr()
+
+    assert cli.main(["sync-needs"]) == cli.EXIT_OK
+    out, err = capsys.readouterr()
+    assert "1 in batch (live inventory synced)" in out
+    assert "Ambr: version 72f1 (fetched)." in out
+    assert "+ material Teachings of Contention (Talent book)" in out
+    assert err == ""
+
+    fake: FakeNotion = needs_workspace["fake"]
+    mat_page = next(
+        p
+        for p in fake.pages_by_id.values()
+        if p["data_source_id"] == needs_workspace["env"]["NOTION_DS_MATERIALS"]
+    )
+    assert mat_page["properties"]["Owned"] == {"type": "number", "number": 5}
+    assert mat_page["properties"]["Region"] == {"type": "select", "select": {"name": "Natlan"}}
+
+
+def test_sync_needs_falls_back_to_v2_compute_when_batch_fails(
+    needs_workspace: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    calculator: FakeCalculator = needs_workspace["calculator"]
+
+    class FailingBatch(FakeHoyolab):
+        async def fetch_batch_costs(self, requests: Any) -> BatchCostResult:
+            raise HoyolabError("Batch calculator: temporarily unavailable")
+
+        async def fetch_cost(self, request: CostRequest) -> tuple[MaterialCost, ...]:
+            return await calculator.fetch_cost(request)
+
+    monkeypatch.setattr(
+        cli.HoyolabClient,
+        "from_settings",
+        classmethod(lambda cls, s: FailingBatch(needs_workspace["roster"])),
+    )
+    capsys.readouterr()
+
+    assert cli.main(["sync-needs"]) == cli.EXIT_OK
+    out, err = capsys.readouterr()
+    assert "Calculator: 1 building, 1 asked" in out
+    assert "Batch calculator failed" in err
 
 
 # daily

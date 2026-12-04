@@ -7,7 +7,13 @@ import dataclasses
 from typing import Any
 
 from fake_notion import FakeNotion
-from gplanner.models import CharacterSnapshot, Talents, WeaponSnapshot
+from gplanner.models import (
+    ArtifactSnapshot,
+    ArtifactStat,
+    CharacterSnapshot,
+    Talents,
+    WeaponSnapshot,
+)
 from gplanner.notion.props import decode, encode
 from gplanner.notion.repo import apply_plan, fetch_pages, plan_roster
 from gplanner.notion.schema import CHARACTERS
@@ -215,3 +221,21 @@ def test_pages_without_a_hoyo_id_are_ignored() -> None:
     plan = plan_roster([character()], run(fetch_pages(fake, ds_id)), SYNC_1)
     assert [w.name for w in plan.creates] == ["Fixture A"]
     assert plan.warnings == ()
+
+
+def test_equipped_set_is_synced_and_idempotent() -> None:
+    fake, ds_id = characters_db()
+    artifacts = tuple(
+        ArtifactSnapshot(
+            i, f"Art {i}", "Flower", "Deepwood Memories", 5, 20, ArtifactStat("HP", "4780"), ()
+        )
+        for i in range(4)
+    )
+    char = character(artifacts=artifacts)
+    sync(fake, ds_id, [char])
+    assert value(fake, "Fixture A", "Equipped set") == "4pc Deepwood Memories"
+
+    writes = len(fake.writes())
+    plan = sync(fake, ds_id, [char], SYNC_2)
+    assert plan.writes == ()
+    assert len(fake.writes()) == writes

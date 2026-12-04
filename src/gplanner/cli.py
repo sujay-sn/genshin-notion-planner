@@ -12,13 +12,23 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TextIO
 
+from gplanner.ambr import client as ambr_client
+from gplanner.ambr.client import AmbrApi, AmbrError, AmbrResult, load_ambr
 from gplanner.clock import Clock, day_title
 from gplanner.config import ConfigError, Settings, project_root, save_env_values
 from gplanner.hoyolab import cost_cache
 from gplanner.hoyolab import map as hoyomap
 from gplanner.hoyolab.client import HoyolabAuthError, HoyolabClient, HoyolabError
 from gplanner.hoyolab.map import MapApi, MapError, MapResult, load_map
-from gplanner.models import BuildTarget, CharacterSnapshot, Material, MaterialCost, RosterResult
+from gplanner.models import (
+    BatchCostResult,
+    BatchMaterialSource,
+    BuildTarget,
+    CharacterSnapshot,
+    Material,
+    MaterialCost,
+    RosterResult,
+)
 from gplanner.notion.client import NotionError, NotionSchemaError, make_client
 from gplanner.notion.daily import (
     DailyPlan,
@@ -206,13 +216,18 @@ class NeedsRun:
     materials: MaterialsPlan = field(default_factory=MaterialsPlan)
     needs: NeedsPlan = field(default_factory=NeedsPlan)
     map_line: str = ""
+    ambr_line: str = ""
     calculator_line: str = ""
     notes: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
 
 async def _costs(
-    settings: Settings, targets: Sequence[BuildTarget], run: NeedsRun
+    settings: Settings,
+    targets: Sequence[BuildTarget],
+    run: NeedsRun,
+    *,
+    hoyolab: Any = None,
 ) -> tuple[dict[str, tuple[MaterialCost, ...]], set[str]]:
     """Each character's materials, from the cache when their request hasn't changed.
 
@@ -220,7 +235,6 @@ async def _costs(
     The HoYoLAB client is only built if the calculator is actually needed.
     """
     cache = cost_cache.CostCache(cost_cache.default_cache_dir())
-    hoyolab: HoyolabClient | None = None
     costs: dict[str, tuple[MaterialCost, ...]] = {}
     failed: set[str] = set()
     asked = cached = at_target = 0
@@ -263,10 +277,87 @@ async def _costs(
     return costs, failed
 
 
+async def _resolve_costs(
+    settings: Settings, targets: Sequence[BuildTarget], run: NeedsRun
+) -> tuple[
+    dict[str, tuple[MaterialCost, ...]],
+    set[str],
+    Mapping[int, BatchMaterialSource] | None,
+    Mapping[int, int] | None,
+]:
+    """Use v3/batch_compute when available for live inventory, falling back to v2/compute."""
+    active = []
+    costs: dict[str, tuple[MaterialCost, ...]] = {}
+    notes: list[str] = []
+    warnings: list[str] = []
+    at_target = 0
+    for target in targets:
+        plan = cost_request(target)
+        warnings.extend(plan.warnings)
+        if plan.request.is_empty:
+            at_target += 1
+            costs[target.page_id] = ()
+            notes.append(
+                f"{target.name}: no target above the current levels, so nothing is needed. "
+                "Set Target level or Target Normal/Skill/Burst in Characters."
+            )
+        else:
+            active.append((target, plan.request))
+
+    if not active:
+        run.warnings.extend(warnings)
+        run.notes.extend(notes)
+        run.calculator_line = (
+            f"Calculator: {len(targets)} building, 0 asked, 0 unchanged since last time, "
+            f"{at_target} at target, 0 failed."
+        )
+        return costs, set(), None, None
+
+    hoyolab = HoyolabClient.from_settings(settings)
+    fetch_batch = getattr(hoyolab, "fetch_batch_costs", None)
+    if fetch_batch is not None:
+        try:
+            batch: BatchCostResult = await fetch_batch([req for _, req in active])
+        except HoyolabAuthError:
+            raise
+        except HoyolabError as exc:
+            run.warnings.append(
+                f"Batch calculator failed ({exc}); falling back to per-character costs without "
+                "live inventory."
+            )
+        else:
+            run.warnings.extend(warnings)
+            run.notes.extend(notes)
+            for target, req in active:
+                costs[target.page_id] = batch.per_character.get(req.hoyo_id, ())
+            owned_by_item: dict[int, int] | None = None
+            if batch.has_user_info:
+                owned_by_item = {
+                    c.item_id: max(c.quantity - c.lacking, 0)
+                    for c in batch.overall
+                    if c.lacking is not None
+                }
+            inv_note = "live inventory synced" if batch.has_user_info else "no live inventory"
+            run.calculator_line = (
+                f"Calculator: {len(targets)} building, {len(active)} in batch ({inv_note}), "
+                f"{at_target} at target."
+            )
+            return costs, set(), batch.sources, owned_by_item
+
+    fallback_costs, failed = await _costs(settings, targets, run, hoyolab=hoyolab)
+    return fallback_costs, failed, None, None
+
+
 def _map_line(result: MapResult) -> str:
     if result.data is None:
         return "Map: no data."
     return f"Map: version {result.data.version} ({result.source})."
+
+
+def _ambr_line(result: AmbrResult) -> str:
+    if result.data is None:
+        return "Ambr: no data."
+    return f"Ambr: version {result.data.version} ({result.source})."
 
 
 def _unclassified_warnings(
@@ -311,15 +402,28 @@ async def _sync_needs(settings: Settings, *, dry_run: bool) -> NeedsRun:
         pages = await fetch_all(notion, characters_ds, "Characters")
         targets, warnings = read_build_targets(pages)
         run.warnings.extend(warnings)
-        costs, failed = await _costs(settings, targets, run)
+        costs, failed, batch_sources, owned_by_item = await _resolve_costs(settings, targets, run)
 
         async with MapApi() as fetch:
             map_result = await load_map(fetch, hoyomap.default_cache_dir())
         run.map_line = _map_line(map_result)
         run.warnings.extend(map_result.warnings)
 
+        async with AmbrApi() as fetch:
+            ambr_result = await load_ambr(fetch, ambr_client.default_cache_dir())
+        run.ambr_line = _ambr_line(ambr_result)
+        run.warnings.extend(ambr_result.warnings)
+
         all_costs = [cost for page_costs in costs.values() for cost in page_costs]
-        materials = classify.classify_all(all_costs, schedule, map_result.data, overrides)
+        materials = classify.classify_all(
+            all_costs,
+            schedule,
+            map_result.data,
+            overrides,
+            batch_sources=batch_sources,
+            ambr_data=ambr_result.data,
+            owned_by_item=owned_by_item,
+        )
         run.warnings.extend(_unclassified_warnings(materials, targets, costs, map_result))
 
         material_pages = await fetch_all(notion, materials_ds, "Materials")
@@ -350,7 +454,7 @@ def _changes(changes: Mapping[str, tuple[Any, Any]]) -> str:
 
 
 def format_needs_run(run: NeedsRun, *, dry_run: bool) -> str:
-    lines = [run.calculator_line, run.map_line]
+    lines = [run.calculator_line, run.map_line, run.ambr_line]
     for write in run.materials.creates:
         lines.append(f"+ material {write.name} ({write.changes['Type'][1]})")
     for write in run.materials.updates:
@@ -553,6 +657,39 @@ def cmd_refresh_map(args: argparse.Namespace) -> int:
     try:
         lines, warnings = asyncio.run(_refresh_map(dry_run=args.dry_run))
     except MapError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_FAILED
+    print("\n".join(lines))
+    if args.dry_run:
+        print("Dry run: nothing was fetched or cached beyond the version check.")
+    _report(warnings, "warning")
+    return EXIT_OK
+
+
+# refresh-ambr
+
+
+async def _refresh_ambr(*, dry_run: bool) -> tuple[list[str], list[str]]:
+    cache_dir = ambr_client.default_cache_dir()
+    async with AmbrApi() as fetch:
+        if dry_run:
+            version = await ambr_client.current_version(fetch)
+            state = "already cached" if (cache_dir / version).is_dir() else "would be fetched"
+            return [f"Ambr: version {version}, {state}."], []
+        result = await load_ambr(fetch, cache_dir)
+    lines = [_ambr_line(result)]
+    if result.data is not None:
+        lines.append(
+            f"{len(result.data.avatars)} characters, {len(result.data.weapons)} weapons, "
+            f"{len(result.data.domains_by_item)} domain items."
+        )
+    return lines, list(result.warnings)
+
+
+def cmd_refresh_ambr(args: argparse.Namespace) -> int:
+    try:
+        lines, warnings = asyncio.run(_refresh_ambr(dry_run=args.dry_run))
+    except AmbrError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_FAILED
     print("\n".join(lines))
@@ -765,6 +902,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--dry-run", action="store_true", help="Only check the map version. Fetch nothing else."
     )
     refresh.set_defaults(func=cmd_refresh_map)
+
+    refresh_ambr = commands.add_parser(
+        "refresh-ambr", help="Fetch Project Amber static game data if its version changed."
+    )
+    refresh_ambr.add_argument(
+        "--dry-run", action="store_true", help="Only check the Project Amber version."
+    )
+    refresh_ambr.set_defaults(func=cmd_refresh_ambr)
 
     run = commands.add_parser(
         "run",
