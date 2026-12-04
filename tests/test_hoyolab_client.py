@@ -25,8 +25,20 @@ from gplanner.hoyolab.client import (
     HoyolabError,
     HoyolabUnavailableError,
     base_talents_from_detail,
+    parse_batch_result,
+    parse_drop_days,
 )
-from gplanner.models import CostRequest, DailyNotes, MaterialCost, Talents, TalentStep
+from gplanner.models import (
+    ArtifactSnapshot,
+    ArtifactStat,
+    CharacterSnapshot,
+    CostRequest,
+    DailyNotes,
+    MaterialCost,
+    Talents,
+    TalentStep,
+    WeaponSnapshot,
+)
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -442,9 +454,9 @@ def test_fetch_cost_sends_levels_and_talent_group_ids() -> None:
     }
     # Summed across level and talents; zero quantities dropped.
     assert costs == (
-        MaterialCost(90100001, "Fixture Coin", 350000),
-        MaterialCost(90100002, "Fixture Specialty", 46),
-        MaterialCost(90100003, "Fixture Drop I", 24),
+        MaterialCost(90100001, "Fixture Coin", 350000, icon="https://example.invalid/i.png"),
+        MaterialCost(90100002, "Fixture Specialty", 46, icon="https://example.invalid/i.png"),
+        MaterialCost(90100003, "Fixture Drop I", 24, icon="https://example.invalid/i.png"),
     )
 
 
@@ -520,3 +532,191 @@ def test_notes_without_a_transformer() -> None:
     raw["transformer"] = {"obtained": False, "recovery_time": {}}
     notes = run(make_client(FakeApi(genshin.models.Notes(**raw))).fetch_notes())
     assert notes.transformer_ready_in_seconds is None
+
+
+# Roster artifacts, stats, icons, and v3/batch_compute (M6)
+
+
+def test_normalize_character_extracts_artifacts_stats_and_icons() -> None:
+    raw_data = json.loads((FIXTURES / "character_detail.json").read_text(encoding="utf-8"))
+    raw_data["property_map"].update(
+        {
+            "2": {"property_type": 2, "name": "HP", "icon": "", "filter_name": "HP"},
+            "4": {"property_type": 4, "name": "ATK", "icon": "", "filter_name": "ATK"},
+            "23": {
+                "property_type": 23,
+                "name": "Energy Recharge",
+                "icon": "",
+                "filter_name": "Energy Recharge",
+            },
+            "28": {
+                "property_type": 28,
+                "name": "Elemental Mastery",
+                "icon": "",
+                "filter_name": "Elemental Mastery",
+            },
+            "2000": {"property_type": 2000, "name": "Max HP", "icon": "", "filter_name": "Max HP"},
+        }
+    )
+    raw_data["list"][0]["relics"] = [
+        {
+            "id": 5001,
+            "name": "Deepwood Flower",
+            "icon": "https://example.invalid/flower.png",
+            "pos": 1,
+            "pos_name": "Flower of Life",
+            "rarity": 5,
+            "level": 20,
+            "set": {"id": 15025, "name": "Deepwood Memories", "affixes": []},
+            "main_property": {"property_type": 2, "value": "4,780", "times": 0},
+            "sub_property_list": [
+                {"property_type": 28, "value": "23", "times": 1},
+                {"property_type": 23, "value": "11.0%", "times": 2},
+            ],
+        },
+        {
+            "id": 5002,
+            "name": "Deepwood Plume",
+            "icon": "https://example.invalid/plume.png",
+            "pos": 2,
+            "pos_name": "Plume of Death",
+            "rarity": 5,
+            "level": 20,
+            "set": {"id": 15025, "name": "Deepwood Memories", "affixes": []},
+            "main_property": {"property_type": 4, "value": "311", "times": 0},
+            "sub_property_list": [],
+        },
+    ]
+    raw_data["list"][0]["selected_properties"] = [
+        {"property_type": 2000, "base": "10,000", "add": "5,000", "final": "15,000"}
+    ]
+    raw_data["list"][0]["extra_properties"] = [
+        {"property_type": 28, "base": "0", "add": "800", "final": "800"}
+    ]
+    parsed = genshin.models.GenshinDetailCharacters(**raw_data)
+    result = run(make_client(FakeApi(parsed, CALC_C, CALC_D)).fetch_roster())
+    first = result.characters[0]
+
+    assert first.icon == "https://example.invalid/avatar.png"
+    assert first.display_image == "https://example.invalid/image.png"
+    assert first.weapon.icon == "https://example.invalid/weapon.png"
+    assert len(first.talent_icons) == 3
+    assert len(first.artifacts) == 2
+    assert first.artifacts[0].set_name == "Deepwood Memories"
+    assert first.artifacts[0].main_stat.value == "4,780"
+    assert first.artifacts[0].sub_stats[1].rolls == 2
+    assert first.equipped_set_summary == "2pc Deepwood Memories"
+    assert len(first.stats) == 2
+
+
+def test_equipped_set_summary_formats_four_piece_and_two_two_piece() -> None:
+    def art(set_name: str, slot: int) -> ArtifactSnapshot:
+        return ArtifactSnapshot(
+            slot, f"Art {slot}", "Flower", set_name, 5, 20, ArtifactStat("HP", "4780"), ()
+        )
+
+    base = CharacterSnapshot(
+        hoyo_id=1,
+        name="A",
+        element="Dendro",
+        weapon_type="Catalyst",
+        rarity=5,
+        level=90,
+        ascension=6,
+        ascension_ambiguous=False,
+        constellation=0,
+        talents=Talents(1, 9, 9),
+        weapon=WeaponSnapshot(1, "W", 5, 90, 6, 1),
+    )
+    four_pc = dataclasses.replace(
+        base, artifacts=tuple(art("Deepwood Memories", i) for i in range(4))
+    )
+    assert four_pc.equipped_set_summary == "4pc Deepwood Memories"
+
+    two_two = dataclasses.replace(
+        base,
+        artifacts=(
+            art("Gilded Dreams", 1),
+            art("Gilded Dreams", 2),
+            art("Deepwood Memories", 3),
+            art("Deepwood Memories", 4),
+            art("Offpiece", 5),
+        ),
+    )
+    assert two_two.equipped_set_summary == "2pc Deepwood Memories / 2pc Gilded Dreams"
+
+
+def test_parse_drop_days_converts_zero_based_weekdays() -> None:
+    assert parse_drop_days(["6", "1", "4"]) == ("Tue", "Fri", "Sun")
+    assert parse_drop_days([0, 3, 6, "bad"]) == ("Mon", "Thu", "Sun")
+
+
+class BatchApi(FakeApi):
+    def __init__(self, *results: Any) -> None:
+        super().__init__(*results)
+        self.batch_calls: list[tuple[str, int, Any]] = []
+
+    async def request_calculator(
+        self,
+        endpoint: str,
+        *,
+        method: str = "POST",
+        lang: str | None = None,
+        params: Any = None,
+        data: Any = None,
+        api_version: int = 1,
+    ) -> Any:
+        self.batch_calls.append((endpoint, api_version, data))
+        return self._next()
+
+
+def test_fetch_batch_costs_sends_uid_region_weapon_and_parses_live_shortages() -> None:
+    batch_raw = json.loads((FIXTURES / "batch_compute.json").read_text(encoding="utf-8"))
+    api = BatchApi(
+        calculator_details([ATTACK, SKILL, SPRINT, BURST, *PASSIVES]),
+        batch_raw,
+    )
+    req = CostRequest(
+        hoyo_id=90000001,
+        element="Dendro",
+        level_current=80,
+        level_target=90,
+        talents=(TalentStep("skill", 6, 8),),
+        weapon_id=91000001,
+        weapon_level_current=70,
+        weapon_level_target=90,
+    )
+    result = run(make_client(api).fetch_batch_costs([req]))
+
+    assert api.calls == [("calculator", 90000001)]
+    endpoint, ver, payload = api.batch_calls[0]
+    assert (endpoint, ver) == ("batch_compute", 3)
+    assert payload["uid"] == "800000000"
+    assert payload["region"] == "os_asia"
+    assert payload["items"][0]["weapon"] == {
+        "id": 91000001,
+        "level_current": 70,
+        "level_target": 90,
+    }
+    assert result.has_user_info is True
+    assert result.available == {90100010: 42}
+    assert result.per_character[90000001][0] == MaterialCost(
+        90100001, "Mora", 150000, icon="https://example.invalid/mora.png"
+    )
+    book = result.sources[90100005]
+    assert book.material_source == "MT_DUNGEON"
+    assert book.domain_name == "Steeple of Fixture"
+    assert book.drop_days == ("Tue", "Fri", "Sun")
+    lotus = result.sources[90100003]
+    assert lotus.map_url is not None
+    assert "lang=en-us" in lotus.map_url and "utm_source" not in lotus.map_url
+
+
+def test_parse_batch_result_skips_empty_requests() -> None:
+    empty = CostRequest(90000001, "Pyro", 90, 90)
+    assert empty.is_empty
+    api = BatchApi()
+    result = run(make_client(api).fetch_batch_costs([empty]))
+    assert api.batch_calls == []
+    assert result.has_user_info is False
+    assert parse_batch_result({}, []).overall == ()

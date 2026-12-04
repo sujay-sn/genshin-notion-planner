@@ -1,0 +1,93 @@
+{
+ "_comment": "Synthetic: the shape of HoYoLAB v3/batch_compute with made-up IDs and example.invalid icons.",
+ "has_user_info": true,
+ "available_material": [
+  {"id": 90100010, "name": "Fixture Sliver", "icon": "https://example.invalid/sliver.png", "level": 2, "num": 42, "lack_num": 0, "wiki_url": ""}
+ ],
+ "items": [
+  {
+   "avatar_consume": [
+    {"id": 90100001, "name": "Mora", "icon": "https://example.invalid/mora.png", "level": 3, "num": 100000, "lack_num": 0, "wiki_url": ""},
+    {"id": 90100002, "name": "Fixture Boss Core", "icon": "https://example.invalid/boss.png", "level": 4, "num": 20, "lack_num": 12, "wiki_url": ""},
+    {"id": 90100003, "name": "Fixture Lotus", "icon": "https://example.invalid/lotus.png", "level": 1, "num": 60, "lack_num": 15, "wiki_url": ""},
+    {"id": 90100004, "name": "Fixture Pollen", "icon": "https://example.invalid/pollen.png", "level": 2, "num": 18, "lack_num": 4, "wiki_url": ""}
+   ],
+   "weapon_consume": [
+    {"id": 90100001, "name": "Mora", "icon": "https://example.invalid/mora.png", "level": 3, "num": 50000, "lack_num": 0, "wiki_url": ""}
+   ],
+   "skills_consume": [
+    {
+     "skill_info": {"id": 4132, "level_current": 6, "level_target": 8},
+     "consume_list": [
+      {"id": 90100005, "name": "Philosophies of Fixture", "icon": "https://example.invalid/book.png", "level": 4, "num": 10, "lack_num": 6, "wiki_url": ""},
+      {"id": 90100006, "name": "Fixture Puppet String", "icon": "https://example.invalid/weekly.png", "level": 5, "num": 2, "lack_num": 2, "wiki_url": ""}
+     ]
+    }
+   ],
+   "reliquary_consume": []
+  }
+ ],
+ "overall_consume": [
+  {"id": 90100001, "name": "Mora", "icon": "https://example.invalid/mora.png", "level": 3, "num": 150000, "lack_num": 0, "wiki_url": ""},
+  {"id": 90100002, "name": "Fixture Boss Core", "icon": "https://example.invalid/boss.png", "level": 4, "num": 20, "lack_num": 12, "wiki_url": ""},
+  {"id": 90100003, "name": "Fixture Lotus", "icon": "https://example.invalid/lotus.png", "level": 1, "num": 60, "lack_num": 15, "wiki_url": ""},
+  {"id": 90100004, "name": "Fixture Pollen", "icon": "https://example.invalid/pollen.png", "level": 2, "num": 18, "lack_num": 4, "wiki_url": ""},
+  {"id": 90100005, "name": "Philosophies of Fixture", "icon": "https://example.invalid/book.png", "level": 4, "num": 10, "lack_num": 6, "wiki_url": ""},
+  {"id": 90100006, "name": "Fixture Puppet String", "icon": "https://example.invalid/weekly.png", "level": 5, "num": 2, "lack_num": 2, "wiki_url": ""}
+ ],
+ "overall_material_consume": {
+  "avatar_consume": [
+   {
+    "consume": [{"id": 90100001, "name": "Mora", "icon": "https://example.invalid/mora.png", "level": 3, "num": 150000, "lack_num": 0, "wiki_url": ""}],
+    "material_source": "MT_SPECIAL"
+   },
+   {
+    "consume": [{"id": 90100002, "name": "Fixture Boss Core", "icon": "https://example.invalid/boss.png", "level": 4, "num": 20, "lack_num": 12, "wiki_url": ""}],
+    "material_source": "MT_MONSTER",
+    "monster": {
+     "monster_id": 7001,
+     "monster_name": "Fixture Hypostasis",
+     "monster_icon": "https://example.invalid/hypostasis.png",
+     "monster_map_url": ""
+    }
+   },
+   {
+    "consume": [{"id": 90100003, "name": "Fixture Lotus", "icon": "https://example.invalid/lotus.png", "level": 1, "num": 60, "lack_num": 15, "wiki_url": ""}],
+    "material_source": "MT_WORLD",
+    "map_url": "https://act.hoyolab.com/ys/app/interactive-map/index.html?lang=zh-cn&utm_source=calc#/map/2?share_id=123"
+   },
+   {
+    "consume": [{"id": 90100004, "name": "Fixture Pollen", "icon": "https://example.invalid/pollen.png", "level": 2, "num": 18, "lack_num": 4, "wiki_url": ""}],
+    "material_source": "MT_MONSTER",
+    "monster": {
+     "monster_id": 7002,
+     "monster_name": "Fixture Fungus",
+     "monster_icon": "",
+     "monster_map_url": ""
+    }
+   }
+  ],
+  "avatar_skill_consume": [
+   {
+    "consume": [{"id": 90100005, "name": "Philosophies of Fixture", "icon": "https://example.invalid/book.png", "level": 4, "num": 10, "lack_num": 6, "wiki_url": ""}],
+    "material_source": "MT_DUNGEON",
+    "dungeon_calendar": {
+     "dungeon_name": "Steeple of Fixture",
+     "drop_day": ["6", "1", "4"],
+     "calendar_link": ""
+    }
+   },
+   {
+    "consume": [{"id": 90100006, "name": "Fixture Puppet String", "icon": "https://example.invalid/weekly.png", "level": 5, "num": 2, "lack_num": 2, "wiki_url": ""}],
+    "material_source": "MT_WEEKLY_DUNGEON",
+    "monster": {
+     "monster_id": 7003,
+     "monster_name": "Fixture Weekly Boss",
+     "monster_icon": "https://example.invalid/weekly_boss.png",
+     "monster_map_url": ""
+    }
+   }
+  ],
+  "weapon_consume": []
+ }
+}
