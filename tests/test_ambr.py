@@ -102,6 +102,85 @@ def test_parse_ambr_data_extracts_avatars_weapons_sets_and_domains() -> None:
     )
 
 
+def test_parse_ambr_data_matches_pic_prefix_and_bond_name_fallback() -> None:
+    sample = raw()
+    sample["avatar"]["items"].update(
+        {
+            "10000044": {
+                "id": 10000044,
+                "name": "Xinyan",
+                "element": "Fire",
+                "weaponType": "WEAPON_CLAYMORE",
+                "rank": 4,
+                "region": "LIYUE",
+                "icon": "UI_AvatarIcon_Xinyan",
+            },
+            "10000058": {
+                "id": 10000058,
+                "name": "Yae Miko",
+                "element": "Electric",
+                "weaponType": "WEAPON_CATALYST",
+                "rank": 5,
+                "region": "INAZUMA",
+                "icon": "UI_AvatarIcon_Yae",
+            },
+            "10000061": {
+                "id": 10000061,
+                "name": "Kirara",
+                "element": "Grass",
+                "weaponType": "WEAPON_SWORD_ONE_HAND",
+                "rank": 4,
+                "region": "INAZUMA",
+                "icon": "UI_AvatarIcon_Momoka",
+            },
+        }
+    )
+    sample["namecard"]["items"].update(
+        {
+            "210045": {
+                "id": 210045,
+                "name": "Xinyan: Song's End",
+                "type": "bond",
+                "icon": "UI_NameCardPic_Xinyan",
+            },
+            "210112": {
+                "id": 210112,
+                "name": "Yae Miko: Kitsune Dreaming",
+                "type": "bond",
+                "icon": "UI_NameCardIcon_Yae1",
+            },
+            "210158": {
+                "id": 210158,
+                "name": "Kirara: Neko Box",
+                "type": "bond",
+                "icon": "UI_NameCardIcon_Kirara",
+            },
+            "210999": {
+                "id": 210999,
+                "name": "Traveler: Journey",
+                "type": "achievement",
+                "icon": "UI_NameCardIcon_Journey",
+            },
+        }
+    )
+
+    data = parse_ambr_data(VERSION, sample)
+
+    assert (
+        data.avatars[10000044].namecard_url
+        == "https://gi.yatta.moe/assets/UI/namecard/UI_NameCardPic_Xinyan_P.png"
+    )
+    assert (
+        data.avatars[10000058].namecard_url
+        == "https://gi.yatta.moe/assets/UI/namecard/UI_NameCardPic_Yae1_P.png"
+    )
+    assert (
+        data.avatars[10000061].namecard_url
+        == "https://gi.yatta.moe/assets/UI/namecard/UI_NameCardPic_Kirara_P.png"
+    )
+    assert data.avatars[10000005].namecard_url is None
+
+
 def test_parse_names_the_endpoint_when_shape_changes() -> None:
     broken = raw()
     broken["avatar"] = {"items": "bad"}

@@ -194,12 +194,20 @@ def parse_ambr_data(version: str, raw: Mapping[str, Mapping[str, Any]]) -> AmbrD
     """Turn the cached raw responses into ``AmbrData``. Raises ``AmbrError`` on a shape change."""
     step = "namecard"
     try:
-        namecards: dict[str, str] = {}
+        namecards_by_slug: dict[str, str] = {}
+        namecards_by_owner: dict[str, str] = {}
         for item in (raw["namecard"].get("items") or {}).values():
             icon = str(item.get("icon") or "")
-            if icon.startswith("UI_NameCardIcon_"):
-                slug = icon[len("UI_NameCardIcon_") :]
-                namecards[slug.casefold()] = f"{ASSET_BASE}namecard/UI_NameCardPic_{slug}_P.png"
+            for prefix in ("UI_NameCardIcon_", "UI_NameCardPic_"):
+                if icon.startswith(prefix):
+                    slug = icon[len(prefix) :]
+                    url = f"{ASSET_BASE}namecard/UI_NameCardPic_{slug}_P.png"
+                    namecards_by_slug[slug.casefold()] = url
+                    title = str(item.get("name") or "")
+                    if item.get("type") in (None, "bond") and ":" in title:
+                        owner = title.split(":", 1)[0].strip().casefold()
+                        namecards_by_owner.setdefault(owner, url)
+                    break
 
         step = "avatar"
         avatars: dict[int, AmbrAvatar] = {}
@@ -219,7 +227,10 @@ def parse_ambr_data(version: str, raw: Mapping[str, Mapping[str, Any]]) -> AmbrD
                 rarity=int(item.get("rank") or 4),
                 region=_region_name(item.get("region")),
                 icon_url=f"{ASSET_BASE}{icon}.png" if icon else "",
-                namecard_url=namecards.get(slug.casefold()) if slug else None,
+                namecard_url=(
+                    (namecards_by_slug.get(slug.casefold()) if slug else None)
+                    or namecards_by_owner.get(str(item["name"]).casefold())
+                ),
             )
 
         step = "weapon"
