@@ -67,6 +67,7 @@ class Settings:
     notion_ds_materials: str | None = None
     notion_ds_needs: str | None = None
     notion_ds_daily: str | None = None
+    notion_ds_teams: str | None = None
     # Optional: a synced block you made holding the sized map embed (DESIGN.md 6.3).
     notion_map_block_id: str | None = None
 
@@ -141,6 +142,7 @@ class Settings:
             notion_ds_materials=text("NOTION_DS_MATERIALS"),
             notion_ds_needs=text("NOTION_DS_NEEDS"),
             notion_ds_daily=text("NOTION_DS_DAILY"),
+            notion_ds_teams=text("NOTION_DS_TEAMS"),
             notion_map_block_id=text("NOTION_MAP_BLOCK_ID"),
             meta_url=text("META_URL"),
             meta_token=text("META_TOKEN"),
