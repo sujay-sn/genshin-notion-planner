@@ -126,7 +126,13 @@ def workspace(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, Any]
     """CLI wired to a fake Notion, a fake HoYoLAB and an in-memory .env."""
     fake = FakeNotion()
     env: dict[str, str] = {"NOTION_TOKEN": "fake", "NOTION_PARENT_PAGE_ID": "parent-page"}
-    state: dict[str, Any] = {"fake": fake, "env": env, "roster": RosterResult((snapshot(),))}
+    snapshot_file = tmp_path / "out" / "snapshot.json"
+    state: dict[str, Any] = {
+        "fake": fake,
+        "env": env,
+        "roster": RosterResult((snapshot(),)),
+        "snapshot_file": snapshot_file,
+    }
 
     real_load = Settings.load
     monkeypatch.setattr(cli.Settings, "load", classmethod(lambda cls: real_load(dict(env))))
@@ -134,6 +140,7 @@ def workspace(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, Any]
     monkeypatch.setattr(cli, "save_env_values", lambda values: env.update(values))
     monkeypatch.setattr(cli, "AmbrApi", FakeAmbrApi)
     monkeypatch.setattr(cli, "pace_writes", no_sleep)
+    monkeypatch.setattr(cli, "default_snapshot_file", lambda: snapshot_file)
     FakeAmbrApi.calls = []
     FakeAmbrApi.fail = False
     monkeypatch.setattr(cli.ambr_client, "default_cache_dir", lambda: tmp_path / "ambr")
@@ -604,16 +611,27 @@ def test_daily_creates_the_page_then_writes_nothing(
     daily_workspace: dict[str, Any], capsys: pytest.CaptureFixture[str]
 ) -> None:
     fake: FakeNotion = daily_workspace["fake"]
+    snap_path: Path = daily_workspace["snapshot_file"]
     capsys.readouterr()
 
     assert cli.main(["daily"]) == cli.EXIT_OK
     out, err = capsys.readouterr()
     assert "Server day: Thu 26 Nov." in out
     assert "Checklist:\n  Commissions: 2/4 done" in out
-    assert "Farm list: 2 items.\n  Teachings of Freedom" in out
-    assert "  Teachings of Freedom: 9 short, for Fixture A. Forsaken Rift." in out
+    assert "Today's Resin Plan: 1 step (20/127 resin)." in out
+    assert (
+        "  Forsaken Rift — Freedom: 1 run (20 resin, 1 regular) — "
+        "Teachings of Freedom (9 short), for Fixture A."
+    ) in out
+    assert "0-Resin Overworld Tasks: 1 task." in out
+    assert "  Glaze Lily: 168 short, for Fixture A. Liyue." in out
     assert "Daily page Thu 26 Nov: created." in out
+    assert f"Snapshot: {snap_path}." in out
     assert "warning: Unclassified: Fixture Drop, needed by Fixture A." in err
+    assert snap_path.is_file()
+    snap_data = json.loads(snap_path.read_text(encoding="utf-8"))
+    assert snap_data["schema_version"] == 1
+    assert snap_data["server_day"] == "2026-11-26"
     writes = len(fake.writes())
 
     assert cli.main(["daily"]) == cli.EXIT_OK
@@ -625,13 +643,166 @@ def test_daily_dry_run_writes_nothing(
     daily_workspace: dict[str, Any], capsys: pytest.CaptureFixture[str]
 ) -> None:
     fake: FakeNotion = daily_workspace["fake"]
+    snap_path: Path = daily_workspace["snapshot_file"]
     writes = len(fake.writes())
     capsys.readouterr()
     assert cli.main(["daily", "--dry-run"]) == cli.EXIT_OK
     out = capsys.readouterr().out
     assert "Daily page Thu 26 Nov: to create." in out
+    assert f"Snapshot: {snap_path} (dry run, not written)." in out
     assert "Dry run: nothing was written to Notion." in out
     assert len(fake.writes()) == writes
+    assert not snap_path.exists()
+
+
+def test_daily_snapshot_flags_and_settings_override(
+    daily_workspace: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    default_snap: Path = daily_workspace["snapshot_file"]
+    capsys.readouterr()
+
+    # --no-snapshot skips writing snapshot.json
+    assert cli.main(["daily", "--no-snapshot"]) == cli.EXIT_OK
+    out = capsys.readouterr().out
+    assert "Snapshot:" not in out
+    assert not default_snap.exists()
+
+    # SNAPSHOT_FILE in env resolves relative to project_root()
+    monkeypatch.setattr(cli, "project_root", lambda: tmp_path)
+    daily_workspace["env"]["SNAPSHOT_FILE"] = "custom/from-env.json"
+    assert cli.main(["daily"]) == cli.EXIT_OK
+    env_snap = tmp_path / "custom" / "from-env.json"
+    assert f"Snapshot: {env_snap}." in capsys.readouterr().out
+    assert env_snap.is_file()
+
+    # --snapshot-file overrides SNAPSHOT_FILE and resolves relative to cwd
+    cwd_dir = tmp_path / "workdir"
+    cwd_dir.mkdir()
+    monkeypatch.chdir(cwd_dir)
+    assert cli.main(["daily", "--snapshot-file", "cli-out/snap.json"]) == cli.EXIT_OK
+    cli_snap = cwd_dir / "cli-out" / "snap.json"
+    assert f"Snapshot: {cli_snap}." in capsys.readouterr().out
+    assert cli_snap.is_file()
+
+
+def test_daily_and_run_report_missing_or_bad_artifact_domains_before_notion(
+    run_workspace: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    fake: FakeNotion = run_workspace["fake"]
+    bad_data = tmp_path / "bad_data"
+    bad_data.mkdir()
+    (bad_data / "domain_schedule.yaml").write_text("", encoding="utf-8")
+    (bad_data / "material_overrides.yaml").write_text("", encoding="utf-8")
+    (bad_data / "artifact_domains.yaml").write_text("domains: 123\n", encoding="utf-8")
+    monkeypatch.setattr(cli.classify, "default_data_dir", lambda: bad_data)
+
+    calls_before = len(fake.calls)
+    capsys.readouterr()
+    assert cli.main(["daily"]) == cli.EXIT_FAILED
+    assert "error: artifact_domains.yaml: domains must be a list" in capsys.readouterr().err
+    assert len(fake.calls) == calls_before
+
+    # Missing artifact_domains.yaml also stops run cleanly without a traceback
+    (bad_data / "artifact_domains.yaml").unlink()
+    assert cli.main(["run", "--no-log"]) == cli.EXIT_FAILED
+    out, err = capsys.readouterr()
+    assert "error: artifact_domains.yaml:" in err
+    assert "== run failed: the daily page was not written." in out
+
+
+def test_daily_degrades_gracefully_when_ambr_fails(
+    daily_workspace: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Remove cached ambr from fixture setup to force a failed Ambr fetch on standalone daily
+    cache_dir = cli.ambr_client.default_cache_dir()
+    if cache_dir.exists():
+        import shutil
+
+        shutil.rmtree(cache_dir)
+    FakeAmbrApi.fail = True
+    capsys.readouterr()
+
+    assert cli.main(["daily"]) == cli.EXIT_OK
+    out, err = capsys.readouterr()
+    assert "Daily page Thu 26 Nov: created." in out
+    assert "warning: Ambr: version: HTTP 503" in err
+    assert daily_workspace["snapshot_file"].is_file()
+
+
+def test_daily_reads_active_teams_for_shared_artifact_domain(
+    daily_workspace: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake: FakeNotion = daily_workspace["fake"]
+    # Mark existing Fixture A as Needs Artifacts, add a second char + active Team
+    fake.set_property(daily_workspace["character_page"], "Building", {"checkbox": False})
+    fake.set_property(
+        daily_workspace["character_page"],
+        "Build status",
+        {"select": {"name": "Needs Artifacts"}},
+    )
+    fake.set_property(
+        daily_workspace["character_page"],
+        "Recommended set",
+        {"rich_text": [{"text": {"content": "4pc Emblem of Severed Fate"}}]},
+    )
+    short_by(fake, "Glaze Lily", 0)
+    short_by(fake, "Teachings of Freedom", 0)
+    short_by(fake, "Fixture Drop", 0)
+
+    import asyncio
+
+    char2 = asyncio.run(
+        fake.pages.create(
+            parent={
+                "type": "data_source_id",
+                "data_source_id": daily_workspace["env"]["NOTION_DS_CHARACTERS"],
+            },
+            properties={
+                "Name": {"title": [{"text": {"content": "Fixture B"}}]},
+                "HoYo ID": {"number": 90000002},
+                "Priority": {"number": 2},
+                "Building": {"checkbox": False},
+                "Build status": {"select": {"name": "Needs Artifacts"}},
+                "Recommended set": {
+                    "rich_text": [{"text": {"content": "4pc Emblem of Severed Fate"}}]
+                },
+            },
+        )
+    )
+    asyncio.run(
+        fake.pages.create(
+            parent={
+                "type": "data_source_id",
+                "data_source_id": daily_workspace["env"]["NOTION_DS_TEAMS"],
+            },
+            properties={
+                "Name": {"title": [{"text": {"content": "Emblem Duo"}}]},
+                "Team key": {"rich_text": [{"text": {"content": "emblem-duo"}}]},
+                "Active": {"checkbox": True},
+                "Members": {
+                    "relation": [{"id": daily_workspace["character_page"]}, {"id": char2["id"]}]
+                },
+                "Readiness %": {"number": 75},
+                "Archetype": {"select": {"name": "National"}},
+                "Notes": {"rich_text": [{"text": {"content": "Shared Emblem"}}]},
+            },
+        )
+    )
+    capsys.readouterr()
+
+    assert cli.main(["daily"]) == cli.EXIT_OK
+    out = capsys.readouterr().out
+    assert "Artifact — Momiji-Dyed Court: 6 runs (120 resin, 3 Condensed)" in out
+    snap = json.loads(daily_workspace["snapshot_file"].read_text(encoding="utf-8"))
+    assert len(snap["teams"]) == 1
+    assert snap["teams"][0]["key"] == "emblem-duo"
+    assert snap["resin_plan"]["steps"][0]["source"] == "Momiji-Dyed Court"
 
 
 def test_daily_with_expired_cookies_still_writes_the_page(
@@ -1243,3 +1414,54 @@ def test_run_with_broken_teams_schema_stops_before_daily(
     assert "Team key" in err
     assert "== run failed: the daily page was not written." in out
     assert daily_creates(fake) == []
+
+
+def test_run_forwards_roster_recommend_meta_and_ambr_into_snapshot_without_refetch(
+    run_workspace: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake: FakeNotion = run_workspace["fake"]
+    fake.set_property(run_workspace["character_page"], "Building", {"checkbox": False})
+    run_workspace["run"]["roster"] = _recommend_roster()
+    run_workspace["env"]["META_FILE"] = str(META_FIXTURE)
+    run_workspace["env"]["GENSHIN_UID"] = "999999999"
+    run_workspace["env"]["NOTION_TOKEN"] = "secret-token-value"
+    run_workspace["run"]["calls"].clear()
+    FakeAmbrApi.calls.clear()
+    capsys.readouterr()
+
+    assert cli.main(["run", "--no-log"]) == cli.EXIT_OK
+    out = capsys.readouterr().out
+    snap_path: Path = run_workspace["snapshot_file"]
+    assert f"Snapshot: {snap_path}." in out
+    assert snap_path.is_file()
+
+    # HoYoLAB roster and notes fetched once each; Ambr fetched at most once (during sync-roster).
+    assert run_workspace["run"]["calls"].count("roster") == 1
+    assert run_workspace["run"]["calls"].count("notes") == 1
+    assert FakeAmbrApi.calls.count("version") <= 1
+
+    raw = snap_path.read_text(encoding="utf-8")
+    assert "999999999" not in raw
+    assert "secret-token-value" not in raw
+    snap = json.loads(raw)
+    assert snap["meta"]["version"] == "5.3-2026w49"
+    assert snap["teams"] and "slots" in snap["teams"][0]
+    nahida = next(c for c in snap["characters"] if c["hoyo_id"] == 10000073)
+    assert nahida["roster"] is not None
+    assert nahida["recommendation"] is not None
+
+
+def test_run_dry_run_and_no_snapshot_never_write_snapshot(
+    run_workspace: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    snap_path: Path = run_workspace["snapshot_file"]
+    capsys.readouterr()
+    assert cli.main(["run", "--dry-run", "--no-log"]) == cli.EXIT_OK
+    out = capsys.readouterr().out
+    assert f"Snapshot: {snap_path} (dry run, not written)." in out
+    assert not snap_path.exists()
+
+    assert cli.main(["run", "--no-log", "--no-snapshot"]) == cli.EXIT_OK
+    out = capsys.readouterr().out
+    assert "Snapshot:" not in out
+    assert not snap_path.exists()

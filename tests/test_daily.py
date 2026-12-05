@@ -6,23 +6,39 @@ the server, so the server day is still Thursday and the reset is 3:00 PM.
 
 from __future__ import annotations
 
+import ast
 from dataclasses import replace
 from datetime import UTC, date, datetime
+from pathlib import Path
 
 import pytest
 
 from gplanner.clock import Clock
 from gplanner.config import Settings
 from gplanner.models import (
+    AmbrArtifactSet,
+    AmbrData,
+    ArtifactDomain,
     DailyNotes,
     FarmCharacter,
     FarmMaterial,
     FarmNeed,
+    FarmTeam,
     PageBlock,
     Segment,
 )
-from gplanner.planner.daily import MAP_URL, DailyPage, build_daily, farm_list
+from gplanner.planner.classify import ArtifactDomainMap
+from gplanner.planner.daily import (
+    MAP_URL,
+    MAX_DAILY_BLOCKS,
+    DailyPage,
+    FarmItem,
+    build_daily,
+    farm_block,
+    farm_list,
+)
 
+ROOT = Path(__file__).parent.parent
 NOW = datetime(2026, 11, 26, 19, 0, tzinfo=UTC)
 EVERY_DAY = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 ROUTE = "https://act.hoyolab.com/ys/app/interactive-map/index.html?lang=en-us#/map/2?share_id=x"
@@ -147,6 +163,20 @@ def test_after_the_reset_it_is_already_tomorrow(clock: Clock) -> None:
     assert names[0] == "Teachings of Freedom"
 
 
+def test_daily_module_is_pure() -> None:
+    source = (ROOT / "src" / "gplanner" / "planner" / "daily.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    imported: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imported.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            imported.add(node.module)
+    forbidden = ("os", "sys", "pathlib", "socket", "aiohttp", "yaml", "json", "gplanner.notion")
+    for mod in imported:
+        assert not any(mod == bad or mod.startswith(f"{bad}.") for bad in forbidden), mod
+
+
 def test_whole_page(clock: Clock) -> None:
     page = build_daily(
         clock,
@@ -162,6 +192,9 @@ def test_whole_page(clock: Clock) -> None:
     assert (page.resin_at_sync, page.commissions, page.weekly_discounts_left) == (120, "2/4", 2)
     # 19:00 UTC + 38400 s = 05:40 UTC Friday = 12:40 AM Friday in Boston.
     assert page.resin_full_at == "2026-11-27T00:40:00-05:00"
+    assert page.resin_plan.budget.total_available == 127
+    assert page.resin_plan.allocated_resin == 20
+    assert page.resin_plan.unallocated_resin == 107
 
     assert texts(page.blocks) == [
         "Server: Thursday. Next reset 3:00 PM.",
@@ -174,8 +207,14 @@ def test_whole_page(clock: Clock) -> None:
         "Spend resin: 120/200",
         "Expeditions: 1 of 3 back, 5 slots",
         "Teapot: 1800/2400 realm currency",
-        "Farm list",
-        "Teachings of Freedom: 9 short, for Fixture B, Fixture A. Forsaken Rift.",
+        "Today's Resin Plan",
+        "Budget: 127 resin (120 now + 7 regen before reset; 3 Condensed + 7 resin).",
+        (
+            "Forsaken Rift — Freedom: 1 run (20 resin, 1 regular) — "
+            "Teachings of Freedom (9 short), for Fixture B, Fixture A."
+        ),
+        "Leftover: 107 resin (save or craft Condensed for tomorrow).",
+        "0-Resin Overworld Tasks",
         "Old Specialty: 1 short, for Fixture B.",
         "Valberry: 4 short, for Fixture B. Inazuma. Back 4:30 PM.",
         "Glaze Lily: 18 short, for Fixture A. Liyue. route",
@@ -183,11 +222,13 @@ def test_whole_page(clock: Clock) -> None:
         "Map",
         "",
     ]
-    glaze = page.blocks[14]
+    glaze = page.blocks[17]
     assert glaze.kind == "to_do" and glaze.key == "Glaze Lily"
     assert glaze.segments[-1] == Segment("route", ROUTE)
     assert page.blocks[-1] == PageBlock("embed", url=MAP_URL)
     assert page.blocks[3].kind == "bulleted_list_item"
+    todo_keys = [b.key for b in page.blocks if b.kind == "to_do"]
+    assert len(todo_keys) == len(set(todo_keys))
 
 
 def test_without_notes_the_page_still_builds(clock: Clock) -> None:
@@ -200,7 +241,12 @@ def test_without_notes_the_page_still_builds(clock: Clock) -> None:
         "Server: Thursday. Next reset 3:00 PM.",
         "Resin and commissions unavailable this run. See warnings.",
     ]
-    assert "Nothing you're short on is farmable today." in texts(page.blocks)
+    assert (
+        "Budget: ~180 resin estimated (Real-Time Notes unavailable; 4 Condensed + 20 resin)."
+        in texts(page.blocks)
+    )
+    assert "Nothing you're short on needs resin today." in texts(page.blocks)
+    assert "No 0-resin overworld materials short today." in texts(page.blocks)
     assert [b.key for b in page.blocks if b.kind == "to_do"] == [
         "Commissions",
         "Spend resin",
@@ -226,12 +272,42 @@ def test_full_resin_has_no_full_at(clock: Clock) -> None:
 def test_long_farm_list_is_capped(clock: Clock) -> None:
     many = [
         FarmMaterial(f"m{i}", f"Item {i:03d}", "Local specialty", farm_days=EVERY_DAY, short_by=1)
-        for i in range(60)
+        for i in range(100)
     ]
     page = build_daily(clock, NOW, notes=None, materials=many, characters=(), needs=())
-    assert sum(1 for b in page.blocks if b.kind == "to_do") == 4 + 50
-    assert "And 10 more in Materials." in texts(page.blocks)
-    assert len(page.blocks) < 100
+    assert len(page.blocks) <= MAX_DAILY_BLOCKS < 100
+    assert any(
+        text.startswith("And ") and text.endswith(" more in Materials.")
+        for text in texts(page.blocks)
+    )
+    assert page.blocks[-2].text == "Map"
+    assert page.blocks[-1] == PageBlock("embed", url=MAP_URL)
+
+
+def test_overworld_cap_on_monday_preserves_weekly_and_map_under_100_blocks(clock: Clock) -> None:
+    many = [
+        FarmMaterial(f"m{i}", f"Item {i:03d}", "Local specialty", farm_days=EVERY_DAY, short_by=1)
+        for i in range(100)
+    ]
+    page = build_daily(
+        clock,
+        MONDAY,
+        notes=replace(NOTES, transformer_ready_in_seconds=0),
+        materials=[PUPPET, *many],
+        characters=CHARACTERS,
+        needs=[FarmNeed("char-b", PUPPET.page_id, 6)],
+    )
+    assert len(page.blocks) <= MAX_DAILY_BLOCKS < 100
+    assert page.blocks[-2].text == "Map"
+    assert page.blocks[-1] == PageBlock("embed", url=MAP_URL)
+    assert "Weekly" in texts(page.blocks)
+    assert "Parametric Transformer: ready" in texts(page.blocks)
+    assert any(
+        text.startswith("And ") and text.endswith(" more in Materials.")
+        for text in texts(page.blocks)
+    )
+    todo_keys = [b.key for b in page.blocks if b.kind == "to_do"]
+    assert len(todo_keys) == len(set(todo_keys))
 
 
 def test_big_numbers_get_separators(clock: Clock) -> None:
@@ -239,7 +315,10 @@ def test_big_numbers_get_separators(clock: Clock) -> None:
         "m-mora", "Mora", "Mora", source="Ley Line", farm_days=EVERY_DAY, short_by=2587125
     )
     page = build_daily(clock, NOW, notes=None, materials=[mora], characters=(), needs=())
-    assert "Mora: 2,587,125 short. Ley Line." in texts(page.blocks)
+    assert (
+        "Ley Line — Mora: 9 runs (180 resin, 4 Condensed + 1 regular) — Mora (2,587,125 short)."
+        in texts(page.blocks)
+    )
 
 
 MONDAY = datetime(2026, 11, 30, 0, 0, tzinfo=UTC)  # Monday 08:00 on the server
@@ -331,6 +410,319 @@ def test_daily_page_emits_domain_callout_banners_and_character_visuals(clock: Cl
     callouts = [b for b in page.blocks if b.kind == "callout"]
     assert len(callouts) == 1
     assert callouts[0].icon == "https://example.invalid/book.png"
-    assert "Forsaken Rift (Mondstadt) — Teachings of Freedom · for Fixture B, Fixture A" in (
-        callouts[0].text
+    assert callouts[0].text == (
+        "Forsaken Rift (Mondstadt) — Teachings of Freedom · 1 run (20 resin, 1 regular) "
+        "· for Fixture B, Fixture A"
     )
+    assert callouts[0].key == "Forsaken Rift (Mondstadt)"
+
+
+def test_daily_renders_budget_cap_overflow_deferred_weekly_and_leftover(clock: Clock) -> None:
+    chars = (
+        FarmCharacter("c1", "Nahida", priority=1, building=True),
+        FarmCharacter("c2", "Furina", priority=2, building=True),
+    )
+    mats = (
+        FarmMaterial(
+            "w1",
+            "Puppet Strings",
+            "Weekly boss drop",
+            source="Scaramouche",
+            farm_days=EVERY_DAY,
+            short_by=2,
+            icon="https://example.invalid/w1.png",
+        ),
+        FarmMaterial(
+            "w2",
+            "Lightless Mass",
+            "Weekly boss drop",
+            source="All-Devouring Narwhal",
+            farm_days=EVERY_DAY,
+            short_by=1,
+        ),
+        FarmMaterial(
+            "w3",
+            "Daka's Bell",
+            "Weekly boss drop",
+            source="Apep",
+            farm_days=EVERY_DAY,
+            short_by=1,
+        ),
+        FarmMaterial(
+            "w4",
+            "Mudra",
+            "Weekly boss drop",
+            source="Raiden Shogun",
+            farm_days=EVERY_DAY,
+            short_by=2,
+        ),
+    )
+    needs = (
+        FarmNeed("c1", "w1", 2),
+        FarmNeed("c1", "w3", 1),
+        FarmNeed("c2", "w2", 1),
+        FarmNeed("c2", "w4", 2),
+    )
+    # Mon 08:00 server -> 20h = 72000s before reset; 50 missing = 24000s -> 100 resin overflow
+    notes = replace(
+        NOTES, current_resin=150, resin_full_in_seconds=50 * 480, weekly_discounts_left=3
+    )
+    page = build_daily(clock, MONDAY, notes=notes, materials=mats, characters=chars, needs=needs)
+    all_texts = texts(page.blocks)
+    assert (
+        "Budget: 200 resin (150 now + 50 regen before reset; 5 Condensed). "
+        "Caps before reset (~100 overflow if unspent)." in all_texts
+    )
+    assert (
+        "Weekly boss — Scaramouche: 1 run (30 resin) — "
+        "Puppet Strings (2 short), for Nahida." in all_texts
+    )
+    assert (
+        "Deferred weekly bosses (not scheduled in 30-resin discounts): "
+        "All-Devouring Narwhal." in all_texts
+    )
+    assert "Leftover: 110 resin (save or craft Condensed for tomorrow)." in all_texts
+    callouts = [b for b in page.blocks if b.kind == "callout"]
+    assert len(callouts) == 1
+    assert callouts[0].text == "Scaramouche — Puppet Strings · 1 run (30 resin) · for Nahida"
+
+
+def test_sunday_multi_family_domain_aggregates_single_banner_and_unique_todo_keys(
+    clock: Clock,
+) -> None:
+    sunday = datetime(2026, 11, 29, 0, 0, tzinfo=UTC)
+    chars = (
+        FarmCharacter("c1", "Diluc", priority=1, building=True),
+        FarmCharacter("c2", "Kaeya", priority=2, building=True),
+    )
+    mats = (
+        FarmMaterial(
+            "wm1",
+            "Tile of Decarabian's Tower",
+            "Weapon material",
+            source="Cecilia Garden",
+            region="Mondstadt",
+            farm_days=("Mon", "Thu", "Sun"),
+            short_by=8,  # ceil(8/2) = 4 runs (80 resin, 2 Condensed)
+            icon="https://example.invalid/cecilia1.png",
+        ),
+        FarmMaterial(
+            "wm2",
+            "Boreal Wolf's Milk Tooth",
+            "Weapon material",
+            source="Cecilia Garden",
+            region="Mondstadt",
+            farm_days=("Tue", "Fri", "Sun"),
+            short_by=2,  # ceil(2/2) = 1 run (20 resin, 1 regular)
+            icon="https://example.invalid/cecilia2.png",
+        ),
+    )
+    needs = (FarmNeed("c1", "wm1", 8), FarmNeed("c2", "wm2", 2))
+    page = build_daily(
+        clock,
+        sunday,
+        notes=replace(NOTES, current_resin=200, resin_full_in_seconds=0),
+        materials=mats,
+        characters=chars,
+        needs=needs,
+    )
+    callouts = [b for b in page.blocks if b.kind == "callout"]
+    assert len(callouts) == 1
+    assert callouts[0].key == "Cecilia Garden (Mondstadt)"
+    assert callouts[0].icon == "https://example.invalid/cecilia1.png"
+    assert callouts[0].text == (
+        "Cecilia Garden (Mondstadt) — Tile of Decarabian's Tower, Boreal Wolf's Milk Tooth · "
+        "5 runs (100 resin, 2 Condensed + 1 regular) · for Diluc, Kaeya"
+    )
+    todo_keys = [b.key for b in page.blocks if b.kind == "to_do"]
+    assert "Cecilia Garden — Mon/Thu" in todo_keys
+    assert "Cecilia Garden — Tue/Fri" in todo_keys
+    assert len(todo_keys) == len(set(todo_keys))
+
+
+def test_artifact_domain_step_and_team_forwarding_in_build_daily(clock: Clock) -> None:
+    domains = ArtifactDomainMap(
+        (
+            ArtifactDomain(
+                domain="Momiji-Dyed Court",
+                region="Inazuma",
+                sets=("Emblem of Severed Fate", "Shimenawa's Reminiscence"),
+            ),
+        )
+    )
+    ambr = AmbrData(
+        version="72f1",
+        avatars={},
+        weapons={},
+        artifact_sets={
+            15020: AmbrArtifactSet(
+                15020, "Emblem of Severed Fate", "https://example.invalid/emblem.png"
+            ),
+        },
+        domains_by_item={},
+    )
+    chars = (
+        FarmCharacter(
+            "c1",
+            "Xiangling",
+            priority=1,
+            building=False,
+            build_status="Needs Artifacts",
+            recommended_set="4pc Emblem of Severed Fate",
+        ),
+        FarmCharacter(
+            "c2",
+            "Xingqiu",
+            priority=2,
+            building=False,
+            build_status="Needs Artifacts",
+            recommended_set="4pc Emblem of Severed Fate",
+        ),
+    )
+    teams = (FarmTeam("t1", "National", "national", active=True, member_pages=("c1", "c2")),)
+    page = build_daily(
+        clock,
+        NOW,
+        notes=replace(NOTES, current_resin=160, resin_full_in_seconds=40 * 480),
+        materials=(),
+        characters=chars,
+        needs=(),
+        teams=teams,
+        artifact_domains=domains,
+        ambr_data=ambr,
+    )
+    assert len(page.resin_plan.steps) == 1
+    assert page.resin_plan.unallocated_resin == 7  # 167 total -> 8 runs = 160 -> 7 leftover (<20)
+    all_texts = texts(page.blocks)
+    assert not any(t.startswith("Leftover:") for t in all_texts)
+    assert (
+        "Artifact — Momiji-Dyed Court: 8 runs (160 resin, 4 Condensed) — "
+        "Emblem of Severed Fate, for Xiangling, Xingqiu." in all_texts
+    )
+    callouts = [b for b in page.blocks if b.kind == "callout"]
+    assert len(callouts) == 1
+    assert callouts[0].icon == "https://example.invalid/emblem.png"
+    assert callouts[0].text == (
+        "Momiji-Dyed Court (Inazuma) — Emblem of Severed Fate · "
+        "8 runs (160 resin, 4 Condensed) · for Xiangling, Xingqiu"
+    )
+
+
+def test_colon_and_emdash_sanitization_and_global_todo_key_uniqueness(clock: Clock) -> None:
+    mats = (
+        FarmMaterial(
+            "m-part-a",
+            "Part: A",
+            "Local specialty",
+            farm_days=EVERY_DAY,
+            short_by=3,
+        ),
+        FarmMaterial(
+            "m-part-b",
+            "Part: B",
+            "Local specialty",
+            farm_days=EVERY_DAY,
+            short_by=4,
+        ),
+        FarmMaterial(
+            "m-comm",
+            "Commissions",
+            "Local specialty",
+            farm_days=EVERY_DAY,
+            short_by=1,
+        ),
+        FarmMaterial(
+            "m-wb",
+            "Weekly bosses",
+            "Local specialty",
+            farm_days=EVERY_DAY,
+            short_by=2,
+        ),
+        FarmMaterial(
+            "m-dom-a",
+            "Teachings of Light",
+            "Talent book",
+            source="Domain — Alpha",
+            region="Fontaine",
+            farm_days=("Mon", "Thu", "Sun"),
+            short_by=5,
+            icon="https://example.invalid/dom-a.png",
+        ),
+        FarmMaterial(
+            "m-dom-b",
+            "Teachings of Equity",
+            "Talent book",
+            source="Domain — Beta",
+            region="Fontaine",
+            farm_days=("Mon", "Thu", "Sun"),
+            short_by=5,
+            icon="https://example.invalid/dom-b.png",
+        ),
+    )
+    direct = farm_block(FarmItem(mats[0], (), None), clock, MONDAY)
+    assert direct.key == "Part - A"
+
+    page = build_daily(clock, MONDAY, notes=NOTES, materials=mats, characters=(), needs=())
+    todo_keys = [b.key for b in page.blocks if b.kind == "to_do"]
+    assert len(todo_keys) == len(set(todo_keys))
+    assert "Part - A" in todo_keys
+    assert "Part - B" in todo_keys
+    assert "Commissions" in todo_keys
+    assert "Commissions (2)" in todo_keys
+    assert "Weekly bosses" in todo_keys
+    assert "Weekly bosses (2)" in todo_keys
+
+    callout_keys = [b.key for b in page.blocks if b.kind == "callout"]
+    assert len(callout_keys) == 2
+    assert len(callout_keys) == len(set(callout_keys))
+    assert callout_keys == ["Domain - Alpha (Fontaine)", "Domain - Beta (Fontaine)"]
+
+
+def test_high_overcap_resin_with_many_steps_and_overworld_stays_under_block_cap(
+    clock: Clock,
+) -> None:
+    domain_mats = [
+        FarmMaterial(
+            f"d-{i}",
+            f"Teachings of Book{i:02d}",
+            "Talent book",
+            source=f"Domain {i:02d}",
+            region="Sumeru",
+            farm_days=("Mon", "Thu", "Sun"),
+            short_by=10,
+            icon=f"https://example.invalid/d-{i}.png",
+        )
+        for i in range(50)
+    ]
+    overworld_mats = [
+        FarmMaterial(
+            f"o-{i}",
+            f"Specialty: {i:03d}",
+            "Local specialty",
+            farm_days=EVERY_DAY,
+            short_by=2,
+        )
+        for i in range(150)
+    ]
+    notes = replace(NOTES, current_resin=2000, max_resin=200, resin_full_in_seconds=0)
+    page = build_daily(
+        clock,
+        MONDAY,
+        notes=notes,
+        materials=[*domain_mats, *overworld_mats],
+        characters=(),
+        needs=(),
+    )
+    assert len(page.resin_plan.steps) == 50
+    assert len(page.blocks) <= MAX_DAILY_BLOCKS < 100
+    all_texts = texts(page.blocks)
+    assert "Weekly" in all_texts
+    assert "Map" in all_texts
+    assert page.blocks[-2].text == "Map"
+    assert page.blocks[-1] == PageBlock("embed", url=MAP_URL)
+    assert any(t.startswith("And ") and t.endswith(" more steps in Materials.") for t in all_texts)
+    assert any(t.startswith("And ") and t.endswith(" more in Materials.") for t in all_texts)
+    todo_keys = [b.key for b in page.blocks if b.kind == "to_do"]
+    assert len(todo_keys) == len(set(todo_keys))
+    callout_keys = [b.key for b in page.blocks if b.kind == "callout"]
+    assert len(callout_keys) == len(set(callout_keys))

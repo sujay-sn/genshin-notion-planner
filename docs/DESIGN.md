@@ -166,10 +166,11 @@ What the M3 data showed (fetched 28 Nov 2026):
 |---|---|---|
 | `data/domain_schedule.yaml` | Talent book and weapon material families mapped to their domain days | Fallback override once M6 switches to `v3/batch_compute` + `ambr` |
 | `data/material_overrides.yaml` | Type or source for any material the script can't classify automatically | Fallback override, rarely needed after M6 |
+| `data/artifact_domains.yaml` | Pre-mid-2026 5★ artifact sets mapped to their farming domain & region (`# TODO(ask)` for post-mid-2026 Nod-Krai/Snezhnaya domains) | Used by M10 shared artifact domain budgeting |
 
-In M3–M5, the `v2/compute` calculator didn't say which days or bosses dropped a material, so these files filled that gap. Starting in M6, `v3/batch_compute` and `ambr` supply domain days, boss/enemy sources, and icons automatically across every region; both YAML files remain as explicit overrides when you want to override or supplement HoYoLAB's metadata.
+In M3–M5, the `v2/compute` calculator didn't say which days or bosses dropped a material, so these files filled that gap. Starting in M6, `v3/batch_compute` and `ambr` supply domain days, boss/enemy sources, and icons automatically across every region; both YAML files remain as explicit overrides when you want to override or supplement HoYoLAB's metadata. In M10, `data/artifact_domains.yaml` maps verified artifact sets to domains (omitting strongbox/boss-only sets and falling back cleanly by set name for unmapped sets).
 
-Both files are read before any request, and a malformed entry stops the run with the file and entry named.
+Each file is read before any network request, and a missing or malformed entry stops the run with the file and entry named.
 
 ### 4.4 Project Amber (`seriaati/ambr` / `gi.yatta.moe`) — M6
 
@@ -332,13 +333,13 @@ Top to bottom:
 3. **Checklist:** commissions, spend resin, expeditions, teapot. To-do blocks.
 4. **Farm list (M4–M5) → Resin-Efficient Daily Plan (M10):**
    - *M4–M5 (live):* one to-do per short material open today, ordered by priority with day-bound books first and English route links.
-   - *M10 upgrade:* splits into two clear sections:
-     - **Today's Resin Plan (dynamic today's resin — `current + regen before next reset`, ~180/day):** allocates resin in highest-efficiency order with exact run & Condensed Resin (40 resin/run) equivalents and domain preview images (M7):
-       1. **Monday Weekly Boss Discounts:** schedules only discounted weekly bosses (up to 3× 30 resin) whose drops active characters actually lack (`lack_num > 0`), skipping unneeded bosses.
-       2. **Day-Locked Guaranteed Upgrades (Open Today):** weapon ascension domains (`Lv → 90`) and talent book domains (up to guide stop-points) for highest-priority characters with `lack_num > 0`.
-       3. **Anytime Guaranteed Upgrades:** normal bosses (40 resin) for ascensions, then ley lines (20 resin) for Mora/EXP only when `lack_num > 0`.
-       4. **Artifact Domains (Remaining Resin):** once a character's weapon, ascension, and key talents reach target, spend remaining resin on their recommended artifact domain—preferring **shared domains** that upgrade 2+ characters on active teams—until main stats, set bonus, and ER/Crit thresholds (or optional Akasha stop-point) are met.
-     - **0-Resin Overworld Tasks:** local specialties (respecting 48h `Back at`) and common enemy drops with `lack_num > 0`, paired with English Teyvat Map route links.
+   - *M10 upgrade:* replaces `Farm list` with two clear sections:
+     - **`Today's Resin Plan` (dynamic today's resin — `current + regen before next reset`, or `~180` estimated fallback when Real-Time Notes fail):** allocates resin in highest-efficiency order with exact run & Condensed Resin (40 resin/run) equivalents and domain callout banners (M7):
+       1. **Monday Weekly Boss Discounts:** schedules only discounted weekly bosses (up to 3× 30 resin) whose drops active `Building` characters actually lack (`short_by > 0`), skipping unneeded bosses and deferring >3 needed bosses (rather than scheduling 60-resin clears on Monday).
+       2. **Day-Locked Guaranteed Upgrades (Open Today):** weapon ascension domains (`Lv → 90`) and talent book domains (up to guide stop-points) for highest-priority `Building` characters with `short_by > 0`.
+       3. **Anytime Guaranteed Upgrades:** normal bosses (40 resin) for ascensions (then uncoupled ascension gems), followed by ley lines (20 resin) for Character EXP/Mora only when `short_by > 0`.
+       4. **Artifact Domains (Remaining Resin):** once a character's weapon, ascension, and key talents reach target (`Build status == "Needs Artifacts"`), spend remaining resin on their recommended artifact domain—preferring **shared domains** that upgrade 2+ characters on active `Teams`—until main stats, set bonus, and ER/Crit thresholds (or optional Akasha stop-point) are met.
+     - **`0-Resin Overworld Tasks`:** local specialties (respecting 48h `Back at`) and common enemy drops with `short_by > 0`, paired with English Teyvat Map route links (capped safely to keep the page under Notion's 100-block limit while preserving `Weekly` and `Map`).
 5. **Weekly block (server Mondays only):** three to-dos under a "Weekly" heading.
    - "Weekly bosses: 2 of 3 discounts left", followed by the weekly boss drops you're short on and the boss for each (Materials of Type "Weekly boss drop", from the overrides file).
    - "Reputation bounties". HoYoLAB doesn't report them, so it's a plain reminder.
@@ -401,11 +402,11 @@ The first real run on 28 Nov 2026 built Nahida from level 80 to 90, with talent 
 
 On 4 Dec 2026 (M6 live verification), `init-notion` added `Equipped set` to Characters, `refresh-ambr` fetched and cached Project Amber (`72f1`, 126 characters, 279 weapons, 168 domain items), `sync-roster --dry-run` extracted equipped artifact sets across 34 characters, and `sync-needs --dry-run` synced live `Owned` counts for all 12 of Nahida's materials via `v3/batch_compute` with zero manual entry.
 
-**`daily`:** check the four schemas, then fetch Real-Time Notes (`autoauth=False`) and compute the server day. Check the map version as refresh-map does, only to warn when the data is from an old cache. Read Characters, Materials and Needs, and build the farm list from Materials that are short and farmable today (section 6.3). Then create or update the Daily Log page for that server day, matched by Server day and Kind Daily. A new page is created in one request with its properties and blocks. On an existing page, only changed script-owned properties are sent, and the body follows the rules in section 6.3. Synced at is written only along with some other change, so a second run with nothing new makes zero writes. Resin full at is rounded to the minute so it doesn't drift between runs. If Real-Time Notes fail, the page is still written with a warning, and the resin and commission properties keep their last values. Expired cookies also make the exit code non-zero (section 11). Two pages for the same day get a warning, and neither is touched. On a server Monday the page also gets the weekly block (section 6.3).
+**`daily`:** load `data/artifact_domains.yaml`, check the Notion schemas (`Characters`, `Materials`, `Needs`, `Daily Log`, plus `Teams` if configured), then fetch Real-Time Notes (`autoauth=False`) and compute the server day. Check the map version as `refresh-map` does and load Project Amber data (reused from earlier steps inside `run`), warning when data comes from an old cache or fails. Read `Characters`, `Materials`, `Needs`, and `Teams`, and build `Today's Resin Plan` and `0-Resin Overworld Tasks` (section 6.3). Then create or update the `Daily Log` page for that server day, matched by `Server day` and `Kind` `Daily`, and atomically write the structured `snapshot.json` export (unless `--no-snapshot` or `--dry-run`). A new page is created in one request with its properties and blocks. On an existing page, only changed script-owned properties are sent, and the body follows the rules in section 6.3. `Synced at` is written only along with some other change, so a second run with nothing new makes zero writes. `Resin full at` is rounded to the minute so it doesn't drift between runs. If Real-Time Notes fail, the page is still written with a warning (falling back to `~180` estimated resin in the plan), and the resin and commission properties keep their last values. Expired cookies also make the exit code non-zero (section 11). Two pages for the same day get a warning, and neither is touched. On a server Monday the page also gets the weekly block (section 6.3).
 
 The first live run was on 28 Nov 2026, after the 3 PM reset, so the server day was already Sunday 29 Nov. sync-needs first moved Kalpalata Lotus's Map link to `lang=en-us` without the `utm_*` parameters. `daily` then created "Sun 29 Nov" in one request with 12 farm items for Nahida. As it should on a Sunday, the list included every Ingenuity book along with the Fungi drops, bosses, Hero's Wit, Mora and Kalpalata Lotus. The map came in as a synced copy of the block on the parent page. Resin full at read back as 07:34 UTC, 2:34 AM Boston time, matching the header. You then checked three more things. The map shows at the size set on the original. A second run, after the thousands-separator fix, edited the Mora to-do in place and kept a tick you'd made. A third run reported the page unchanged. That meets M4's "Done when" (section 16).
 
-**`run`:** refresh-map, sync-roster, recommend, sync-needs, then daily. This is what the scheduler calls. `recommend` reuses the `sync-roster` roster so HoYoLAB isn't fetched twice, skips gracefully if no meta source is configured yet, and forwards any `old cache` meta warning to `daily`. A step that fails is reported and the run goes on to the next, and daily lists each failed or skipped step under the page's warnings (section 11). The exit code is non-zero if any step failed or the cookies were rejected, so Task Scheduler's "Last Run Result" shows it. `run` appends everything it prints to `logs/run.log` in the project folder, starting with a line giving the local and UTC time and the server day, and ending with "run finished" or what went wrong. `--log-file` picks another file and `--no-log` keeps none. The individual commands only print.
+**`run`:** refresh-map, sync-roster, recommend, sync-needs, then daily. This is what the scheduler calls. `recommend` reuses the `sync-roster` roster so HoYoLAB isn't fetched twice, skips gracefully if no meta source is configured yet, and forwards any `old cache` meta warning to `daily`. `run` also forwards the fetched roster, recommendation plan, meta data, and `AmbrData` into `daily` so `snapshot.json` is enriched without re-fetching HoYoLAB or Project Amber. A step that fails is reported and the run goes on to the next, and daily lists each failed or skipped step under the page's warnings (section 11). The exit code is non-zero if any step failed or the cookies were rejected, so Task Scheduler's "Last Run Result" shows it. `run` appends everything it prints to `logs/run.log` in the project folder, starting with a line giving the local and UTC time and the server day, and ending with "run finished" or what went wrong. `--log-file` picks another file and `--no-log` keeps none; `--snapshot-file` picks another snapshot path and `--no-snapshot` skips `snapshot.json`. The individual commands only print (except `daily`, which also exports `snapshot.json`).
 
 Every command takes `--dry-run`, which prints what would change and writes nothing to Notion. sync-needs still fills the local caches in `.cache/`, since they hold only public map data and calculator answers. `refresh-map --dry-run` only checks the map version.
 
@@ -453,8 +454,11 @@ genshin-notion-planner/
 │       ├── needs.py
 │       ├── classify.py
 │       ├── daily.py
-│       └── recommend.py
+│       ├── recommend.py
+│       ├── resin.py
+│       └── snapshot.py
 ├── data/
+│   ├── artifact_domains.yaml
 │   ├── domain_schedule.yaml
 │   └── material_overrides.yaml
 ├── tools/
@@ -485,6 +489,8 @@ genshin-notion-planner/
 │   ├── test_notion_repo.py
 │   ├── test_notion_schema.py
 │   ├── test_recommend.py
+│   ├── test_resin.py
+│   ├── test_snapshot.py
 │   └── fake_notion.py
 ├── .github/workflows/
 │   └── ci.yml
@@ -514,6 +520,7 @@ NOTION_MAP_BLOCK_ID=
 META_URL=
 META_TOKEN=
 META_FILE=
+SNAPSHOT_FILE=
 WEB_API_URL=
 WEB_INGEST_TOKEN=
 LOCAL_TZ=America/New_York
@@ -525,6 +532,8 @@ SPECIALTY_RESPAWN_HOURS=48
 `NOTION_PARENT_PAGE_ID` is the page the databases are created under (`Characters`, `Materials`, `Needs`, `Daily Log`, plus `Teams` in M9). Connect the integration to it before running `init-notion`. The `NOTION_DS_*` keys hold data source IDs, not database IDs. Under Notion API 2025-09-03 a database is a container, and pages, queries and relations all address its data source. `init-notion` writes each ID as soon as that database exists. If a run stops partway, the next run picks up where it left off instead of creating duplicates.
 
 `META_URL` and `META_TOKEN` (M8) point to the authenticated Cloudflare Worker / endpoint serving `meta.json` from R2 (`Authorization: Bearer <META_TOKEN>`, with `meta_token` excluded from `repr` and redacted from errors). `META_FILE` is an optional local path override for offline development or manual snapshots; when set in `.env`, relative paths resolve against the project root, while `gplanner sync-meta --file PATH` resolves relative to the current working directory. Validated snapshots are cached atomically under `.cache/meta/<version>/meta.json`. Local Compose credentials for the n8n pipeline live separately in `meta-n8n/.env` (uncommitted).
+
+`SNAPSHOT_FILE` (M10) is an optional local path for the structured `snapshot.json` export produced by `gplanner daily` and `gplanner run`, defaulting to `out/snapshot.json` in the project folder. When set in `.env`, relative paths resolve against the project root, while `--snapshot-file PATH` resolves relative to the current working directory (`--no-snapshot` skips writing it). The file never contains cookies, tokens, or `GENSHIN_UID`.
 
 `NOTION_MAP_BLOCK_ID` is optional. It's the ID of a synced block you made that holds the sized map embed (section 6.3). Share its page with the integration.
 
@@ -632,7 +641,7 @@ GitHub Actions is worth trying once the local run is reliable (`cron: "10 20 * *
 | M7 | Done | Visual Notion workspace: `Characters` avatar `icon` + namecard `cover` + Build Card body (preserving notes below divider); `Materials` icons; `Daily Log` domain banners | Gallery view shows character namecard cards, icons appear across databases, and Nahida's page renders her visual build sheet without touching user notes |
 | M8 | Done | **Local-first n8n meta pipeline (`meta-n8n/`):** Docker Compose (n8n + Postgres) + exportable weekly workflow JSON fetching live v7.2 sources (`genshin.gg` tier-list/teams/builds + `genshin-builds.com/en/teams`) → `meta.json` + strict schema + `gplanner sync-meta` loader/cache *(live Docker/n8n & `sync-meta` verified)* | Local n8n workflow produces a valid `meta.json` with current meta DPS/supports, teams, and build stop-points; `gplanner` validates and caches it cleanly |
 | M9 | Done *(offline verified)* | Pure `planner/recommend.py` matching `meta.json` against owned roster (constellations, weapons, artifacts); `Teams` database; progressive auto-pilot (2 Abyss teams → 3rd Stygian Onslaught/Theater team once Ready) setting Lv 90 char/weapon & resin-efficient talent targets in `Characters` while honoring `Manual override`; `gplanner recommend` & `gplanner run` pipeline integration *(verified offline via `pytest`, `FakeNotion`, cached `meta.json`/`ambr` regression tests, and `--dry-run` CLI checks)* | System ranks your top buildable meta teams, auto-populates build priorities and stop-points, and never overwrites `Manual override` rows |
-| M10 | Planned | Pure `planner/resin.py` dynamic daily resin budgeter (`current + regen before reset`, Condensed equivalents; Monday weekly bosses only when drops are lacked → day-locked weapon/talent domains → bosses/ley lines → shared artifact domains + 0-resin overworld routes) rendered on `Daily Log` + structured `snapshot.json` export | Daily Log shows a complete dynamic-resin run-by-run action plan (with Condensed counts & domain banners) + 0-resin map routes matching today's server day and live shortages |
+| M10 | Done *(offline verified)* | Pure `planner/resin.py` dynamic daily resin budgeter (`current + regen before reset`, Condensed equivalents; Monday weekly bosses only when drops are lacked → day-locked weapon/talent domains → bosses/ley lines → shared artifact domains + 0-resin overworld routes) rendered on `Daily Log` (`Today's Resin Plan` & `0-Resin Overworld Tasks`) + pure `planner/snapshot.py` structured `snapshot.json` export wired into `daily` & `run` *(verified offline via `pytest`, `FakeNotion`, and `--dry-run` CLI checks)* | Daily Log shows a complete dynamic-resin run-by-run action plan (with Condensed counts & domain banners) + 0-resin map routes matching today's server day and live shortages |
 | M11a | Planned | **Local Web App & API (`web/`):** React + Vite + TypeScript (Cloudflare Vite plugin on Workers) + Hono API + D1 + R2 running locally via `cf dev`; visual Genshin build cards, meta teams, live reset/resin countdowns, interactive resin budgeter, sync logs, public demo mode, and `POST /api/ingest` sink from `gplanner` | Full end-to-end build (`gplanner` + local n8n + Notion + local `cf dev` web app) runs and passes locally with zero cloud deploy yet |
 | M11b | Planned | **Staged Cloudflare Deployment:** Deploy `web/` to `genshin.<yourdomain>` (D1 + R2 + Access), deploy `meta-n8n/` to `n8n.<yourdomain>` (Cloudflare Containers + Neon Postgres + Access), and run the HoYoLAB cloud-IP check to either promote `gplanner` to a Cloudflare Container Cron or keep it as a lightweight local ingest collector | Both custom subdomains live over HTTPS, weekly n8n updates R2, daily sync updates D1 + Notion cleanly, and public showcase mode works for portfolio viewing |
 

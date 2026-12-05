@@ -433,6 +433,8 @@ class FarmMaterial:
     short_by: int | None = None
     back_at: str | None = None  # Notion date value of the "Back at" formula
     icon: str | None = None
+    item_id: int | None = None
+    resin_cost: int | None = None
 
 
 @dataclass(frozen=True)
@@ -442,6 +444,34 @@ class FarmCharacter:
     priority: int | None = None
     icon: str | None = None
     cover: str | None = None
+    hoyo_id: int | None = None
+    building: bool = True
+    build_status: str | None = None
+    recommended_set: str = ""
+    build_check: str = ""
+
+
+@dataclass(frozen=True)
+class FarmTeam:
+    """A Teams row as the daily planner and snapshot exporter read it."""
+
+    page_id: str
+    name: str
+    team_key: str
+    active: bool
+    member_pages: tuple[str, ...] = ()
+    readiness_pct: int | None = None
+    archetype: str = ""
+    notes: str = ""
+
+
+@dataclass(frozen=True)
+class ArtifactDomain:
+    """Static mapping from an artifact set name to its farming domain."""
+
+    domain: str
+    region: str | None = None
+    sets: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

@@ -15,14 +15,30 @@ from typing import Any
 from gplanner.clock import Clock, day_title, duration_text, weekday_name, weekday_short
 from gplanner.models import (
     UNCLASSIFIED,
+    AmbrData,
+    ArtifactDomain,
     DailyNotes,
     FarmCharacter,
     FarmMaterial,
     FarmNeed,
+    FarmTeam,
     PageBlock,
     Segment,
 )
-from gplanner.planner.classify import LOCAL_SPECIALTY, TALENT_BOOK, WEAPON_MATERIAL
+from gplanner.planner.classify import (
+    LOCAL_SPECIALTY,
+    TALENT_BOOK,
+    WEAPON_MATERIAL,
+    ArtifactDomainMap,
+)
+from gplanner.planner.resin import (
+    CONDENSED_RESIN_COST,
+    OverworldTask,
+    ResinBudget,
+    ResinPlan,
+    ResinStep,
+    plan_resin_budget,
+)
 
 MAP_URL = (
     "https://act.hoyolab.com/ys/app/interactive-map/index.html"
@@ -34,10 +50,14 @@ DAY_BOUND = frozenset({TALENT_BOOK, WEAPON_MATERIAL})
 WEEKLY_BOSS_DROP = "Weekly boss drop"
 # Keeps the page under Notion's 100 blocks per request.
 MAX_FARM_ITEMS = 50
+MAX_DAILY_BLOCKS = 95
 MAX_WARNINGS = 20
+_OVERWORLD_MIN_BLOCKS = 2  # heading + at least 1 summary/truncation/task block
 
 CHECKLIST_HEADING = "Checklist"
 FARM_HEADING = "Farm list"
+RESIN_PLAN_HEADING = "Today's Resin Plan"
+OVERWORLD_HEADING = "0-Resin Overworld Tasks"
 MAP_HEADING = "Map"
 WARNINGS_HEADING = "Warnings"
 WEEKLY_HEADING = "Weekly"
@@ -64,6 +84,7 @@ class DailyPage:
     weekly_discounts_left: int | None
     blocks: tuple[PageBlock, ...]
     farm: tuple[FarmItem, ...]
+    resin_plan: ResinPlan
     icon: str | None = None
     cover: str | None = None
     warnings: tuple[str, ...] = ()
@@ -148,10 +169,43 @@ def _where(material: FarmMaterial) -> str:
     return material.source
 
 
-def farm_block(item: FarmItem, clock: Clock, now: datetime) -> PageBlock:
+def _sanitize_todo_key(raw: str) -> str:
+    cleaned = " ".join(raw.replace(":", " -").split()).strip(" -")
+    return cleaned or "Item"
+
+
+def _unique_todo_key(raw_key: str, used_keys: set[str]) -> str:
+    base = _sanitize_todo_key(raw_key)
+    norm_base = base.casefold()
+    if norm_base not in used_keys:
+        used_keys.add(norm_base)
+        return base
+    idx = 2
+    while True:
+        candidate = f"{base} ({idx})"
+        norm_cand = candidate.casefold()
+        if norm_cand not in used_keys:
+            used_keys.add(norm_cand)
+            return candidate
+        idx += 1
+
+
+def _sanitize_callout_part(raw: str) -> str:
+    return " ".join(raw.replace("—", "-").split()).strip()
+
+
+def farm_block(
+    item: FarmItem | OverworldTask,
+    clock: Clock,
+    now: datetime,
+    *,
+    key: str | None = None,
+) -> PageBlock:
     """A farm to-do, like "Glaze Lily: 18 short, for Zibai. Liyue. route"."""
     m = item.material
-    text = f"{m.name}: {m.short_by:,} short"
+    safe_key = _sanitize_todo_key(key if key is not None else m.name)
+    short_text = f"{m.short_by:,} short" if m.short_by is not None else "0 short"
+    text = f"{safe_key}: {short_text}"
     if item.characters:
         text += f", for {', '.join(c.name for c in item.characters)}"
     text += "."
@@ -232,38 +286,151 @@ def map_block(map_block_id: str | None) -> PageBlock:
     return PageBlock("embed", url=MAP_URL)
 
 
-def _domain_banners(farm: Sequence[FarmItem]) -> list[PageBlock]:
-    """One callout banner per day-bound domain that has an icon URL."""
+def _format_runs_summary(
+    runs: int,
+    total_resin: int,
+    condensed_runs: int,
+    single_runs: int,
+    condensed_eligible: bool,
+) -> str:
+    runs_label = f"{runs} run" if runs == 1 else f"{runs} runs"
+    if not condensed_eligible:
+        return f"{runs_label} ({total_resin} resin)"
+    parts: list[str] = []
+    if condensed_runs > 0:
+        parts.append(f"{condensed_runs} Condensed")
+    if single_runs > 0:
+        parts.append(f"{single_runs} regular")
+    breakdown = f", {' + '.join(parts)}" if parts else ""
+    return f"{runs_label} ({total_resin} resin{breakdown})"
+
+
+def _budget_summary_block(budget: ResinBudget) -> PageBlock:
+    avail_condensed = budget.total_available // CONDENSED_RESIN_COST
+    avail_rem = budget.total_available % CONDENSED_RESIN_COST
+    remainder_text = f" + {avail_rem} resin" if avail_rem else ""
+    if not budget.is_estimated:
+        text = (
+            f"Budget: {budget.total_available} resin ({budget.current_resin} now + "
+            f"{budget.regen_before_reset} regen before reset; "
+            f"{avail_condensed} Condensed{remainder_text})."
+        )
+        if budget.capped_before_reset and budget.overflow_resin > 0:
+            text += f" Caps before reset (~{budget.overflow_resin} overflow if unspent)."
+    else:
+        text = (
+            f"Budget: ~{budget.total_available} resin estimated "
+            f"(Real-Time Notes unavailable; {avail_condensed} Condensed{remainder_text})."
+        )
+    return _paragraph(text)
+
+
+def _resin_domain_banners(steps: Sequence[ResinStep]) -> list[PageBlock]:
+    """One callout banner per (source, region) with an icon URL, aggregated across steps."""
     grouped: dict[tuple[str, str | None], dict[str, Any]] = {}
-    for item in farm:
-        m = item.material
-        if m.type not in DAY_BOUND or not m.source or not m.icon:
-            continue
-        key = (m.source, m.region)
-        entry = grouped.setdefault(key, {"icon": m.icon, "materials": [], "characters": []})
-        if m.name not in entry["materials"]:
-            entry["materials"].append(m.name)
-        for char in item.characters:
-            if char.name not in entry["characters"]:
-                entry["characters"].append(char.name)
+    for step in steps:
+        key = (step.source, step.region)
+        entry = grouped.get(key)
+        if entry is None:
+            entry = {
+                "icon": step.icon,
+                "materials": [],
+                "runs": 0,
+                "total_resin": 0,
+                "condensed_runs": 0,
+                "single_runs": 0,
+                "condensed_eligible": step.condensed_eligible,
+                "characters": [],
+            }
+            grouped[key] = entry
+        elif entry["icon"] is None and step.icon is not None:
+            entry["icon"] = step.icon
+        for mat_name in step.materials:
+            if mat_name not in entry["materials"]:
+                entry["materials"].append(mat_name)
+        entry["runs"] += step.runs
+        entry["total_resin"] += step.total_resin
+        entry["condensed_runs"] += step.condensed_runs
+        entry["single_runs"] += step.single_runs
+        entry["condensed_eligible"] = entry["condensed_eligible"] and step.condensed_eligible
+        for char_name in step.characters:
+            if char_name not in entry["characters"]:
+                entry["characters"].append(char_name)
 
     banners: list[PageBlock] = []
+    used_callout_keys: set[str] = set()
     for (source, region), entry in grouped.items():
-        where = f"{source} ({region})" if region else source
-        text = f"{where} — {', '.join(entry['materials'])}"
+        if not entry["icon"]:
+            continue
+        safe_source = _sanitize_callout_part(source) or "Domain"
+        safe_region = _sanitize_callout_part(region) if region else ""
+        base_where = f"{safe_source} ({safe_region})" if safe_region else safe_source
+        where = base_where
+        if where.casefold() in used_callout_keys:
+            idx = 2
+            while f"{base_where} ({idx})".casefold() in used_callout_keys:
+                idx += 1
+            where = f"{base_where} ({idx})"
+        used_callout_keys.add(where.casefold())
+        summary = _format_runs_summary(
+            entry["runs"],
+            entry["total_resin"],
+            entry["condensed_runs"],
+            entry["single_runs"],
+            entry["condensed_eligible"],
+        )
+        mats = ", ".join(entry["materials"])
+        detail = f"{mats} · {summary}" if mats else summary
+        text = f"{where} — {detail}"
         if entry["characters"]:
             text += f" · for {', '.join(entry['characters'])}"
         banners.append(PageBlock("callout", (Segment(text),), icon=entry["icon"]))
     return banners
 
 
+def _resin_step_block(step: ResinStep, *, key: str | None = None) -> PageBlock:
+    safe_key = _sanitize_todo_key(key if key is not None else step.key)
+    summary = _format_runs_summary(
+        step.runs,
+        step.total_resin,
+        step.condensed_runs,
+        step.single_runs,
+        step.condensed_eligible,
+    )
+    text = f"{safe_key}: {summary}"
+    if step.materials:
+        mats = ", ".join(step.materials)
+        if step.short_by_total is not None:
+            text += f" — {mats} ({step.short_by_total:,} short)"
+        else:
+            text += f" — {mats}"
+    if step.characters:
+        text += f", for {', '.join(step.characters)}"
+    if step.notes:
+        text += f" ({step.notes})"
+    text += "."
+    return PageBlock("to_do", (Segment(text),))
+
+
 def _page_visuals(
-    farm: Sequence[FarmItem], characters: Sequence[FarmCharacter]
+    farm: Sequence[FarmItem],
+    resin_plan: ResinPlan,
+    characters: Sequence[FarmCharacter],
 ) -> tuple[str | None, str | None]:
     """Pick Daily Log icon and cover from the top-priority character being farmed."""
+    ordered_chars = sorted(characters, key=_priority_key)
+    char_by_name = {c.name: c for c in ordered_chars}
+    step_chars = [
+        char_by_name[name]
+        for step in resin_plan.steps
+        for name in step.characters
+        if name in char_by_name
+    ]
     candidates = [
         *(c for item in farm for c in item.characters),
-        *sorted(characters, key=_priority_key),
+        *(c for task in resin_plan.overworld_tasks for c in task.characters),
+        *step_chars,
+        *ordered_chars,
     ]
     icon = next((c.icon for c in candidates if c.icon), None)
     cover = next((c.cover for c in candidates if c.cover), None)
@@ -278,12 +445,26 @@ def build_daily(
     materials: Sequence[FarmMaterial],
     characters: Sequence[FarmCharacter],
     needs: Sequence[FarmNeed],
+    teams: Sequence[FarmTeam] = (),
+    artifact_domains: ArtifactDomainMap | Mapping[str, ArtifactDomain] | None = None,
+    ambr_data: AmbrData | None = None,
     warnings: Sequence[str] = (),
     map_block_id: str | None = None,
 ) -> DailyPage:
     """The whole page for the server day ``now`` falls in."""
     day = clock.server_day(now)
     farm = farm_list(clock, now, materials, characters, needs)
+    resin_plan = plan_resin_budget(
+        clock,
+        now,
+        notes=notes,
+        materials=materials,
+        characters=characters,
+        needs=needs,
+        teams=teams,
+        artifact_domains=artifact_domains,
+        ambr_data=ambr_data,
+    )
     all_warnings = [*warnings, *unclassified_warnings(materials, characters, needs)]
 
     reset = clock.display_time(clock.next_reset_utc(now), now)
@@ -312,26 +493,100 @@ def build_daily(
         if len(all_warnings) > len(shown):
             blocks.append(_paragraph(f"And {len(all_warnings) - len(shown)} more."))
 
+    weekly_tail = weekly_blocks(notes, materials) if clock.is_server_monday(now) else []
+    map_tail = [_heading(MAP_HEADING), map_block(map_block_id)]
+    body_limit = MAX_DAILY_BLOCKS - len(weekly_tail) - len(map_tail)
+    resin_limit = body_limit - _OVERWORLD_MIN_BLOCKS
+
+    checklist = _checklist(notes)
+    used_todo_keys: set[str] = {
+        b.key.casefold() for b in [*checklist, *weekly_tail] if b.kind == "to_do"
+    }
+
     blocks.append(_heading(CHECKLIST_HEADING))
-    blocks.extend(_checklist(notes))
+    blocks.extend(checklist)
 
-    blocks.append(_heading(FARM_HEADING))
-    if not farm:
-        blocks.append(_paragraph("Nothing you're short on is farmable today."))
+    blocks.append(_heading(RESIN_PLAN_HEADING))
+    blocks.append(_budget_summary_block(resin_plan.budget))
+    extra_resin_blocks: list[PageBlock] = []
+    if resin_plan.deferred_weekly_bosses:
+        extra_resin_blocks.append(
+            _paragraph(
+                "Deferred weekly bosses (not scheduled in 30-resin discounts): "
+                f"{', '.join(resin_plan.deferred_weekly_bosses)}."
+            )
+        )
+    if resin_plan.unallocated_resin >= 20:
+        extra_resin_blocks.append(
+            _paragraph(
+                f"Leftover: {resin_plan.unallocated_resin} resin "
+                "(save or craft Condensed for tomorrow)."
+            )
+        )
+
+    if not resin_plan.steps:
+        if len(blocks) < resin_limit:
+            blocks.append(_paragraph("Nothing you're short on needs resin today."))
+        for extra in extra_resin_blocks:
+            if len(blocks) < resin_limit:
+                blocks.append(extra)
     else:
-        shown_farm = farm[:MAX_FARM_ITEMS]
-        blocks.extend(_domain_banners(shown_farm))
-        blocks.extend(farm_block(item, clock, now) for item in shown_farm)
-    if len(farm) > MAX_FARM_ITEMS:
-        blocks.append(_paragraph(f"And {len(farm) - MAX_FARM_ITEMS} more in Materials."))
+        resin_slots = max(resin_limit - len(blocks), 0)
+        shown_steps: tuple[ResinStep, ...] = ()
+        banners: list[PageBlock] = []
+        include_extras = False
+        for k in range(len(resin_plan.steps), 0, -1):
+            candidate_steps = resin_plan.steps[:k]
+            candidate_banners = _resin_domain_banners(candidate_steps)
+            trunc_slots = 1 if k < len(resin_plan.steps) else 0
+            needed_with_extras = len(candidate_banners) + k + trunc_slots + len(extra_resin_blocks)
+            if needed_with_extras <= resin_slots:
+                shown_steps = candidate_steps
+                banners = candidate_banners
+                include_extras = True
+                break
+            if len(candidate_banners) + k + trunc_slots <= resin_slots:
+                shown_steps = candidate_steps
+                banners = candidate_banners
+                break
 
-    if clock.is_server_monday(now):
-        blocks.extend(weekly_blocks(notes, materials))
+        blocks.extend(banners)
+        for step in shown_steps:
+            step_key = _unique_todo_key(step.key, used_todo_keys)
+            blocks.append(_resin_step_block(step, key=step_key))
+        if len(shown_steps) < len(resin_plan.steps) and len(blocks) < resin_limit:
+            hidden_steps = len(resin_plan.steps) - len(shown_steps)
+            blocks.append(_paragraph(f"And {hidden_steps} more steps in Materials."))
+        if include_extras:
+            blocks.extend(extra_resin_blocks)
+        else:
+            for extra in extra_resin_blocks:
+                if len(blocks) < resin_limit:
+                    blocks.append(extra)
 
-    blocks.append(_heading(MAP_HEADING))
-    blocks.append(map_block(map_block_id))
+    blocks.append(_heading(OVERWORLD_HEADING))
+    remaining = max(body_limit - len(blocks), 0)
+    if not resin_plan.overworld_tasks:
+        if remaining >= 1:
+            blocks.append(_paragraph("No 0-resin overworld materials short today."))
+    elif len(resin_plan.overworld_tasks) <= remaining:
+        for task in resin_plan.overworld_tasks:
+            task_key = _unique_todo_key(task.material.name, used_todo_keys)
+            blocks.append(farm_block(task, clock, now, key=task_key))
+    else:
+        cap = max(remaining - 1, 0)
+        shown_tasks = resin_plan.overworld_tasks[:cap]
+        for task in shown_tasks:
+            task_key = _unique_todo_key(task.material.name, used_todo_keys)
+            blocks.append(farm_block(task, clock, now, key=task_key))
+        hidden = len(resin_plan.overworld_tasks) - len(shown_tasks)
+        if len(blocks) < body_limit:
+            blocks.append(_paragraph(f"And {hidden} more in Materials."))
 
-    page_icon, page_cover = _page_visuals(farm, characters)
+    blocks.extend(weekly_tail)
+    blocks.extend(map_tail)
+
+    page_icon, page_cover = _page_visuals(farm, resin_plan, characters)
     return DailyPage(
         server_day=day,
         title=day_title(day),
@@ -342,6 +597,7 @@ def build_daily(
         weekly_discounts_left=notes.weekly_discounts_left if notes else None,
         blocks=tuple(blocks),
         farm=farm,
+        resin_plan=resin_plan,
         icon=page_icon,
         cover=page_cover,
         warnings=tuple(all_warnings),

@@ -19,6 +19,7 @@ def test_defaults_match_env_example() -> None:
     assert s.meta_url is None
     assert s.meta_token is None
     assert s.meta_file is None
+    assert s.snapshot_file is None
 
 
 def test_values_are_read_and_blank_means_unset() -> None:
@@ -124,6 +125,14 @@ def test_env_example_includes_notion_ds_teams_after_daily() -> None:
     ]
     assert "NOTION_DS_TEAMS" in keys
     assert keys.index("NOTION_DS_TEAMS") == keys.index("NOTION_DS_DAILY") + 1
+    assert keys[-1] == "SNAPSHOT_FILE"
+
+
+def test_snapshot_file_is_read_and_blank_means_unset() -> None:
+    s = Settings.load({"SNAPSHOT_FILE": " out/custom-snapshot.json "})
+    assert s.snapshot_file == "out/custom-snapshot.json"
+    blank = Settings.load({"SNAPSHOT_FILE": "  "})
+    assert blank.snapshot_file is None
 
 
 def test_save_env_values_sets_keys_and_keeps_other_lines(tmp_path: Path) -> None:

@@ -1,0 +1,495 @@
+"""Pure structured snapshot builder for ``snapshot.json`` (DESIGN.md section 12 / M10).
+
+Zero network, filesystem, environment, or Notion calls. All date/time math
+goes through ``Clock``. Never emits cookies, tokens, or ``GENSHIN_UID``.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from datetime import datetime
+from typing import Any
+
+from gplanner.clock import Clock
+from gplanner.meta.schema import MetaData
+from gplanner.models import (
+    CharacterSnapshot,
+    DailyNotes,
+    FarmCharacter,
+    FarmMaterial,
+    FarmTeam,
+)
+from gplanner.planner.daily import DailyPage
+from gplanner.planner.recommend import (
+    CharacterEvaluation,
+    RecommendationPlan,
+    TeamRecommendation,
+)
+from gplanner.planner.resin import OverworldTask, ResinPlan, ResinStep
+
+SNAPSHOT_SCHEMA_VERSION = 1
+
+
+def _norm(text: str) -> str:
+    return " ".join(text.split()).casefold()
+
+
+def _serialize_notes(
+    clock: Clock,
+    now: datetime,
+    notes: DailyNotes | None,
+) -> dict[str, Any] | None:
+    if notes is None:
+        return None
+    full_at_utc = (
+        clock.in_seconds(notes.resin_full_in_seconds, now).isoformat()
+        if notes.resin_full_in_seconds > 0
+        else None
+    )
+    return {
+        "current_resin": notes.current_resin,
+        "max_resin": notes.max_resin,
+        "resin_full_in_seconds": notes.resin_full_in_seconds,
+        "resin_full_at_utc": full_at_utc,
+        "completed_commissions": notes.completed_commissions,
+        "max_commissions": notes.max_commissions,
+        "commission_reward_claimed": notes.commission_reward_claimed,
+        "weekly_discounts_left": notes.weekly_discounts_left,
+        "max_weekly_discounts": notes.max_weekly_discounts,
+        "expeditions_finished": notes.expeditions_finished,
+        "expeditions_out": notes.expeditions_out,
+        "max_expeditions": notes.max_expeditions,
+        "realm_currency": notes.realm_currency,
+        "max_realm_currency": notes.max_realm_currency,
+        "transformer_ready_in_seconds": notes.transformer_ready_in_seconds,
+    }
+
+
+def _serialize_step(step: ResinStep) -> dict[str, Any]:
+    return {
+        "tier": step.tier,
+        "category": step.category,
+        "key": step.key,
+        "source": step.source,
+        "region": step.region,
+        "runs": step.runs,
+        "resin_per_run": step.resin_per_run,
+        "total_resin": step.total_resin,
+        "condensed_runs": step.condensed_runs,
+        "single_runs": step.single_runs,
+        "condensed_eligible": step.condensed_eligible,
+        "materials": list(step.materials),
+        "short_by_total": step.short_by_total,
+        "characters": list(step.characters),
+        "icon": step.icon,
+        "notes": step.notes,
+    }
+
+
+def _serialize_overworld_task(clock: Clock, task: OverworldTask) -> dict[str, Any]:
+    mat = task.material
+    return {
+        "page_id": mat.page_id,
+        "item_id": mat.item_id,
+        "name": mat.name,
+        "type": mat.type,
+        "source": mat.source,
+        "region": mat.region,
+        "short_by": mat.short_by,
+        "map_link": mat.map_link,
+        "icon": mat.icon,
+        "characters": [c.name for c in task.characters],
+        "back_at_utc": (
+            clock.now_utc(task.back_at).isoformat(timespec="seconds")
+            if task.back_at is not None
+            else None
+        ),
+    }
+
+
+def _serialize_resin_plan(clock: Clock, resin_plan: ResinPlan) -> dict[str, Any]:
+    budget = resin_plan.budget
+    return {
+        "budget": {
+            "current_resin": budget.current_resin,
+            "max_resin": budget.max_resin,
+            "regen_before_reset": budget.regen_before_reset,
+            "total_available": budget.total_available,
+            "seconds_until_reset": budget.seconds_until_reset,
+            "capped_before_reset": budget.capped_before_reset,
+            "overflow_resin": budget.overflow_resin,
+            "is_estimated": budget.is_estimated,
+        },
+        "allocated_resin": resin_plan.allocated_resin,
+        "unallocated_resin": resin_plan.unallocated_resin,
+        "total_condensed": resin_plan.total_condensed,
+        "deferred_weekly_bosses": list(resin_plan.deferred_weekly_bosses),
+        "notes": list(resin_plan.notes),
+        "steps": [_serialize_step(step) for step in resin_plan.steps],
+        "overworld_tasks": [
+            _serialize_overworld_task(clock, task) for task in resin_plan.overworld_tasks
+        ],
+    }
+
+
+def _serialize_meta(meta: MetaData | None) -> dict[str, Any] | None:
+    if meta is None:
+        return None
+    return {
+        "version": meta.version,
+        "game_version": meta.game_version,
+        "generated_at": meta.generated_at.isoformat(),
+    }
+
+
+def _serialize_recommended_team(team: TeamRecommendation) -> dict[str, Any]:
+    return {
+        "key": team.key,
+        "name": team.name,
+        "archetype": team.archetype,
+        "mode": team.mode,
+        "meta_rank": team.meta_rank,
+        "usage_pct": team.usage_pct,
+        "active": team.active,
+        "readiness_pct": team.readiness_pct,
+        "is_ready": team.is_ready,
+        "notes": team.notes,
+        "icon_url": team.icon_url,
+        "members": [
+            {
+                "hoyo_id": slot.assigned_hoyo_id,
+                "name": slot.assigned_character,
+            }
+            for slot in team.slots
+            if slot.assigned_character is not None or slot.assigned_hoyo_id is not None
+        ],
+        "slots": [
+            {
+                "slot_index": slot.slot_index,
+                "requested_character": slot.requested_character,
+                "role": slot.role,
+                "required": slot.required,
+                "assigned_character": slot.assigned_character,
+                "assigned_hoyo_id": slot.assigned_hoyo_id,
+                "is_substitute": slot.is_substitute,
+                "substitutes_listed": list(slot.substitutes_listed),
+                "in_meta": slot.in_meta,
+            }
+            for slot in team.slots
+        ],
+    }
+
+
+def _serialize_farm_team(
+    team: FarmTeam,
+    chars_by_page: dict[str, FarmCharacter],
+) -> dict[str, Any]:
+    members = []
+    for page_id in team.member_pages:
+        char = chars_by_page.get(page_id)
+        members.append(
+            {
+                "page_id": page_id,
+                "hoyo_id": char.hoyo_id if char is not None else None,
+                "name": char.name if char is not None else None,
+            }
+        )
+    return {
+        "page_id": team.page_id,
+        "key": team.team_key,
+        "name": team.name,
+        "archetype": team.archetype,
+        "mode": None,
+        "meta_rank": None,
+        "usage_pct": None,
+        "active": team.active,
+        "readiness_pct": team.readiness_pct,
+        "is_ready": None,
+        "notes": team.notes,
+        "icon_url": None,
+        "members": members,
+        "slots": [],
+    }
+
+
+def _serialize_roster_entry(snap: CharacterSnapshot | None) -> dict[str, Any] | None:
+    if snap is None:
+        return None
+    return {
+        "hoyo_id": snap.hoyo_id,
+        "name": snap.name,
+        "element": snap.element,
+        "weapon_type": snap.weapon_type,
+        "rarity": snap.rarity,
+        "level": snap.level,
+        "ascension": snap.ascension,
+        "ascension_ambiguous": snap.ascension_ambiguous,
+        "constellation": snap.constellation,
+        "talents": (
+            {
+                "normal": snap.talents.normal,
+                "skill": snap.talents.skill,
+                "burst": snap.talents.burst,
+            }
+            if snap.talents is not None
+            else None
+        ),
+        "weapon": {
+            "hoyo_id": snap.weapon.hoyo_id,
+            "name": snap.weapon.name,
+            "rarity": snap.weapon.rarity,
+            "level": snap.weapon.level,
+            "ascension": snap.weapon.ascension,
+            "refinement": snap.weapon.refinement,
+            "icon": snap.weapon.icon,
+            "label": snap.weapon.label,
+        },
+        "icon": snap.icon,
+        "display_image": snap.display_image,
+        "talent_icons": list(snap.talent_icons),
+        "equipped_set_summary": snap.equipped_set_summary,
+        "artifacts": [
+            {
+                "id": art.id,
+                "name": art.name,
+                "slot": art.slot,
+                "set_name": art.set_name,
+                "rarity": art.rarity,
+                "level": art.level,
+                "main_stat": {
+                    "name": art.main_stat.name,
+                    "value": art.main_stat.value,
+                    "rolls": art.main_stat.rolls,
+                },
+                "sub_stats": [
+                    {
+                        "name": sub.name,
+                        "value": sub.value,
+                        "rolls": sub.rolls,
+                    }
+                    for sub in art.sub_stats
+                ],
+                "icon": art.icon,
+            }
+            for art in snap.artifacts
+        ],
+        "stats": [
+            {
+                "name": stat.name,
+                "final": stat.final,
+                "base": stat.base,
+                "add": stat.add,
+            }
+            for stat in snap.stats
+        ],
+    }
+
+
+def _serialize_recommendation(ev: CharacterEvaluation | None) -> dict[str, Any] | None:
+    if ev is None:
+        return None
+    return {
+        "in_meta": ev.in_meta,
+        "meta_role": ev.meta_role,
+        "meta_tier": ev.meta_tier,
+        "build_status": ev.build_status,
+        "build_check": ev.build_check,
+        "recommended_set": ev.recommended_set,
+        "weapon_target": ev.weapon_target,
+        "valid_weapons": [
+            {
+                "name": w.name,
+                "rarity": w.rarity,
+                "rank": w.rank,
+                "refinement": w.refinement,
+                "notes": w.notes,
+            }
+            for w in ev.valid_weapons
+        ],
+        "filtered_weapons": [
+            {"name": name, "reason": reason} for name, reason in ev.filtered_weapons
+        ],
+        "target_level": ev.target_level,
+        "target_talents": {
+            "normal": ev.target_talents.normal,
+            "skill": ev.target_talents.skill,
+            "burst": ev.target_talents.burst,
+        },
+        "weapon_level_ready": ev.weapon_level_ready,
+        "guaranteed_ready": ev.guaranteed_ready,
+        "artifacts_ready": ev.artifacts_ready,
+        "readiness_score": ev.readiness_score,
+        "building": ev.building,
+        "priority": ev.priority,
+        "manual_override": ev.manual_override,
+    }
+
+
+def _serialize_characters(
+    characters: Sequence[FarmCharacter],
+    roster: Sequence[CharacterSnapshot],
+    recommendations: RecommendationPlan | None,
+) -> list[dict[str, Any]]:
+    roster_by_id: dict[int, CharacterSnapshot] = {s.hoyo_id: s for s in roster}
+    roster_by_name: dict[str, CharacterSnapshot] = {_norm(s.name): s for s in roster}
+
+    evals = recommendations.characters if recommendations is not None else ()
+    eval_by_id: dict[int, CharacterEvaluation] = {e.hoyo_id: e for e in evals}
+    eval_by_name: dict[str, CharacterEvaluation] = {_norm(e.name): e for e in evals}
+
+    seen_roster_ids: set[int] = set()
+    seen_eval_ids: set[int] = set()
+    result: list[dict[str, Any]] = []
+
+    def _entry(
+        fc: FarmCharacter | None,
+        snap: CharacterSnapshot | None,
+        ev: CharacterEvaluation | None,
+    ) -> dict[str, Any]:
+        hoyo_id = (
+            fc.hoyo_id
+            if (fc is not None and fc.hoyo_id is not None)
+            else (snap.hoyo_id if snap is not None else (ev.hoyo_id if ev is not None else None))
+        )
+        name = (
+            fc.name
+            if fc is not None
+            else (snap.name if snap is not None else (ev.name if ev is not None else ""))
+        )
+        priority = fc.priority if fc is not None else (ev.priority if ev is not None else None)
+        building = fc.building if fc is not None else (ev.building if ev is not None else False)
+        build_status = (
+            fc.build_status
+            if (fc is not None and fc.build_status is not None)
+            else (ev.build_status if ev is not None else None)
+        )
+        build_check = (
+            fc.build_check
+            if (fc is not None and fc.build_check)
+            else (ev.build_check if ev is not None else "")
+        )
+        recommended_set = (
+            fc.recommended_set
+            if (fc is not None and fc.recommended_set)
+            else (ev.recommended_set if ev is not None else "")
+        )
+        icon = (
+            fc.icon
+            if (fc is not None and fc.icon is not None)
+            else (snap.icon if snap is not None else None)
+        )
+        return {
+            "page_id": fc.page_id if fc is not None else None,
+            "hoyo_id": hoyo_id,
+            "name": name,
+            "priority": priority,
+            "building": building,
+            "build_status": build_status,
+            "build_check": build_check,
+            "recommended_set": recommended_set,
+            "icon": icon,
+            "cover": fc.cover if fc is not None else None,
+            "roster": _serialize_roster_entry(snap),
+            "recommendation": _serialize_recommendation(ev),
+        }
+
+    for fc in characters:
+        snap = (
+            roster_by_id.get(fc.hoyo_id)
+            if fc.hoyo_id is not None
+            else roster_by_name.get(_norm(fc.name))
+        )
+        if snap is None and fc.hoyo_id is not None:
+            snap = roster_by_name.get(_norm(fc.name))
+        if snap is not None:
+            seen_roster_ids.add(snap.hoyo_id)
+
+        ev = (
+            eval_by_id.get(fc.hoyo_id)
+            if fc.hoyo_id is not None
+            else eval_by_name.get(_norm(fc.name))
+        )
+        if ev is None and fc.hoyo_id is not None:
+            ev = eval_by_name.get(_norm(fc.name))
+        if ev is not None:
+            seen_eval_ids.add(ev.hoyo_id)
+
+        result.append(_entry(fc, snap, ev))
+
+    for snap in roster:
+        if snap.hoyo_id in seen_roster_ids:
+            continue
+        ev = eval_by_id.get(snap.hoyo_id) or eval_by_name.get(_norm(snap.name))
+        if ev is not None:
+            seen_eval_ids.add(ev.hoyo_id)
+        result.append(_entry(None, snap, ev))
+
+    for ev in evals:
+        if ev.hoyo_id in seen_eval_ids:
+            continue
+        result.append(_entry(None, None, ev))
+
+    return result
+
+
+def _serialize_materials(materials: Sequence[FarmMaterial]) -> list[dict[str, Any]]:
+    return [
+        {
+            "page_id": mat.page_id,
+            "item_id": mat.item_id,
+            "name": mat.name,
+            "type": mat.type,
+            "source": mat.source,
+            "region": mat.region,
+            "farm_days": list(mat.farm_days),
+            "resin_cost": mat.resin_cost,
+            "short_by": mat.short_by,
+            "back_at": mat.back_at,
+            "map_link": mat.map_link,
+            "icon": mat.icon,
+        }
+        for mat in materials
+    ]
+
+
+def build_snapshot(
+    clock: Clock,
+    now: datetime,
+    *,
+    local_tz: str,
+    notes: DailyNotes | None,
+    page: DailyPage,
+    resin_plan: ResinPlan,
+    characters: Sequence[FarmCharacter],
+    materials: Sequence[FarmMaterial],
+    teams: Sequence[FarmTeam] = (),
+    roster: Sequence[CharacterSnapshot] = (),
+    recommendations: RecommendationPlan | None = None,
+    meta: MetaData | None = None,
+    warnings: Sequence[str] = (),
+) -> dict[str, Any]:
+    """Build the JSON-serializable daily snapshot payload for M11a / ``snapshot.json``."""
+    now_utc = clock.now_utc(now)
+    chars_by_page = {c.page_id: c for c in characters}
+
+    if recommendations is not None and recommendations.teams:
+        serialized_teams = [_serialize_recommended_team(t) for t in recommendations.teams]
+    else:
+        serialized_teams = [_serialize_farm_team(t, chars_by_page) for t in teams]
+
+    return {
+        "schema_version": SNAPSHOT_SCHEMA_VERSION,
+        "generated_at": now_utc.isoformat(timespec="seconds"),
+        "server_day": page.server_day.isoformat(),
+        "title": page.title,
+        "is_server_monday": resin_plan.is_server_monday,
+        "next_reset_utc": clock.next_reset_utc(now).isoformat(timespec="seconds"),
+        "local_tz": local_tz,
+        "notes": _serialize_notes(clock, now, notes),
+        "resin_plan": _serialize_resin_plan(clock, resin_plan),
+        "meta": _serialize_meta(meta),
+        "teams": serialized_teams,
+        "characters": _serialize_characters(characters, roster, recommendations),
+        "materials": _serialize_materials(materials),
+        "warnings": [str(w) for w in warnings],
+    }

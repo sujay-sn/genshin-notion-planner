@@ -91,6 +91,12 @@ class Clock:
         """The next daily reset strictly after ``now``, in the local display zone."""
         return self.to_local(self.next_reset_utc(now))
 
+    def seconds_until_reset(self, now: datetime | None = None) -> int:
+        """Whole seconds from ``now`` until the next daily reset (never negative)."""
+        instant = self._now(now)
+        delta = self.next_reset_utc(instant) - self.now_utc(instant)
+        return max(int(delta.total_seconds()), 0)
+
     def to_local(self, dt: datetime) -> datetime:
         """Convert an aware datetime to the local display zone."""
         _require_aware(dt, "dt")

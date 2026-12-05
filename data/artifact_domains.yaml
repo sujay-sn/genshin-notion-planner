@@ -1,0 +1,75 @@
+# Verified pre-mid-2026 5-star artifact domains (DESIGN.md section 4.3).
+#
+# Maps each 5-star artifact set name to its farming domain and region for M10
+# shared artifact domain budgeting. Strongbox/boss-only sets (Gladiator's
+# Finale, Wanderer's Troupe) are intentionally omitted so 2pc+2pc builds resolve
+# to the domain-farmable set.
+
+domains:
+  # Mondstadt
+  - domain: Midsummer Courtyard
+    region: Mondstadt
+    sets: [Thundering Fury, Thundersoother]
+  - domain: Valley of Remembrance
+    region: Mondstadt
+    sets: [Viridescent Venerer, Maiden Beloved]
+  - domain: Peak of Vindagnyr
+    region: Mondstadt
+    sets: [Blizzard Strayer, Heart of Depth]
+
+  # Liyue
+  - domain: Clear Pool and Mountain Cavern
+    region: Liyue
+    sets: [Bloodstained Chivalry, Noblesse Oblige]
+  - domain: Domain of Guyun
+    region: Liyue
+    sets: [Archaic Petra, Retracing Bolide]
+  - domain: Hidden Palace of Zhou Formula
+    region: Liyue
+    sets: [Crimson Witch of Flames, Lavawalker]
+  - domain: Ridge Watch
+    region: Liyue
+    sets: [Tenacity of the Millelith, Pale Flame]
+  - domain: The Lost Valley
+    region: Liyue
+    sets: [Vermillion Hereafter, Echoes of an Offering]
+
+  # Inazuma
+  - domain: Momiji-Dyed Court
+    region: Inazuma
+    sets: [Emblem of Severed Fate, "Shimenawa's Reminiscence"]
+  - domain: Slumbering Court
+    region: Inazuma
+    sets: [Husk of Opulent Dreams, Ocean-Hued Clam]
+
+  # Sumeru
+  - domain: Spire of Solitary Enlightenment
+    region: Sumeru
+    sets: [Deepwood Memories, Gilded Dreams]
+  - domain: City of Gold
+    region: Sumeru
+    sets: [Desert Pavilion Chronicle, Flower of Paradise Lost]
+  - domain: Molten Iron Fortress
+    region: Sumeru
+    sets: ["Nymph's Dream", "Vourukasha's Glow"]
+
+  # Fontaine
+  - domain: Denouement of Sin
+    region: Fontaine
+    sets: [Marechaussee Hunter, Golden Troupe]
+  - domain: Waterfall Wen
+    region: Fontaine
+    sets: [Song of Days Past, Nighttime Whispers in the Echoing Woods]
+  - domain: Faded Theater
+    region: Fontaine
+    sets: [Fragment of Harmonic Whimsy, Unfinished Reverie]
+
+  # Natlan
+  - domain: Sanctum of Rainbow Spirits
+    region: Natlan
+    sets: [Scroll of the Hero of Cinder City, Obsidian Codex]
+  - domain: Derelict Masonry Dock
+    region: Natlan
+    sets: ["Long Night's Oath", Finale of the Deep Galleries]
+
+  # TODO(ask): Nod-Krai and Snezhnaya artifact domains (post-mid-2026 regions not guessed).

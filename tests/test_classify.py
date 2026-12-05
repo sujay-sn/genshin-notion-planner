@@ -12,14 +12,17 @@ from gplanner.hoyolab.map import parse_map_data
 from gplanner.models import UNCLASSIFIED, BatchMaterialSource, MaterialCost
 from gplanner.planner.classify import (
     DAYS,
+    ArtifactDomainMap,
     DataFileError,
     DomainSchedule,
     Overrides,
     classify,
     classify_all,
+    load_artifact_domains,
     load_domain_schedule,
     load_overrides,
     map_hint,
+    parse_artifact_domains,
     parse_domain_schedule,
     parse_overrides,
 )
@@ -317,3 +320,89 @@ def test_classify_uses_batch_sources_and_ambr_for_newer_regions() -> None:
         batch_sources={202: BatchMaterialSource(202, "MT_SPECIAL")},
     )
     assert (mora.type, mora.source) == ("Mora", "Ley Line")
+
+
+# Artifact domains (M10)
+
+
+def test_repo_artifact_domains_load_and_resolve_meta_fixture_sets() -> None:
+    domains = load_artifact_domains(ROOT / "data" / "artifact_domains.yaml")
+    assert isinstance(domains, ArtifactDomainMap)
+    assert len(domains.domains) >= 18
+
+    # Normalization: case and whitespace insensitive, empty returns None.
+    emblem = domains.find("  emblem of  severed fate ")
+    assert emblem is not None
+    assert (emblem.domain, emblem.region) == ("Momiji-Dyed Court", "Inazuma")
+    assert domains.find("") is None
+    assert domains.find("   ") is None
+    assert domains.find("Unknown Future Set") is None
+
+    # Boss/strongbox-only sets are intentionally omitted so 2pc+2pc combos resolve cleanly.
+    assert domains.find("Wanderer's Troupe") is None
+    assert domains.find("Gladiator's Finale") is None
+
+    # Every non-strongbox set in tests/fixtures/meta/meta_valid.json resolves to its domain.
+    meta_path = Path(__file__).parent / "fixtures" / "meta" / "meta_valid.json"
+    meta_raw = json.loads(meta_path.read_text(encoding="utf-8"))
+    strongbox_only = {"Wanderer's Troupe", "Gladiator's Finale"}
+    resolved_domains: dict[str, str] = {}
+    for char in meta_raw["characters"]:
+        for rec in char["recommended_sets"]:
+            for piece in rec["pieces"]:
+                set_name = piece["set_name"]
+                match = domains.find(set_name)
+                if set_name in strongbox_only:
+                    assert match is None
+                else:
+                    assert match is not None, f"unmapped meta fixture set: {set_name}"
+                    resolved_domains[set_name] = match.domain
+
+    assert resolved_domains == {
+        "Deepwood Memories": "Spire of Solitary Enlightenment",
+        "Gilded Dreams": "Spire of Solitary Enlightenment",
+        "Golden Troupe": "Denouement of Sin",
+        "Emblem of Severed Fate": "Momiji-Dyed Court",
+        "Flower of Paradise Lost": "City of Gold",
+        "Marechaussee Hunter": "Denouement of Sin",
+    }
+
+
+@pytest.mark.parametrize(
+    ("raw", "message"),
+    [
+        ({"domains": "bad"}, "domains must be a list"),
+        ({"domains": ["bad"]}, "expected a mapping"),
+        ({"domains": [{"sets": ["A"]}]}, "domain"),
+        ({"domains": [{"domain": "D", "region": 123, "sets": ["A"]}]}, "region"),
+        ({"domains": [{"domain": "D", "sets": []}]}, "sets"),
+        ({"domains": [{"domain": "D", "sets": ["A", ""]}]}, "sets"),
+        (
+            {
+                "domains": [
+                    {"domain": "D1", "sets": ["Deepwood Memories"]},
+                    {"domain": "D2", "sets": ["deepwood  memories"]},
+                ]
+            },
+            "also in",
+        ),
+        (
+            {"domains": [{"domain": "D1", "sets": ["Golden Troupe", "golden troupe"]}]},
+            "also in",
+        ),
+    ],
+)
+def test_artifact_domain_errors_name_the_entry(raw: dict, message: str) -> None:
+    with pytest.raises(DataFileError, match=message):
+        parse_artifact_domains(raw)
+
+
+def test_load_artifact_domains_missing_or_invalid_yaml_raises(tmp_path: Path) -> None:
+    missing = tmp_path / "artifact_domains.yaml"
+    with pytest.raises(DataFileError, match="artifact_domains.yaml"):
+        load_artifact_domains(missing)
+
+    bad = tmp_path / "artifact_domains.yaml"
+    bad.write_text("domains: [unclosed", encoding="utf-8")
+    with pytest.raises(DataFileError, match="artifact_domains.yaml"):
+        load_artifact_domains(bad)
