@@ -137,6 +137,7 @@ def workspace(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, Any]
     FakeAmbrApi.calls = []
     FakeAmbrApi.fail = False
     monkeypatch.setattr(cli.ambr_client, "default_cache_dir", lambda: tmp_path / "ambr")
+    monkeypatch.setattr(cli.meta_client, "default_cache_dir", lambda: tmp_path / "meta")
     monkeypatch.setattr(
         cli.HoyolabClient, "from_settings", classmethod(lambda cls, s: FakeHoyolab(state["roster"]))
     )
@@ -157,8 +158,9 @@ def test_init_then_sync_then_sync_again_writes_nothing_the_second_time(
 ) -> None:
     fake: FakeNotion = workspace["fake"]
     assert cli.main(["init-notion"]) == cli.EXIT_OK
-    assert "All four databases match the expected schema." in capsys.readouterr().out
+    assert "All five databases match the expected schema." in capsys.readouterr().out
     assert "NOTION_DS_CHARACTERS" in workspace["env"]
+    assert "NOTION_DS_TEAMS" in workspace["env"]
 
     assert cli.main(["sync-roster"]) == cli.EXIT_OK
     assert "Characters: 1 created, 0 updated, 0 unchanged." in capsys.readouterr().out
@@ -243,7 +245,8 @@ def test_init_notion_dry_run_writes_nothing(
 ) -> None:
     assert cli.main(["init-notion", "--dry-run"]) == cli.EXIT_OK
     out = capsys.readouterr().out
-    assert "Would create Characters with 21 properties" in out
+    assert "Would create Characters with 28 properties" in out
+    assert "Would create Teams with 9 properties" in out
     assert "Dry run: nothing was written." in out
     assert workspace["fake"].calls == []
     assert "NOTION_DS_CHARACTERS" not in workspace["env"]
@@ -706,8 +709,15 @@ def test_run_does_every_step_then_writes_nothing(
     assert out.startswith(
         "== run at 2026-11-26T14:00-05:00 (2026-11-26T19:00+00:00), server day Thu 26 Nov\n"
     )
-    for section in ("-- refresh-map", "-- sync-roster", "-- sync-needs", "-- daily"):
+    for section in (
+        "-- refresh-map",
+        "-- sync-roster",
+        "-- recommend",
+        "-- sync-needs",
+        "-- daily",
+    ):
         assert section in out
+    assert "Skipped: no meta data configured." in out
     assert "Daily page Thu 26 Nov: created." in out
     assert out.rstrip().endswith("== run finished.")
     assert len(daily_creates(fake)) == 1
@@ -974,3 +984,262 @@ def test_sync_meta_invalid_config_exits_failed(
     meta_workspace["env"]["META_URL"] = "ftp://invalid.example/meta.json"
     assert cli.main(["sync-meta"]) == cli.EXIT_FAILED
     assert "error: META_URL" in capsys.readouterr().err
+
+
+# recommend & pipeline integration
+
+
+def _recommend_roster() -> RosterResult:
+    return RosterResult(
+        (
+            snapshot(
+                hoyo_id=10000073,
+                name="Nahida",
+                element="Dendro",
+                weapon_type="Catalyst",
+                rarity=5,
+                level=80,
+                ascension=5,
+                constellation=0,
+                talents=Talents(1, 6, 6),
+                weapon=WeaponSnapshot(14511, "A Thousand Floating Dreams", 5, 80, 5, 1),
+                icon="https://example.invalid/nahida.png",
+            ),
+            snapshot(
+                hoyo_id=10000025,
+                name="Xingqiu",
+                element="Hydro",
+                weapon_type="Sword",
+                rarity=4,
+                level=80,
+                ascension=5,
+                constellation=6,
+                talents=Talents(1, 6, 6),
+                weapon=WeaponSnapshot(11403, "Sacrificial Sword", 4, 80, 5, 5),
+            ),
+            snapshot(
+                hoyo_id=10000089,
+                name="Furina",
+                element="Hydro",
+                weapon_type="Sword",
+                rarity=5,
+                level=80,
+                ascension=5,
+                constellation=0,
+                talents=Talents(1, 6, 6),
+                weapon=WeaponSnapshot(11426, "Fleuve Cendre Ferryman", 4, 80, 5, 5),
+            ),
+            snapshot(
+                hoyo_id=10000065,
+                name="Kuki Shinobu",
+                element="Electro",
+                weapon_type="Sword",
+                rarity=4,
+                level=80,
+                ascension=5,
+                constellation=2,
+                talents=Talents(1, 6, 1),
+                weapon=WeaponSnapshot(11407, "Iron Sting", 4, 80, 5, 1),
+            ),
+        )
+    )
+
+
+def _page_prop(page: dict[str, Any], prop: str) -> Any:
+    from gplanner.notion.props import decode
+
+    return decode(page["properties"][prop])
+
+
+def test_recommend_dry_run_then_apply_and_idempotent_repeat(
+    workspace: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    workspace["roster"] = _recommend_roster()
+    assert cli.main(["init-notion"]) == cli.EXIT_OK
+    assert cli.main(["sync-roster"]) == cli.EXIT_OK
+    fake: FakeNotion = workspace["fake"]
+    writes_before = len(fake.writes())
+    capsys.readouterr()
+
+    assert cli.main(["recommend", "--dry-run", "--file", str(META_FIXTURE)]) == cli.EXIT_OK
+    out, err = capsys.readouterr()
+    assert "Meta: version 5.3-2026w49 (game 5.3, file)." in out
+    assert "Teams: 1 to create, 0 to update, 0 unchanged." in out
+    assert "Active teams: Nahida Double Hydro Hyperbloom." in out
+    assert "Characters (auto-pilot): 4 to update, 0 unchanged." in out
+    assert "Dry run: nothing was written to Notion." in out
+    assert err == ""
+    assert len(fake.writes()) == writes_before
+    assert not cli.meta_client.default_cache_dir().exists()
+
+    assert cli.main(["recommend", "--file", str(META_FIXTURE)]) == cli.EXIT_OK
+    out, err = capsys.readouterr()
+    assert "Teams: 1 created, 0 updated, 0 unchanged." in out
+    assert "Characters (auto-pilot): 4 updated, 0 unchanged." in out
+    assert err == ""
+
+    team_pages = [
+        p
+        for p in fake.pages_by_id.values()
+        if p["data_source_id"] == workspace["env"]["NOTION_DS_TEAMS"]
+    ]
+    assert len(team_pages) == 1
+    assert _page_prop(team_pages[0], "Team key") == "nahida-hyperbloom"
+    assert _page_prop(team_pages[0], "Active") is True
+    assert len(_page_prop(team_pages[0], "Members")) == 4
+
+    char_pages = [
+        p
+        for p in fake.pages_by_id.values()
+        if p["data_source_id"] == workspace["env"]["NOTION_DS_CHARACTERS"]
+    ]
+    nahida = next(p for p in char_pages if _page_prop(p, "HoYo ID") == 10000073)
+    assert _page_prop(nahida, "Building") is True
+    assert _page_prop(nahida, "Target level") == 90
+    assert _page_prop(nahida, "Target Skill") == 9
+    assert _page_prop(nahida, "Build status") == "Building"
+
+    writes_after = len(fake.writes())
+    assert cli.main(["recommend", "--file", str(META_FIXTURE)]) == cli.EXIT_OK
+    out, _ = capsys.readouterr()
+    assert "Teams: 0 created, 0 updated, 1 unchanged." in out
+    assert "Characters (auto-pilot): 0 updated, 4 unchanged." in out
+    assert len(fake.writes()) == writes_after
+
+
+def test_recommend_respects_manual_override_on_characters_and_teams(
+    workspace: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    workspace["roster"] = _recommend_roster()
+    assert cli.main(["init-notion"]) == cli.EXIT_OK
+    assert cli.main(["sync-roster"]) == cli.EXIT_OK
+    assert cli.main(["recommend", "--file", str(META_FIXTURE)]) == cli.EXIT_OK
+
+    fake: FakeNotion = workspace["fake"]
+    nahida = next(
+        p
+        for p in fake.pages_by_id.values()
+        if p["data_source_id"] == workspace["env"]["NOTION_DS_CHARACTERS"]
+        and _page_prop(p, "HoYo ID") == 10000073
+    )
+    fake.set_property(nahida["id"], "Manual override", {"checkbox": True})
+    fake.set_property(nahida["id"], "Building", {"checkbox": False})
+    fake.set_property(nahida["id"], "Target level", {"number": 80})
+
+    team_page = next(
+        p
+        for p in fake.pages_by_id.values()
+        if p["data_source_id"] == workspace["env"]["NOTION_DS_TEAMS"]
+    )
+    fake.set_property(team_page["id"], "Manual override", {"checkbox": True})
+    fake.set_property(team_page["id"], "Active", {"checkbox": False})
+    capsys.readouterr()
+
+    assert cli.main(["recommend", "--file", str(META_FIXTURE)]) == cli.EXIT_OK
+    out = capsys.readouterr().out
+    assert "Active teams: none." in out
+
+    assert _page_prop(nahida, "Manual override") is True
+    assert _page_prop(nahida, "Building") is False
+    assert _page_prop(nahida, "Target level") == 80
+    assert _page_prop(team_page, "Manual override") is True
+    assert _page_prop(team_page, "Active") is False
+
+
+def test_recommend_without_meta_exits_failed(
+    workspace: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert cli.main(["init-notion"]) == cli.EXIT_OK
+    capsys.readouterr()
+    assert cli.main(["recommend"]) == cli.EXIT_FAILED
+    out, err = capsys.readouterr()
+    assert "Meta: no data." in out
+    assert "warning: Meta: neither META_FILE nor META_URL is configured." in err
+
+
+def test_run_pipeline_feeds_recommend_targets_into_sync_needs(
+    run_workspace: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake: FakeNotion = run_workspace["fake"]
+    # Clear pre-marked Building on Fixture A and swap to the 4-character meta roster.
+    fake.set_property(run_workspace["character_page"], "Building", {"checkbox": False})
+    run_workspace["run"]["roster"] = _recommend_roster()
+    run_workspace["env"]["META_FILE"] = str(META_FIXTURE)
+    capsys.readouterr()
+
+    assert cli.main(["run", "--no-log"]) == cli.EXIT_OK
+    out, _ = capsys.readouterr()
+    order = [
+        out.index("-- refresh-map"),
+        out.index("-- sync-roster"),
+        out.index("-- recommend"),
+        out.index("-- sync-needs"),
+        out.index("-- daily"),
+    ]
+    assert order == sorted(order)
+    assert "Active teams: Nahida Double Hydro Hyperbloom." in out
+    assert "Calculator: 4 building, 4 asked" in out
+    assert "Daily page Thu 26 Nov: created." in out
+
+
+def test_run_with_old_meta_cache_forwards_warning_to_daily_and_exits_ok(
+    run_workspace: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(meta_client, "MetaApi", FakeMetaApi)
+    FakeMetaApi.calls = []
+    FakeMetaApi.fail = None
+    FakeMetaApi.payload = None
+
+    run_workspace["run"]["roster"] = _recommend_roster()
+    run_workspace["env"]["META_URL"] = "https://meta.example.invalid/meta.json"
+    assert cli.main(["sync-meta"]) == cli.EXIT_OK
+
+    FakeMetaApi.fail = MetaError("HTTP 503")
+    capsys.readouterr()
+    assert cli.main(["run", "--no-log"]) == cli.EXIT_OK
+    out, err = capsys.readouterr()
+    assert "Meta: version 5.3-2026w49 (game 5.3, old cache)." in out
+    assert "warning: Meta: HTTP 503" in err
+    assert "== run finished." in out
+
+    (create,) = daily_creates(run_workspace["fake"])
+    text = page_text(create)
+    assert any("Meta: HTTP 503" in line for line in text)
+    assert any("older cache" in line for line in text)
+
+
+def test_run_with_failing_configured_meta_records_failure_and_continues(
+    run_workspace: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(meta_client, "MetaApi", FakeMetaApi)
+    FakeMetaApi.calls = []
+    FakeMetaApi.fail = MetaError("HTTP 503")
+    FakeMetaApi.payload = None
+    run_workspace["env"]["META_URL"] = "https://meta.example.invalid/meta.json"
+    capsys.readouterr()
+
+    assert cli.main(["run", "--no-log"]) == cli.EXIT_FAILED
+    out = capsys.readouterr().out
+    assert "-- recommend\nFailed:" in out
+    assert "Daily page Thu 26 Nov: created." in out
+    (create,) = daily_creates(run_workspace["fake"])
+    assert any("Recommendations not synced:" in line for line in page_text(create))
+
+
+def test_run_with_broken_teams_schema_stops_before_daily(
+    run_workspace: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake: FakeNotion = run_workspace["fake"]
+    props = fake.sources[run_workspace["env"]["NOTION_DS_TEAMS"]]["properties"]
+    props["TeamKeyRenamed"] = props.pop("Team key")
+    capsys.readouterr()
+
+    assert cli.main(["run", "--no-log"]) == cli.EXIT_FAILED
+    out, err = capsys.readouterr()
+    assert "Team key" in err
+    assert "== run failed: the daily page was not written." in out
+    assert daily_creates(fake) == []

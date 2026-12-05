@@ -1,4 +1,4 @@
-"""The four Notion databases (DESIGN.md section 6.1), init-notion and --check.
+"""The five Notion databases (DESIGN.md section 6.1), init-notion and --check.
 
 Every property is owned by the script, by you, or by Notion (formulas and
 rollups). ``script_owned`` lists the only properties the script ever writes
@@ -101,14 +101,23 @@ CHARACTERS = DatabaseSpec(
         "Weapon": _text(),
         "Equipped set": _text(),
         "Last synced": _date(),
-        # Yours
+        # Script-owned (M9)
+        "Build check": _text(),
+        "Meta role": _select("On-Field DPS", "Sub-DPS", "Support", "Sustain"),
+        "Meta tier": _select("S+", "S", "A", "B", "C"),
+        "Build status": _select("Ready", "Needs Artifacts", "Building", "Queued"),
+        "Recommended set": _text(),
+        "Weapon target": _text(),
+        # Auto-pilot (you when Manual override is ticked)
         "Building": _checkbox(),
         "Priority": _number(),
-        "Ascended at cap": _checkbox(),
         "Target level": _number(),
         "Target Normal": _number(),
         "Target Skill": _number(),
         "Target Burst": _number(),
+        # Yours
+        "Manual override": _checkbox(),
+        "Ascended at cap": _checkbox(),
     },
     script_owned=frozenset(
         {
@@ -126,9 +135,27 @@ CHARACTERS = DatabaseSpec(
             "Weapon",
             "Equipped set",
             "Last synced",
+            "Build check",
+            "Meta role",
+            "Meta tier",
+            "Build status",
+            "Recommended set",
+            "Weapon target",
         }
     ),
 )
+
+CHARACTERS_AUTOPILOT: frozenset[str] = frozenset(
+    {
+        "Building",
+        "Priority",
+        "Target level",
+        "Target Normal",
+        "Target Skill",
+        "Target Burst",
+    }
+)
+CHARACTERS_USER_OWNED: frozenset[str] = frozenset({"Manual override", "Ascended at cap"})
 
 MATERIALS = DatabaseSpec(
     title="Materials",
@@ -212,8 +239,33 @@ DAILY = DatabaseSpec(
     ),
 )
 
-# Creation order matters: Needs relates to Characters and Materials.
-DATABASES: tuple[DatabaseSpec, ...] = (CHARACTERS, MATERIALS, NEEDS, DAILY)
+TEAMS = DatabaseSpec(
+    title="Teams",
+    settings_attr="notion_ds_teams",
+    env_key="NOTION_DS_TEAMS",
+    properties={
+        # Script-owned
+        "Name": _title(),
+        "Team key": _text(),
+        "Archetype": _select(),
+        "Meta rank / Usage %": _number(),
+        "Readiness %": _number(),
+        "Notes": _text(),
+        # Auto-pilot (you when Manual override is ticked)
+        "Active": _checkbox(),
+        # Yours
+        "Manual override": _checkbox(),
+    },
+    script_owned=frozenset(
+        {"Name", "Team key", "Archetype", "Meta rank / Usage %", "Members", "Readiness %", "Notes"}
+    ),
+    linked={"Members": "relation"},
+)
+
+TEAMS_AUTOPILOT: frozenset[str] = frozenset({"Active"})
+
+# Creation order matters: Needs relates to Characters and Materials; Teams relates to Characters.
+DATABASES: tuple[DatabaseSpec, ...] = (CHARACTERS, MATERIALS, NEEDS, DAILY, TEAMS)
 
 NEEDS_RELATION = "Needs"
 
@@ -242,6 +294,14 @@ def _create_properties(spec: DatabaseSpec, ids: Mapping[str, str | None]) -> dic
                 "data_source_id": ids[MATERIALS.env_key],
                 "type": "dual_property",
                 "dual_property": {"synced_property_name": NEEDS_RELATION},
+            }
+        }
+    if spec is TEAMS:
+        properties["Members"] = {
+            "relation": {
+                "data_source_id": ids[CHARACTERS.env_key],
+                "type": "single_property",
+                "single_property": {},
             }
         }
     return properties
@@ -300,7 +360,7 @@ async def init_workspace(
     *,
     dry_run: bool = False,
 ) -> list[str]:
-    """Create whatever is missing of the four databases. Returns what it did."""
+    """Create whatever is missing of the five databases. Returns what it did."""
     if not settings.notion_parent_page_id:
         raise ConfigError("Missing in .env: NOTION_PARENT_PAGE_ID")
     ids = configured_ids(settings)

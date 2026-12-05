@@ -21,7 +21,7 @@ from gplanner.hoyolab import map as hoyomap
 from gplanner.hoyolab.client import HoyolabAuthError, HoyolabClient, HoyolabError
 from gplanner.hoyolab.map import MapApi, MapError, MapResult, load_map
 from gplanner.meta import client as meta_client
-from gplanner.meta.client import MetaResult, load_meta_from_settings
+from gplanner.meta.client import MetaError, MetaResult, load_meta_from_settings
 from gplanner.models import (
     BatchCostResult,
     BatchMaterialSource,
@@ -54,12 +54,23 @@ from gplanner.notion.needs import (
     read_build_targets,
 )
 from gplanner.notion.props import page_values
+from gplanner.notion.recommend import (
+    CharacterRecommendPlan,
+    TeamsPlan,
+    apply_recommendations,
+    fetch_teams,
+    plan_character_recommendations,
+    plan_teams,
+    read_character_overrides,
+    read_team_overrides,
+)
 from gplanner.notion.repo import RosterPlan, apply_plan, fetch_pages, plan_roster
 from gplanner.notion.schema import (
     CHARACTERS,
     DAILY,
     MATERIALS,
     NEEDS,
+    TEAMS,
     check_workspace,
     init_workspace,
     require_schema,
@@ -68,6 +79,8 @@ from gplanner.planner import classify
 from gplanner.planner.build_card import build_character_card
 from gplanner.planner.daily import CHECKLIST_HEADING, FARM_HEADING, DailyPage, build_daily
 from gplanner.planner.needs import cost_request
+from gplanner.planner.recommend import RecommendationPlan
+from gplanner.planner.recommend import recommend as build_recommendations
 
 EXIT_OK = 0
 EXIT_FAILED = 1
@@ -278,7 +291,7 @@ def cmd_init_notion(args: argparse.Namespace) -> int:
     if args.dry_run:
         print("Dry run: nothing was written.")
     else:
-        print("All four databases match the expected schema.")
+        print("All five databases match the expected schema.")
     return EXIT_OK
 
 
@@ -823,6 +836,138 @@ def cmd_sync_meta(args: argparse.Namespace) -> int:
     return EXIT_OK if has_data else EXIT_FAILED
 
 
+# recommend
+
+
+@dataclass
+class RecommendRun:
+    meta: MetaResult
+    plan: RecommendationPlan | None = None
+    characters: CharacterRecommendPlan = field(default_factory=CharacterRecommendPlan)
+    teams: TeamsPlan = field(default_factory=TeamsPlan)
+    warnings: list[str] = field(default_factory=list)
+
+
+async def _recommend(
+    settings: Settings,
+    *,
+    dry_run: bool,
+    file_override: Path | None = None,
+    roster_characters: Sequence[CharacterSnapshot] | None = None,
+) -> RecommendRun:
+    notion = make_client(settings)
+    try:
+        characters_ds = await require_schema(notion, CHARACTERS, settings.notion_ds_characters)
+        teams_ds = await require_schema(notion, TEAMS, settings.notion_ds_teams)
+
+        meta_result = await load_meta_from_settings(
+            settings, meta_client.default_cache_dir(), file_override=file_override, dry_run=dry_run
+        )
+        if meta_result.data is None:
+            return RecommendRun(meta=meta_result, warnings=list(meta_result.warnings))
+
+        roster_warnings: tuple[str, ...] = ()
+        if roster_characters is None:
+            roster = await HoyolabClient.from_settings(settings).fetch_roster()
+            roster_characters = roster.characters
+            roster_warnings = roster.warnings
+
+        async with AmbrApi() as fetch:
+            ambr_result = await load_ambr(fetch, ambr_client.default_cache_dir())
+
+        character_pages = await fetch_pages(notion, characters_ds)
+        team_pages = await fetch_teams(notion, teams_ds)
+        char_pages_by_id, manual_overrides, char_override_warnings = read_character_overrides(
+            character_pages
+        )
+        _, forced_active, forced_inactive, team_override_warnings = read_team_overrides(team_pages)
+
+        rec_plan = build_recommendations(
+            roster_characters,
+            meta_result.data,
+            ambr_data=ambr_result.data,
+            manual_overrides=manual_overrides,
+            forced_active_team_keys=forced_active,
+            forced_inactive_team_keys=forced_inactive,
+        )
+
+        synced_at = Clock(settings).now_utc().isoformat(timespec="seconds")
+        char_plan = plan_character_recommendations(rec_plan.characters, character_pages, synced_at)
+        teams_plan = plan_teams(rec_plan.teams, team_pages, char_pages_by_id)
+
+        if not dry_run:
+            await apply_recommendations(notion, teams_ds, char_plan, teams_plan, sleep=pace_writes)
+
+        warnings = [
+            *meta_result.warnings,
+            *ambr_result.warnings,
+            *roster_warnings,
+            *char_override_warnings,
+            *team_override_warnings,
+            *rec_plan.warnings,
+            *char_plan.warnings,
+            *teams_plan.warnings,
+        ]
+        return RecommendRun(
+            meta=meta_result,
+            plan=rec_plan,
+            characters=char_plan,
+            teams=teams_plan,
+            warnings=warnings,
+        )
+    finally:
+        await notion.aclose()
+
+
+def format_recommend_run(run: RecommendRun, *, dry_run: bool) -> str:
+    lines = [_meta_line(run.meta)]
+    if run.plan is None:
+        return lines[0]
+
+    create_verb = "to create" if dry_run else "created"
+    update_verb = "to update" if dry_run else "updated"
+
+    for write in run.teams.creates:
+        lines.append(f"+ team {write.name}")
+    for write in run.teams.updates:
+        lines.append(f"~ team {write.name}: {_changes(write.changes)}")
+    t = run.teams
+    lines.append(
+        f"Teams: {len(t.creates)} {create_verb}, {len(t.updates)} {update_verb}, "
+        f"{t.unchanged} unchanged."
+    )
+
+    active_names = [team.name for team in run.plan.teams if team.active]
+    active_text = ", ".join(active_names) if active_names else "none"
+    if run.plan.expanded_to_three:
+        active_text += " (expanded to 3)"
+    lines.append(f"Active teams: {active_text}.")
+
+    c = run.characters
+    lines.append(
+        f"Characters (auto-pilot): {len(c.updates)} {update_verb}, {c.unchanged} unchanged."
+    )
+    return "\n".join(lines)
+
+
+def cmd_recommend(args: argparse.Namespace) -> int:
+    try:
+        settings = Settings.load()
+        run = asyncio.run(_recommend(settings, dry_run=args.dry_run, file_override=args.file))
+    except (ConfigError, HoyolabError, NotionError, MetaError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_FAILED
+
+    print(format_recommend_run(run, dry_run=args.dry_run))
+    if args.dry_run:
+        print("Dry run: nothing was written to Notion.")
+    if run.plan is not None:
+        for note in run.plan.notes:
+            print(f"note: {note}")
+    _report(run.warnings, "warning")
+    return EXIT_OK if run.meta.data is not None else EXIT_FAILED
+
+
 # run
 
 
@@ -877,13 +1022,15 @@ def _section(name: str) -> None:
 
 
 async def _run(settings: Settings, *, dry_run: bool) -> RunResult:
-    """refresh-map, sync-roster, sync-needs, then daily (DESIGN.md sections 8 and 11).
+    """refresh-map, sync-roster, recommend, sync-needs, then daily (DESIGN.md sections 8 and 11).
 
     A failed step is reported and the run goes on, so the daily page still
     gets written with a warning saying what's missing. Expired cookies skip
-    roster and needs. A broken Notion schema stops everything.
+    roster, recommend, and needs. A broken Notion schema stops everything.
     """
     result = RunResult()
+    roster_run: RosterRun | None = None
+    meta_warnings: list[str] = []
 
     _section("refresh-map")
     try:
@@ -914,6 +1061,44 @@ async def _run(settings: Settings, *, dry_run: bool) -> RunResult:
             print(f"note: {note}")
         _report(roster_run.warnings, "warning")
 
+    _section("recommend")
+    if result.cookies_expired:
+        print("Skipped: the cookies were rejected.")
+    elif roster_run is None:
+        print("Skipped: roster unavailable.")
+    else:
+        try:
+            rec_run = await _recommend(
+                settings,
+                dry_run=dry_run,
+                roster_characters=roster_run.roster.characters,
+            )
+        except NotionSchemaError:
+            raise
+        except (ConfigError, NotionError, MetaError) as exc:
+            result.failures.append(f"Recommendations not synced: {exc}")
+            print(f"Failed: {exc}")
+        else:
+            if rec_run.meta.data is None:
+                if settings.meta_file is None and settings.meta_url is None:
+                    print("Skipped: no meta data configured.")
+                else:
+                    detail = (
+                        "; ".join(rec_run.meta.warnings)
+                        if rec_run.meta.warnings
+                        else "no meta data available"
+                    )
+                    result.failures.append(f"Recommendations not synced: {detail}")
+                    print(f"Failed: {detail}")
+            else:
+                print(format_recommend_run(rec_run, dry_run=dry_run))
+                if rec_run.plan is not None:
+                    for note in rec_run.plan.notes:
+                        print(f"note: {note}")
+                _report(rec_run.warnings, "warning")
+                if rec_run.meta.source == "old cache" or rec_run.meta.warnings:
+                    meta_warnings.extend(rec_run.meta.warnings)
+
     _section("sync-needs")
     if result.cookies_expired:
         print("Skipped: the cookies were rejected.")
@@ -939,7 +1124,7 @@ async def _run(settings: Settings, *, dry_run: bool) -> RunResult:
     result.daily = await _daily(
         settings,
         dry_run=dry_run,
-        run_warnings=result.failures,
+        run_warnings=[*result.failures, *meta_warnings],
         cookies_expired=result.cookies_expired,
     )
     result.cookies_expired = result.cookies_expired or result.daily.cookies_expired
@@ -981,7 +1166,7 @@ def build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
 
     init = commands.add_parser(
-        "init-notion", help="Create the four Notion databases under NOTION_PARENT_PAGE_ID."
+        "init-notion", help="Create the five Notion databases under NOTION_PARENT_PAGE_ID."
     )
     mode = init.add_mutually_exclusive_group()
     mode.add_argument(
@@ -1058,9 +1243,27 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sync_meta.set_defaults(func=cmd_sync_meta)
 
+    recommend_cmd = commands.add_parser(
+        "recommend",
+        help="Match weekly meta.json against your roster and sync Teams & auto-pilot targets.",
+    )
+    recommend_cmd.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Compute recommendations and diff against Notion without writing.",
+    )
+    recommend_cmd.add_argument(
+        "--file",
+        type=Path,
+        help="Read meta.json from a local file instead of META_FILE / META_URL.",
+    )
+    recommend_cmd.set_defaults(func=cmd_recommend)
+
     run = commands.add_parser(
         "run",
-        help="refresh-map, sync-roster, sync-needs, then daily. What the scheduler calls.",
+        help=(
+            "refresh-map, sync-roster, recommend, sync-needs, then daily. What the scheduler calls."
+        ),
     )
     run.add_argument(
         "--dry-run",

@@ -15,6 +15,7 @@ def test_defaults_match_env_example() -> None:
     assert s.reset_hour == 4
     assert s.specialty_respawn_hours == 48
     assert s.notion_token is None
+    assert s.notion_ds_teams is None
     assert s.meta_url is None
     assert s.meta_token is None
     assert s.meta_file is None
@@ -101,10 +102,28 @@ def test_invalid_meta_url_raises(bad_url: str) -> None:
 
 
 def test_notion_parent_page_and_data_sources_are_read() -> None:
-    s = Settings.load({"NOTION_PARENT_PAGE_ID": "page-id", "NOTION_DS_CHARACTERS": "ds-chars"})
+    s = Settings.load(
+        {
+            "NOTION_PARENT_PAGE_ID": "page-id",
+            "NOTION_DS_CHARACTERS": "ds-chars",
+            "NOTION_DS_TEAMS": "ds-teams",
+        }
+    )
     assert s.notion_parent_page_id == "page-id"
     assert s.notion_ds_characters == "ds-chars"
     assert s.notion_ds_materials is None
+    assert s.notion_ds_teams == "ds-teams"
+
+
+def test_env_example_includes_notion_ds_teams_after_daily() -> None:
+    env_example = project_root() / ".env.example"
+    keys = [
+        line.split("=", 1)[0]
+        for line in env_example.read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.lstrip().startswith("#") and "=" in line
+    ]
+    assert "NOTION_DS_TEAMS" in keys
+    assert keys.index("NOTION_DS_TEAMS") == keys.index("NOTION_DS_DAILY") + 1
 
 
 def test_save_env_values_sets_keys_and_keeps_other_lines(tmp_path: Path) -> None:
