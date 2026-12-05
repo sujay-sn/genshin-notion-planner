@@ -52,6 +52,7 @@ WEEKLY_BOSS_DROP = "Weekly boss drop"
 MAX_FARM_ITEMS = 50
 MAX_DAILY_BLOCKS = 95
 MAX_WARNINGS = 20
+_OVERWORLD_MIN_BLOCKS = 2  # heading + at least 1 summary/truncation/task block
 
 CHECKLIST_HEADING = "Checklist"
 FARM_HEADING = "Farm list"
@@ -168,11 +169,43 @@ def _where(material: FarmMaterial) -> str:
     return material.source
 
 
-def farm_block(item: FarmItem | OverworldTask, clock: Clock, now: datetime) -> PageBlock:
+def _sanitize_todo_key(raw: str) -> str:
+    cleaned = " ".join(raw.replace(":", " -").split()).strip(" -")
+    return cleaned or "Item"
+
+
+def _unique_todo_key(raw_key: str, used_keys: set[str]) -> str:
+    base = _sanitize_todo_key(raw_key)
+    norm_base = base.casefold()
+    if norm_base not in used_keys:
+        used_keys.add(norm_base)
+        return base
+    idx = 2
+    while True:
+        candidate = f"{base} ({idx})"
+        norm_cand = candidate.casefold()
+        if norm_cand not in used_keys:
+            used_keys.add(norm_cand)
+            return candidate
+        idx += 1
+
+
+def _sanitize_callout_part(raw: str) -> str:
+    return " ".join(raw.replace("—", "-").split()).strip()
+
+
+def farm_block(
+    item: FarmItem | OverworldTask,
+    clock: Clock,
+    now: datetime,
+    *,
+    key: str | None = None,
+) -> PageBlock:
     """A farm to-do, like "Glaze Lily: 18 short, for Zibai. Liyue. route"."""
     m = item.material
+    safe_key = _sanitize_todo_key(key if key is not None else m.name)
     short_text = f"{m.short_by:,} short" if m.short_by is not None else "0 short"
-    text = f"{m.name}: {short_text}"
+    text = f"{safe_key}: {short_text}"
     if item.characters:
         text += f", for {', '.join(c.name for c in item.characters)}"
     text += "."
@@ -325,10 +358,20 @@ def _resin_domain_banners(steps: Sequence[ResinStep]) -> list[PageBlock]:
                 entry["characters"].append(char_name)
 
     banners: list[PageBlock] = []
+    used_callout_keys: set[str] = set()
     for (source, region), entry in grouped.items():
         if not entry["icon"]:
             continue
-        where = f"{source} ({region})" if region else source
+        safe_source = _sanitize_callout_part(source) or "Domain"
+        safe_region = _sanitize_callout_part(region) if region else ""
+        base_where = f"{safe_source} ({safe_region})" if safe_region else safe_source
+        where = base_where
+        if where.casefold() in used_callout_keys:
+            idx = 2
+            while f"{base_where} ({idx})".casefold() in used_callout_keys:
+                idx += 1
+            where = f"{base_where} ({idx})"
+        used_callout_keys.add(where.casefold())
         summary = _format_runs_summary(
             entry["runs"],
             entry["total_resin"],
@@ -345,8 +388,8 @@ def _resin_domain_banners(steps: Sequence[ResinStep]) -> list[PageBlock]:
     return banners
 
 
-def _resin_step_block(step: ResinStep) -> PageBlock:
-    safe_key = step.key.replace(":", " -")
+def _resin_step_block(step: ResinStep, *, key: str | None = None) -> PageBlock:
+    safe_key = _sanitize_todo_key(key if key is not None else step.key)
     summary = _format_runs_summary(
         step.runs,
         step.total_resin,
@@ -450,47 +493,94 @@ def build_daily(
         if len(all_warnings) > len(shown):
             blocks.append(_paragraph(f"And {len(all_warnings) - len(shown)} more."))
 
+    weekly_tail = weekly_blocks(notes, materials) if clock.is_server_monday(now) else []
+    map_tail = [_heading(MAP_HEADING), map_block(map_block_id)]
+    body_limit = MAX_DAILY_BLOCKS - len(weekly_tail) - len(map_tail)
+    resin_limit = body_limit - _OVERWORLD_MIN_BLOCKS
+
+    checklist = _checklist(notes)
+    used_todo_keys: set[str] = {
+        b.key.casefold() for b in [*checklist, *weekly_tail] if b.kind == "to_do"
+    }
+
     blocks.append(_heading(CHECKLIST_HEADING))
-    blocks.extend(_checklist(notes))
+    blocks.extend(checklist)
 
     blocks.append(_heading(RESIN_PLAN_HEADING))
     blocks.append(_budget_summary_block(resin_plan.budget))
-    if not resin_plan.steps:
-        blocks.append(_paragraph("Nothing you're short on needs resin today."))
-    else:
-        blocks.extend(_resin_domain_banners(resin_plan.steps))
-        blocks.extend(_resin_step_block(step) for step in resin_plan.steps)
+    extra_resin_blocks: list[PageBlock] = []
     if resin_plan.deferred_weekly_bosses:
-        blocks.append(
+        extra_resin_blocks.append(
             _paragraph(
                 "Deferred weekly bosses (not scheduled in 30-resin discounts): "
                 f"{', '.join(resin_plan.deferred_weekly_bosses)}."
             )
         )
     if resin_plan.unallocated_resin >= 20:
-        blocks.append(
+        extra_resin_blocks.append(
             _paragraph(
                 f"Leftover: {resin_plan.unallocated_resin} resin "
                 "(save or craft Condensed for tomorrow)."
             )
         )
 
-    weekly_tail = weekly_blocks(notes, materials) if clock.is_server_monday(now) else []
-    map_tail = [_heading(MAP_HEADING), map_block(map_block_id)]
+    if not resin_plan.steps:
+        if len(blocks) < resin_limit:
+            blocks.append(_paragraph("Nothing you're short on needs resin today."))
+        for extra in extra_resin_blocks:
+            if len(blocks) < resin_limit:
+                blocks.append(extra)
+    else:
+        resin_slots = max(resin_limit - len(blocks), 0)
+        shown_steps: tuple[ResinStep, ...] = ()
+        banners: list[PageBlock] = []
+        include_extras = False
+        for k in range(len(resin_plan.steps), 0, -1):
+            candidate_steps = resin_plan.steps[:k]
+            candidate_banners = _resin_domain_banners(candidate_steps)
+            trunc_slots = 1 if k < len(resin_plan.steps) else 0
+            needed_with_extras = len(candidate_banners) + k + trunc_slots + len(extra_resin_blocks)
+            if needed_with_extras <= resin_slots:
+                shown_steps = candidate_steps
+                banners = candidate_banners
+                include_extras = True
+                break
+            if len(candidate_banners) + k + trunc_slots <= resin_slots:
+                shown_steps = candidate_steps
+                banners = candidate_banners
+                break
+
+        blocks.extend(banners)
+        for step in shown_steps:
+            step_key = _unique_todo_key(step.key, used_todo_keys)
+            blocks.append(_resin_step_block(step, key=step_key))
+        if len(shown_steps) < len(resin_plan.steps) and len(blocks) < resin_limit:
+            hidden_steps = len(resin_plan.steps) - len(shown_steps)
+            blocks.append(_paragraph(f"And {hidden_steps} more steps in Materials."))
+        if include_extras:
+            blocks.extend(extra_resin_blocks)
+        else:
+            for extra in extra_resin_blocks:
+                if len(blocks) < resin_limit:
+                    blocks.append(extra)
 
     blocks.append(_heading(OVERWORLD_HEADING))
+    remaining = max(body_limit - len(blocks), 0)
     if not resin_plan.overworld_tasks:
-        blocks.append(_paragraph("No 0-resin overworld materials short today."))
+        if remaining >= 1:
+            blocks.append(_paragraph("No 0-resin overworld materials short today."))
+    elif len(resin_plan.overworld_tasks) <= remaining:
+        for task in resin_plan.overworld_tasks:
+            task_key = _unique_todo_key(task.material.name, used_todo_keys)
+            blocks.append(farm_block(task, clock, now, key=task_key))
     else:
-        tail_len = len(weekly_tail) + len(map_tail)
-        available_slots = MAX_DAILY_BLOCKS - len(blocks) - tail_len
-        if len(resin_plan.overworld_tasks) <= available_slots:
-            blocks.extend(farm_block(task, clock, now) for task in resin_plan.overworld_tasks)
-        else:
-            cap = max(MAX_DAILY_BLOCKS - len(blocks) - tail_len - 1, 0)
-            shown_tasks = resin_plan.overworld_tasks[:cap]
-            blocks.extend(farm_block(task, clock, now) for task in shown_tasks)
-            hidden = len(resin_plan.overworld_tasks) - len(shown_tasks)
+        cap = max(remaining - 1, 0)
+        shown_tasks = resin_plan.overworld_tasks[:cap]
+        for task in shown_tasks:
+            task_key = _unique_todo_key(task.material.name, used_todo_keys)
+            blocks.append(farm_block(task, clock, now, key=task_key))
+        hidden = len(resin_plan.overworld_tasks) - len(shown_tasks)
+        if len(blocks) < body_limit:
             blocks.append(_paragraph(f"And {hidden} more in Materials."))
 
     blocks.extend(weekly_tail)

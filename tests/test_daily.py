@@ -32,7 +32,9 @@ from gplanner.planner.daily import (
     MAP_URL,
     MAX_DAILY_BLOCKS,
     DailyPage,
+    FarmItem,
     build_daily,
+    farm_block,
     farm_list,
 )
 
@@ -604,3 +606,123 @@ def test_artifact_domain_step_and_team_forwarding_in_build_daily(clock: Clock) -
         "Momiji-Dyed Court (Inazuma) — Emblem of Severed Fate · "
         "8 runs (160 resin, 4 Condensed) · for Xiangling, Xingqiu"
     )
+
+
+def test_colon_and_emdash_sanitization_and_global_todo_key_uniqueness(clock: Clock) -> None:
+    mats = (
+        FarmMaterial(
+            "m-part-a",
+            "Part: A",
+            "Local specialty",
+            farm_days=EVERY_DAY,
+            short_by=3,
+        ),
+        FarmMaterial(
+            "m-part-b",
+            "Part: B",
+            "Local specialty",
+            farm_days=EVERY_DAY,
+            short_by=4,
+        ),
+        FarmMaterial(
+            "m-comm",
+            "Commissions",
+            "Local specialty",
+            farm_days=EVERY_DAY,
+            short_by=1,
+        ),
+        FarmMaterial(
+            "m-wb",
+            "Weekly bosses",
+            "Local specialty",
+            farm_days=EVERY_DAY,
+            short_by=2,
+        ),
+        FarmMaterial(
+            "m-dom-a",
+            "Teachings of Light",
+            "Talent book",
+            source="Domain — Alpha",
+            region="Fontaine",
+            farm_days=("Mon", "Thu", "Sun"),
+            short_by=5,
+            icon="https://example.invalid/dom-a.png",
+        ),
+        FarmMaterial(
+            "m-dom-b",
+            "Teachings of Equity",
+            "Talent book",
+            source="Domain — Beta",
+            region="Fontaine",
+            farm_days=("Mon", "Thu", "Sun"),
+            short_by=5,
+            icon="https://example.invalid/dom-b.png",
+        ),
+    )
+    direct = farm_block(FarmItem(mats[0], (), None), clock, MONDAY)
+    assert direct.key == "Part - A"
+
+    page = build_daily(clock, MONDAY, notes=NOTES, materials=mats, characters=(), needs=())
+    todo_keys = [b.key for b in page.blocks if b.kind == "to_do"]
+    assert len(todo_keys) == len(set(todo_keys))
+    assert "Part - A" in todo_keys
+    assert "Part - B" in todo_keys
+    assert "Commissions" in todo_keys
+    assert "Commissions (2)" in todo_keys
+    assert "Weekly bosses" in todo_keys
+    assert "Weekly bosses (2)" in todo_keys
+
+    callout_keys = [b.key for b in page.blocks if b.kind == "callout"]
+    assert len(callout_keys) == 2
+    assert len(callout_keys) == len(set(callout_keys))
+    assert callout_keys == ["Domain - Alpha (Fontaine)", "Domain - Beta (Fontaine)"]
+
+
+def test_high_overcap_resin_with_many_steps_and_overworld_stays_under_block_cap(
+    clock: Clock,
+) -> None:
+    domain_mats = [
+        FarmMaterial(
+            f"d-{i}",
+            f"Teachings of Book{i:02d}",
+            "Talent book",
+            source=f"Domain {i:02d}",
+            region="Sumeru",
+            farm_days=("Mon", "Thu", "Sun"),
+            short_by=10,
+            icon=f"https://example.invalid/d-{i}.png",
+        )
+        for i in range(50)
+    ]
+    overworld_mats = [
+        FarmMaterial(
+            f"o-{i}",
+            f"Specialty: {i:03d}",
+            "Local specialty",
+            farm_days=EVERY_DAY,
+            short_by=2,
+        )
+        for i in range(150)
+    ]
+    notes = replace(NOTES, current_resin=2000, max_resin=200, resin_full_in_seconds=0)
+    page = build_daily(
+        clock,
+        MONDAY,
+        notes=notes,
+        materials=[*domain_mats, *overworld_mats],
+        characters=(),
+        needs=(),
+    )
+    assert len(page.resin_plan.steps) == 50
+    assert len(page.blocks) <= MAX_DAILY_BLOCKS < 100
+    all_texts = texts(page.blocks)
+    assert "Weekly" in all_texts
+    assert "Map" in all_texts
+    assert page.blocks[-2].text == "Map"
+    assert page.blocks[-1] == PageBlock("embed", url=MAP_URL)
+    assert any(t.startswith("And ") and t.endswith(" more steps in Materials.") for t in all_texts)
+    assert any(t.startswith("And ") and t.endswith(" more in Materials.") for t in all_texts)
+    todo_keys = [b.key for b in page.blocks if b.kind == "to_do"]
+    assert len(todo_keys) == len(set(todo_keys))
+    callout_keys = [b.key for b in page.blocks if b.kind == "callout"]
+    assert len(callout_keys) == len(set(callout_keys))

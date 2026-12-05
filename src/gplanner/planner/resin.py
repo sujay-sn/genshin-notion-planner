@@ -61,6 +61,17 @@ _EXP_PER_RUN: dict[str, int] = {
     "wanderer's advice": 120,
 }
 _PIECE_PREFIX_RE = re.compile(r"^\d+pc\s+", re.IGNORECASE)
+_STATIC_DAILY_TODO_KEYS: frozenset[str] = frozenset(
+    {
+        "commissions",
+        "spend resin",
+        "expeditions",
+        "teapot",
+        "weekly bosses",
+        "reputation bounties",
+        "parametric transformer",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -123,7 +134,7 @@ def _norm(text: str) -> str:
 
 
 def _sanitize_key(raw: str) -> str:
-    cleaned = " ".join(raw.replace(":", " -").split()).strip(" -")
+    cleaned = " ".join(raw.replace(":", " - ").split()).strip(" -")
     return cleaned or "Step"
 
 
@@ -898,7 +909,9 @@ def plan_resin_budget(
     overworld_tasks = tuple(item[4] for item in overworld_candidates)
 
     # Step 7: Key Uniqueness & Leftover Accounting
-    used_keys: set[str] = {_norm(task.material.name.split(":", 1)[0]) for task in overworld_tasks}
+    used_keys: set[str] = set(_STATIC_DAILY_TODO_KEYS) | {
+        _norm(task.material.name.split(":", 1)[0]) for task in overworld_tasks
+    }
     unique_steps: list[ResinStep] = []
     for step in steps:
         unique_key = _unique_step_key(step.key, step, used_keys)

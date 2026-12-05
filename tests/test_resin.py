@@ -1096,3 +1096,75 @@ def test_step_key_disambiguates_against_overworld_material_name(clock: Clock) ->
     assert len(plan.overworld_tasks) == 1
     assert plan.steps[0].key != "Glaze Lily"
     assert ":" not in plan.steps[0].key
+
+
+def test_step_keys_sanitize_colons_and_avoid_static_daily_todo_keys(clock: Clock) -> None:
+    chars = (FarmCharacter("c1", "Nahida", priority=1, building=True),)
+    mats = (
+        FarmMaterial(
+            "wb",
+            "Boss: Drop",
+            "Weekly boss drop",
+            source="Lord of Arcane: Wisdom",
+            farm_days=EVERY_DAY,
+            short_by=2,
+        ),
+        FarmMaterial(
+            "tb-static-1",
+            "Custom Book A",
+            "Talent book",
+            source="Commissions:",
+            farm_days=("Mon", "Thu", "Sun"),
+            short_by=5,
+        ),
+        FarmMaterial(
+            "tb-static-2",
+            "Weekly bosses",
+            "Talent book",
+            source="",
+            farm_days=("Mon", "Thu", "Sun"),
+            short_by=5,
+        ),
+        FarmMaterial(
+            "tb-colon",
+            "Teachings of A:B",
+            "Talent book",
+            source="Domain: Mastery",
+            farm_days=("Mon", "Thu", "Sun"),
+            short_by=5,
+        ),
+        FarmMaterial(
+            "boss-colon",
+            "Core: Alpha",
+            "Boss drop",
+            source="Hypostasis: Dendro",
+            farm_days=EVERY_DAY,
+            short_by=2,
+        ),
+    )
+    needs = tuple(FarmNeed("c1", m.page_id, m.short_by or 1) for m in mats)
+    plan = plan_resin_budget(
+        clock,
+        MON_MORNING,
+        notes=_notes(current_resin=200, max_resin=200, resin_full_in_seconds=0),
+        materials=mats,
+        characters=chars,
+        needs=needs,
+    )
+    static_keys = {
+        "commissions",
+        "spend resin",
+        "expeditions",
+        "teapot",
+        "weekly bosses",
+        "reputation bounties",
+        "parametric transformer",
+    }
+    step_keys = [s.key for s in plan.steps]
+    assert len(step_keys) == len(mats)
+    assert all(":" not in k for k in step_keys)
+    assert len(step_keys) == len({k.casefold() for k in step_keys})
+    assert all(k.casefold() not in static_keys for k in step_keys)
+    assert "Weekly boss — Lord of Arcane - Wisdom" in step_keys
+    assert "Domain - Mastery — A - B" in step_keys
+    assert "Boss — Hypostasis - Dendro" in step_keys
