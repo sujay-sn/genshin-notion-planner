@@ -20,6 +20,8 @@ from gplanner.hoyolab import cost_cache
 from gplanner.hoyolab import map as hoyomap
 from gplanner.hoyolab.client import HoyolabAuthError, HoyolabClient, HoyolabError
 from gplanner.hoyolab.map import MapApi, MapError, MapResult, load_map
+from gplanner.meta import client as meta_client
+from gplanner.meta.client import MetaResult, load_meta_from_settings
 from gplanner.models import (
     BatchCostResult,
     BatchMaterialSource,
@@ -771,6 +773,56 @@ def cmd_refresh_ambr(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+# sync-meta
+
+
+def _meta_line(result: MetaResult) -> str:
+    if result.data is None:
+        return "Meta: no data."
+    return (
+        f"Meta: version {result.data.version} (game {result.data.game_version}, {result.source})."
+    )
+
+
+async def _sync_meta(
+    settings: Settings, *, dry_run: bool, file_override: Path | None = None
+) -> tuple[list[str], list[str], bool]:
+    cache_dir = meta_client.default_cache_dir()
+    result = await load_meta_from_settings(
+        settings, cache_dir, file_override=file_override, dry_run=dry_run
+    )
+    lines = [_meta_line(result)]
+    if result.data is not None:
+        lines.append(
+            f"{len(result.data.characters)} characters, {len(result.data.teams)} teams, "
+            f"{len(result.data.sources)} sources."
+        )
+        if dry_run and result.source in ("file", "fetched", "cached"):
+            state = (
+                "already cached"
+                if (cache_dir / result.data.version / "meta.json").is_file()
+                else "would be cached"
+            )
+            lines.append(f"Meta cache: {state}.")
+    return lines, list(result.warnings), result.data is not None
+
+
+def cmd_sync_meta(args: argparse.Namespace) -> int:
+    try:
+        settings = Settings.load()
+        lines, warnings, has_data = asyncio.run(
+            _sync_meta(settings, dry_run=args.dry_run, file_override=args.file)
+        )
+    except ConfigError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_FAILED
+    print("\n".join(lines))
+    if args.dry_run:
+        print("Dry run: nothing was cached.")
+    _report(warnings, "warning")
+    return EXIT_OK if has_data else EXIT_FAILED
+
+
 # run
 
 
@@ -989,6 +1041,22 @@ def build_parser() -> argparse.ArgumentParser:
         "--dry-run", action="store_true", help="Only check the Project Amber version."
     )
     refresh_ambr.set_defaults(func=cmd_refresh_ambr)
+
+    sync_meta = commands.add_parser(
+        "sync-meta",
+        help="Fetch, validate, and cache weekly meta.json from META_URL or META_FILE.",
+    )
+    sync_meta.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Validate meta.json and print a summary without writing to .cache/meta/.",
+    )
+    sync_meta.add_argument(
+        "--file",
+        type=Path,
+        help="Read meta.json from a local file instead of META_FILE / META_URL.",
+    )
+    sync_meta.set_defaults(func=cmd_sync_meta)
 
     run = commands.add_parser(
         "run",

@@ -1,0 +1,516 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://genshin-notion-planner.local/schemas/meta.schema.json",
+  "title": "Genshin Meta Snapshot",
+  "description": "Strict schema_version 1 contract for weekly meta.json produced by meta-n8n and validated by gplanner.meta.schema.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "version",
+    "generated_at",
+    "game_version",
+    "sources",
+    "characters",
+    "teams"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9A-Za-z][0-9A-Za-z._-]{1,63}$"
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "(Z|[+-][0-9]{2}:?[0-9]{2})$"
+    },
+    "game_version": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S"
+    },
+    "sources": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/Source"
+      }
+    },
+    "characters": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/MetaCharacter"
+      }
+    },
+    "teams": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/MetaTeam"
+      }
+    }
+  },
+  "$defs": {
+    "Source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "url",
+        "kind",
+        "fetched_at"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "url": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https?://.+"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "endgame_usage",
+            "build_guide",
+            "curated"
+          ]
+        },
+        "fetched_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "(Z|[+-][0-9]{2}:?[0-9]{2})$"
+        }
+      }
+    },
+    "MetaCharacter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "tier",
+        "role",
+        "key_constellations",
+        "stop_points",
+        "recommended_sets",
+        "main_stats",
+        "ranked_weapons"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "hoyo_id": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "tier": {
+          "type": "string",
+          "enum": [
+            "S+",
+            "S",
+            "A",
+            "B",
+            "C"
+          ]
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "On-Field DPS",
+            "Sub-DPS",
+            "Support",
+            "Sustain"
+          ]
+        },
+        "key_constellations": {
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 6,
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 6
+          }
+        },
+        "stop_points": {
+          "$ref": "#/$defs/StopPoints"
+        },
+        "recommended_sets": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/ArtifactSetOption"
+          }
+        },
+        "main_stats": {
+          "$ref": "#/$defs/MainStats"
+        },
+        "ranked_weapons": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/RankedWeapon"
+          }
+        }
+      }
+    },
+    "StopPoints": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "target_level",
+        "talent_priority",
+        "talent_targets",
+        "er_target",
+        "substat_targets"
+      ],
+      "properties": {
+        "target_level": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 90
+        },
+        "talent_priority": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 3,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "skill",
+              "burst"
+            ]
+          }
+        },
+        "talent_targets": {
+          "$ref": "#/$defs/TalentTargets"
+        },
+        "er_target": {
+          "type": "number",
+          "minimum": 100,
+          "maximum": 400
+        },
+        "substat_targets": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S"
+          }
+        },
+        "stat_benchmarks": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/StatBenchmark"
+          }
+        }
+      }
+    },
+    "TalentTargets": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "normal",
+        "skill",
+        "burst"
+      ],
+      "properties": {
+        "normal": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10
+        },
+        "skill": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10
+        },
+        "burst": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10
+        }
+      }
+    },
+    "StatBenchmark": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "stat",
+        "min_value"
+      ],
+      "properties": {
+        "stat": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "min_value": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "ArtifactSetPiece": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "set_name",
+        "count"
+      ],
+      "properties": {
+        "set_name": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "count": {
+          "type": "integer",
+          "enum": [
+            2,
+            4
+          ]
+        }
+      }
+    },
+    "ArtifactSetOption": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pieces"
+      ],
+      "properties": {
+        "pieces": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 2,
+          "items": {
+            "$ref": "#/$defs/ArtifactSetPiece"
+          },
+          "oneOf": [
+            {
+              "minItems": 1,
+              "maxItems": 1,
+              "items": {
+                "properties": {
+                  "count": {
+                    "const": 4
+                  }
+                }
+              }
+            },
+            {
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "properties": {
+                  "count": {
+                    "const": 2
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "notes": {
+          "type": "string",
+          "default": ""
+        }
+      }
+    },
+    "MainStats": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sands",
+        "goblet",
+        "circlet"
+      ],
+      "properties": {
+        "sands": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S"
+          }
+        },
+        "goblet": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S"
+          }
+        },
+        "circlet": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S"
+          }
+        }
+      }
+    },
+    "RankedWeapon": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "rarity",
+        "rank"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "rarity": {
+          "type": "integer",
+          "enum": [
+            3,
+            4,
+            5
+          ]
+        },
+        "rank": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "refinement": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 5
+        },
+        "notes": {
+          "type": "string",
+          "default": ""
+        }
+      }
+    },
+    "MetaTeam": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "name",
+        "archetype",
+        "rank",
+        "slots"
+      ],
+      "properties": {
+        "key": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{1,63}$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "archetype": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "rank": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "usage_pct": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 100
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "abyss",
+            "theater",
+            "stygian",
+            "general"
+          ],
+          "default": "abyss"
+        },
+        "slots": {
+          "type": "array",
+          "minItems": 4,
+          "maxItems": 4,
+          "items": {
+            "$ref": "#/$defs/TeamSlot"
+          }
+        },
+        "notes": {
+          "type": "string",
+          "default": ""
+        }
+      }
+    },
+    "TeamSlot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "character",
+        "role",
+        "required",
+        "substitutes"
+      ],
+      "properties": {
+        "character": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "On-Field DPS",
+            "Sub-DPS",
+            "Support",
+            "Sustain"
+          ]
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "substitutes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S"
+          }
+        }
+      }
+    }
+  }
+}

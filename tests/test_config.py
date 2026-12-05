@@ -15,6 +15,9 @@ def test_defaults_match_env_example() -> None:
     assert s.reset_hour == 4
     assert s.specialty_respawn_hours == 48
     assert s.notion_token is None
+    assert s.meta_url is None
+    assert s.meta_token is None
+    assert s.meta_file is None
 
 
 def test_values_are_read_and_blank_means_unset() -> None:
@@ -60,11 +63,41 @@ def test_secrets_not_in_repr() -> None:
             "HOYOLAB_LTMID_V2": "fake-ltmid",
             "GENSHIN_UID": "fake-uid",
             "NOTION_TOKEN": "fake-notion-token",
+            "META_TOKEN": "fake-meta-token",
         }
     )
     text = repr(s)
-    for secret in ("fake-ltuid", "fake-ltoken", "fake-ltmid", "fake-uid", "fake-notion-token"):
+    for secret in (
+        "fake-ltuid",
+        "fake-ltoken",
+        "fake-ltmid",
+        "fake-uid",
+        "fake-notion-token",
+        "fake-meta-token",
+    ):
         assert secret not in text
+
+
+def test_meta_settings_are_read_and_invalid_url_rejected() -> None:
+    s = Settings.load(
+        {
+            "META_URL": " https://meta.example.invalid/meta.json ",
+            "META_TOKEN": "tok-123",
+            "META_FILE": "meta-n8n/output/meta.json",
+        }
+    )
+    assert s.meta_url == "https://meta.example.invalid/meta.json"
+    assert s.meta_token == "tok-123"
+    assert s.meta_file == "meta-n8n/output/meta.json"
+
+    blank = Settings.load({"META_URL": "", "META_TOKEN": "  ", "META_FILE": ""})
+    assert (blank.meta_url, blank.meta_token, blank.meta_file) == (None, None, None)
+
+
+@pytest.mark.parametrize("bad_url", ["ftp://example.invalid/meta.json", "https://", "not-a-url"])
+def test_invalid_meta_url_raises(bad_url: str) -> None:
+    with pytest.raises(ConfigError, match="META_URL"):
+        Settings.load({"META_URL": bad_url})
 
 
 def test_notion_parent_page_and_data_sources_are_read() -> None:

@@ -1,0 +1,385 @@
+{
+  "schema_version": 1,
+  "version": "5.3-2026w49",
+  "generated_at": "2026-12-06T06:00:00Z",
+  "game_version": "5.3",
+  "sources": [
+    {
+      "name": "Spiral Abyss",
+      "url": "https://example.invalid/spiral-abyss",
+      "kind": "endgame_usage",
+      "fetched_at": "2026-12-06T05:45:00Z"
+    },
+    {
+      "name": "Imaginarium Theater",
+      "url": "https://example.invalid/imaginarium-theater",
+      "kind": "endgame_usage",
+      "fetched_at": "2026-12-06T05:46:00+00:00"
+    },
+    {
+      "name": "KeqingMains",
+      "url": "https://keqingmains.com/q/nahida-quickguide/",
+      "kind": "build_guide",
+      "fetched_at": "2026-12-06T05:50:00Z"
+    },
+    {
+      "name": "Genshin Helper Team",
+      "url": "https://example.invalid/helper-team",
+      "kind": "curated",
+      "fetched_at": "2026-12-06T05:52:00Z"
+    }
+  ],
+  "characters": [
+    {
+      "name": "Nahida",
+      "hoyo_id": 10000073,
+      "tier": "S+",
+      "role": "Sub-DPS",
+      "key_constellations": [2],
+      "stop_points": {
+        "target_level": 90,
+        "talent_priority": ["skill", "burst", "normal"],
+        "talent_targets": {
+          "normal": 1,
+          "skill": 9,
+          "burst": 9
+        },
+        "er_target": 130.0,
+        "substat_targets": [
+          "Elemental Mastery",
+          "CRIT Rate",
+          "CRIT DMG",
+          "Energy Recharge"
+        ],
+        "stat_benchmarks": [
+          {
+            "stat": "Elemental Mastery",
+            "min_value": 800.0
+          }
+        ]
+      },
+      "recommended_sets": [
+        {
+          "pieces": [
+            {
+              "set_name": "Deepwood Memories",
+              "count": 4
+            }
+          ],
+          "notes": "Default Dendro RES shredder set."
+        },
+        {
+          "pieces": [
+            {
+              "set_name": "Gilded Dreams",
+              "count": 2
+            },
+            {
+              "set_name": "Wanderer's Troupe",
+              "count": 2
+            }
+          ]
+        }
+      ],
+      "main_stats": {
+        "sands": ["Elemental Mastery"],
+        "goblet": ["Elemental Mastery", "Dendro DMG Bonus"],
+        "circlet": ["Elemental Mastery", "CRIT Rate", "CRIT DMG"]
+      },
+      "ranked_weapons": [
+        {
+          "name": "A Thousand Floating Dreams",
+          "rarity": 5,
+          "rank": 1,
+          "refinement": 1,
+          "notes": "Signature weapon."
+        },
+        {
+          "name": "Sacrificial Fragments",
+          "rarity": 4,
+          "rank": 2,
+          "refinement": 3
+        },
+        {
+          "name": "Magic Guide",
+          "rarity": 3,
+          "rank": 3,
+          "refinement": 5,
+          "notes": "Budget Quicken/Bloom option."
+        }
+      ]
+    },
+    {
+      "name": "Furina",
+      "hoyo_id": 10000089,
+      "tier": "S+",
+      "role": "Support",
+      "key_constellations": [1, 2],
+      "stop_points": {
+        "target_level": 90,
+        "talent_priority": ["burst", "skill"],
+        "talent_targets": {
+          "normal": 1,
+          "skill": 9,
+          "burst": 10
+        },
+        "er_target": 180,
+        "substat_targets": [
+          "Energy Recharge",
+          "HP%",
+          "CRIT Rate",
+          "CRIT DMG"
+        ]
+      },
+      "recommended_sets": [
+        {
+          "pieces": [
+            {
+              "set_name": "Golden Troupe",
+              "count": 4
+            }
+          ],
+          "notes": "Best-in-slot off-field Skill DMG."
+        }
+      ],
+      "main_stats": {
+        "sands": ["HP%", "Energy Recharge"],
+        "goblet": ["HP%", "Hydro DMG Bonus"],
+        "circlet": ["CRIT Rate", "CRIT DMG"]
+      },
+      "ranked_weapons": [
+        {
+          "name": "Splendor of Tranquil Waters",
+          "rarity": 5,
+          "rank": 1,
+          "refinement": null
+        },
+        {
+          "name": "Fleuve Cendre Ferryman",
+          "rarity": 4,
+          "rank": 2,
+          "refinement": 5
+        }
+      ]
+    },
+    {
+      "name": "Xingqiu",
+      "hoyo_id": 10000025,
+      "tier": "S",
+      "role": "Sub-DPS",
+      "key_constellations": [2, 6],
+      "stop_points": {
+        "target_level": 80,
+        "talent_priority": ["burst", "skill"],
+        "talent_targets": {
+          "normal": 1,
+          "skill": 8,
+          "burst": 9
+        },
+        "er_target": 200.0,
+        "substat_targets": [
+          "Energy Recharge",
+          "CRIT Rate",
+          "CRIT DMG",
+          "ATK%"
+        ],
+        "stat_benchmarks": []
+      },
+      "recommended_sets": [
+        {
+          "pieces": [
+            {
+              "set_name": "Emblem of Severed Fate",
+              "count": 4
+            }
+          ]
+        }
+      ],
+      "main_stats": {
+        "sands": ["ATK%", "Energy Recharge"],
+        "goblet": ["Hydro DMG Bonus"],
+        "circlet": ["CRIT Rate", "CRIT DMG"]
+      },
+      "ranked_weapons": [
+        {
+          "name": "Sacrificial Sword",
+          "rarity": 4,
+          "rank": 1
+        }
+      ]
+    },
+    {
+      "name": "Kuki Shinobu",
+      "hoyo_id": null,
+      "tier": "A",
+      "role": "Sustain",
+      "key_constellations": [2],
+      "stop_points": {
+        "target_level": 90,
+        "talent_priority": ["skill"],
+        "talent_targets": {
+          "normal": 1,
+          "skill": 9,
+          "burst": 6
+        },
+        "er_target": 120.0,
+        "substat_targets": [
+          "Elemental Mastery",
+          "HP%"
+        ],
+        "stat_benchmarks": [
+          {
+            "stat": "Elemental Mastery",
+            "min_value": 900
+          }
+        ]
+      },
+      "recommended_sets": [
+        {
+          "pieces": [
+            {
+              "set_name": "Flower of Paradise Lost",
+              "count": 4
+            }
+          ]
+        }
+      ],
+      "main_stats": {
+        "sands": ["Elemental Mastery"],
+        "goblet": ["Elemental Mastery"],
+        "circlet": ["Elemental Mastery"]
+      },
+      "ranked_weapons": [
+        {
+          "name": "Iron Sting",
+          "rarity": 4,
+          "rank": 1,
+          "refinement": 1
+        }
+      ]
+    },
+    {
+      "name": "Neuvillette",
+      "hoyo_id": 10000087,
+      "tier": "S+",
+      "role": "On-Field DPS",
+      "key_constellations": [1],
+      "stop_points": {
+        "target_level": 90,
+        "talent_priority": ["normal", "skill", "burst"],
+        "talent_targets": {
+          "normal": 10,
+          "skill": 8,
+          "burst": 8
+        },
+        "er_target": 120.0,
+        "substat_targets": [
+          "CRIT Rate",
+          "CRIT DMG",
+          "HP%",
+          "Energy Recharge"
+        ]
+      },
+      "recommended_sets": [
+        {
+          "pieces": [
+            {
+              "set_name": "Marechaussee Hunter",
+              "count": 4
+            }
+          ]
+        }
+      ],
+      "main_stats": {
+        "sands": ["HP%"],
+        "goblet": ["Hydro DMG Bonus", "HP%"],
+        "circlet": ["CRIT DMG", "CRIT Rate"]
+      },
+      "ranked_weapons": [
+        {
+          "name": "Tome of the Eternal Flow",
+          "rarity": 5,
+          "rank": 1,
+          "refinement": 1
+        },
+        {
+          "name": "Prototype Amber",
+          "rarity": 4,
+          "rank": 2,
+          "refinement": 5
+        }
+      ]
+    }
+  ],
+  "teams": [
+    {
+      "key": "nahida-hyperbloom",
+      "name": "Nahida Double Hydro Hyperbloom",
+      "archetype": "Hyperbloom",
+      "rank": 1,
+      "usage_pct": 42.5,
+      "mode": "abyss",
+      "slots": [
+        {
+          "character": "Nahida",
+          "role": "On-Field DPS",
+          "required": true,
+          "substitutes": ["Alhaitham"]
+        },
+        {
+          "character": "Xingqiu",
+          "role": "Sub-DPS",
+          "required": true,
+          "substitutes": ["Yelan"]
+        },
+        {
+          "character": "Furina",
+          "role": "Support",
+          "required": false,
+          "substitutes": ["Yelan", "Fischl"]
+        },
+        {
+          "character": "Kuki Shinobu",
+          "role": "Sustain",
+          "required": true,
+          "substitutes": ["Raiden Shogun"]
+        }
+      ],
+      "notes": "Consistent single-target and AoE floor clear."
+    },
+    {
+      "key": "neuvillette-furina-hyper",
+      "name": "Neuvillette Furina Carry",
+      "archetype": "Hydro Carry",
+      "rank": 2,
+      "usage_pct": null,
+      "mode": "theater",
+      "slots": [
+        {
+          "character": "Neuvillette",
+          "role": "On-Field DPS",
+          "required": true,
+          "substitutes": []
+        },
+        {
+          "character": "Furina",
+          "role": "Support",
+          "required": true,
+          "substitutes": ["Mona"]
+        },
+        {
+          "character": "Kazuha",
+          "role": "Support",
+          "required": false,
+          "substitutes": ["Jean", "Xilonen"]
+        },
+        {
+          "character": "Baizhu",
+          "role": "Sustain",
+          "required": false,
+          "substitutes": ["Charlotte", "Zhongli"]
+        }
+      ]
+    }
+  ]
+}

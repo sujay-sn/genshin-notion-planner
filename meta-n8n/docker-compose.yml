@@ -1,0 +1,64 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-n8n}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-n8n-local-dev-only}
+      POSTGRES_DB: ${POSTGRES_DB:-n8n}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-n8n} -d ${POSTGRES_DB:-n8n}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  n8n:
+    image: ${N8N_IMAGE:-docker.n8n.io/n8nio/n8n:1.80.3}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${N8N_PORT:-5678}:5678"
+    environment:
+      DB_TYPE: postgresdb
+      DB_POSTGRESDB_HOST: ${DB_POSTGRESDB_HOST:-postgres}
+      DB_POSTGRESDB_PORT: ${DB_POSTGRESDB_PORT:-5432}
+      DB_POSTGRESDB_DATABASE: ${DB_POSTGRESDB_DATABASE:-n8n}
+      DB_POSTGRESDB_USER: ${DB_POSTGRESDB_USER:-n8n}
+      DB_POSTGRESDB_PASSWORD: ${DB_POSTGRESDB_PASSWORD:-n8n-local-dev-only}
+      DB_POSTGRESDB_SSL_ENABLED: ${DB_POSTGRESDB_SSL_ENABLED:-false}
+      DB_POSTGRESDB_SSL_REJECT_UNAUTHORIZED: ${DB_POSTGRESDB_SSL_REJECT_UNAUTHORIZED:-true}
+      N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS: ${N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS:-true}
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:-dev-local-encryption-key-change-me}
+      N8N_HOST: ${N8N_HOST:-localhost}
+      N8N_PORT: "5678"
+      N8N_PROTOCOL: ${N8N_PROTOCOL:-http}
+      N8N_SECURE_COOKIE: ${N8N_SECURE_COOKIE:-false}
+      WEBHOOK_URL: ${WEBHOOK_URL:-http://localhost:5678/}
+      GENERIC_TIMEZONE: ${GENERIC_TIMEZONE:-UTC}
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
+      NODE_FUNCTION_ALLOW_BUILTIN: ${NODE_FUNCTION_ALLOW_BUILTIN:-fs,path,crypto}
+      META_OUTPUT_PATH: ${META_OUTPUT_PATH:-/data/meta/meta.json}
+      META_PUBLISH_MODE: ${META_PUBLISH_MODE:-local}
+      META_GAME_VERSION: ${META_GAME_VERSION:-7.2}
+      META_ABYSS_SOURCE_URL: ${META_ABYSS_SOURCE_URL:-https://genshin.gg/tier-list/}
+      META_THEATER_SOURCE_URL: ${META_THEATER_SOURCE_URL:-https://genshin.gg/teams/}
+      META_KQM_SOURCE_URL: ${META_KQM_SOURCE_URL:-https://genshin.gg/builds/}
+      META_HELPER_SOURCE_URL: ${META_HELPER_SOURCE_URL:-https://genshin-builds.com/en/teams}
+      META_R2_UPLOAD_URL: ${META_R2_UPLOAD_URL:-}
+      META_R2_UPLOAD_TOKEN: ${META_R2_UPLOAD_TOKEN:-}
+      META_LLM_BASE_URL: ${META_LLM_BASE_URL:-https://api.openai.com/v1}
+      META_LLM_MODEL: ${META_LLM_MODEL:-gpt-4o-mini}
+      META_LLM_API_KEY: ${META_LLM_API_KEY:-}
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./output:/data/meta
+      - ./workflows:/data/workflows:ro
+      - ./schema:/data/schema:ro
+
+volumes:
+  postgres_data:
+  n8n_data:
