@@ -64,6 +64,8 @@ def test_workflow_validate_js_parity_for_urls_and_calendar_dates(tmp_path: Path)
     validate_js = validate_node["parameters"]["jsCode"]
 
     base = _valid_raw()
+    case_valid = copy.deepcopy(base)
+
     case_empty_host = copy.deepcopy(base)
     case_empty_host["sources"][0]["url"] = "https://"
 
@@ -76,7 +78,7 @@ def test_workflow_validate_js_parity_for_urls_and_calendar_dates(tmp_path: Path)
     runner_js = """
 const fs = require('fs');
 const input = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
-const fn = new Function('$input', '$env', '$', input.jsCode);
+const fn = new Function('$input', '$env', '$', 'URL', input.jsCode);
 const cfg = {
   defaultVersion: '5.3-2026w49',
   gameVersion: '5.3',
@@ -95,7 +97,7 @@ for (const [name, payload] of Object.entries(input.cases)) {
     throw new Error('Unexpected node: ' + n);
   };
   try {
-    const res = fn($input, { META_PUBLISH_MODE: 'local' }, $);
+    const res = fn($input, { META_PUBLISH_MODE: 'local' }, $, undefined);
     out[name] = { ok: true, meta: res[0].json.meta };
   } catch (err) {
     out[name] = { ok: false, error: String(err && err.message ? err.message : err) };
@@ -112,6 +114,7 @@ process.stdout.write(JSON.stringify(out));
                 "jsCode": validate_js,
                 "promptSources": base["sources"],
                 "cases": {
+                    "valid": case_valid,
                     "empty_host": case_empty_host,
                     "bad_date": case_bad_date,
                     "upper_scheme": case_upper_scheme,
@@ -125,6 +128,8 @@ process.stdout.write(JSON.stringify(out));
     assert proc.returncode == 0, proc.stderr
     results = json.loads(proc.stdout)
 
+    assert results["valid"]["ok"] is True, f"JS failed valid payload: {results['valid']}"
+    parse_meta(results["valid"]["meta"])
     assert results["empty_host"]["ok"] is False, "JS must reject 'https://' without host"
     assert results["bad_date"]["ok"] is False, "JS must reject impossible calendar date 2026-02-30"
     if results["upper_scheme"]["ok"]:
