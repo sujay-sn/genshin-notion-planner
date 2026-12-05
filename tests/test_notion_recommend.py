@@ -5,12 +5,6 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from gplanner.planner.recommend import (
-    CharacterEvaluation,
-    ManualCharacterOverride,
-    TeamRecommendation,
-)
-
 from fake_notion import FakeNotion
 from gplanner.models import TalentTargets
 from gplanner.notion.props import decode, encode, external_url
@@ -28,6 +22,11 @@ from gplanner.notion.schema import (
     CHARACTERS_AUTOPILOT,
     CHARACTERS_USER_OWNED,
     TEAMS,
+)
+from gplanner.planner.recommend import (
+    CharacterEvaluation,
+    ManualCharacterOverride,
+    TeamRecommendation,
 )
 
 SYNC_1 = "2026-12-05T00:00:00+00:00"
