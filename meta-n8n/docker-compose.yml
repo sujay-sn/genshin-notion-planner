@@ -43,11 +43,11 @@ services:
       NODE_FUNCTION_ALLOW_BUILTIN: ${NODE_FUNCTION_ALLOW_BUILTIN:-fs,path,crypto}
       META_OUTPUT_PATH: ${META_OUTPUT_PATH:-/data/meta/meta.json}
       META_PUBLISH_MODE: ${META_PUBLISH_MODE:-local}
-      META_GAME_VERSION: ${META_GAME_VERSION:-5.3}
-      META_ABYSS_SOURCE_URL: ${META_ABYSS_SOURCE_URL:-https://akashadata.com/}
-      META_THEATER_SOURCE_URL: ${META_THEATER_SOURCE_URL:-https://akashadata.com/team/}
-      META_KQM_SOURCE_URL: ${META_KQM_SOURCE_URL:-https://keqingmains.com/}
-      META_HELPER_SOURCE_URL: ${META_HELPER_SOURCE_URL:-https://docs.google.com/spreadsheets/d/1gNxZ2xab1J6o1TuNVWMeLOZ7TPOqrsf3SshP5DLvKzI/htmlview}
+      META_GAME_VERSION: ${META_GAME_VERSION:-7.2}
+      META_ABYSS_SOURCE_URL: ${META_ABYSS_SOURCE_URL:-https://genshin.gg/tier-list/}
+      META_THEATER_SOURCE_URL: ${META_THEATER_SOURCE_URL:-https://genshin.gg/teams/}
+      META_KQM_SOURCE_URL: ${META_KQM_SOURCE_URL:-https://genshin.gg/builds/}
+      META_HELPER_SOURCE_URL: ${META_HELPER_SOURCE_URL:-https://genshin-builds.com/en/teams}
       META_R2_UPLOAD_URL: ${META_R2_UPLOAD_URL:-}
       META_R2_UPLOAD_TOKEN: ${META_R2_UPLOAD_TOKEN:-}
       META_LLM_BASE_URL: ${META_LLM_BASE_URL:-https://api.openai.com/v1}

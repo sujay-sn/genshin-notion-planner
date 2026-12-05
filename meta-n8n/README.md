@@ -51,7 +51,7 @@ meta-n8n/
 2. Click **Add workflow → Import from File...** and select `meta-n8n/workflows/weekly-meta.json` (mounted read-only inside the container at `/data/workflows/weekly-meta.json`). If importing via the n8n CLI after owner setup, pass `--separate --input=/data/workflows` (single-workflow object format).
 3. Leave the workflow **inactive** during initial testing, then click **Test workflow** (Manual Trigger) to execute:
    - **Config / Context** reads `$env.META_*` configuration and source URLs.
-   - Four parallel **HTTP Request** nodes fetch Abyss usage, Theater usage, KeqingMains, and Helper Team guides (`retryOnFail` + `continueRegularOutput`).
+   - Four parallel **HTTP Request** nodes fetch live v7.2 tier-list, teams, Helper Team builds, and team-comp guides (`genshin.gg` tier-list/teams/builds + `genshin-builds.com/en/teams`, all overridable via `META_*_SOURCE_URL`; `retryOnFail` + `continueRegularOutput`).
    - **Merge** nodes join all four branches before **Build LLM Prompt** runs once.
    - **Normalize Meta via LLM** calls `${META_LLM_BASE_URL}/chat/completions` with `response_format: { type: "json_object" }`.
    - **Validate & Normalize** strips any markdown fences and enforces every rule in `meta-n8n/schema/meta.schema.json` (throwing on any violation so invalid output never overwrites `meta.json`).
