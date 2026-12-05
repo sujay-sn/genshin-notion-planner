@@ -6,7 +6,10 @@ import argparse
 import asyncio
 import contextlib
 import io
+import json
+import os
 import sys
+import tempfile
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -22,11 +25,14 @@ from gplanner.hoyolab.client import HoyolabAuthError, HoyolabClient, HoyolabErro
 from gplanner.hoyolab.map import MapApi, MapError, MapResult, load_map
 from gplanner.meta import client as meta_client
 from gplanner.meta.client import MetaError, MetaResult, load_meta_from_settings
+from gplanner.meta.schema import MetaData
 from gplanner.models import (
+    AmbrData,
     BatchCostResult,
     BatchMaterialSource,
     BuildTarget,
     CharacterSnapshot,
+    FarmTeam,
     Material,
     MaterialCost,
     RosterResult,
@@ -41,6 +47,7 @@ from gplanner.notion.daily import (
     find_daily_pages,
     plan_daily,
     read_farm,
+    read_teams,
 )
 from gplanner.notion.needs import (
     MaterialsPlan,
@@ -77,10 +84,17 @@ from gplanner.notion.schema import (
 )
 from gplanner.planner import classify
 from gplanner.planner.build_card import build_character_card
-from gplanner.planner.daily import CHECKLIST_HEADING, FARM_HEADING, DailyPage, build_daily
+from gplanner.planner.daily import (
+    CHECKLIST_HEADING,
+    OVERWORLD_HEADING,
+    RESIN_PLAN_HEADING,
+    DailyPage,
+    build_daily,
+)
 from gplanner.planner.needs import cost_request
 from gplanner.planner.recommend import RecommendationPlan
 from gplanner.planner.recommend import recommend as build_recommendations
+from gplanner.planner.snapshot import build_snapshot
 
 EXIT_OK = 0
 EXIT_FAILED = 1
@@ -161,6 +175,7 @@ class RosterRun:
     plan: RosterPlan
     cards: tuple[CardPlan, ...] = ()
     warnings: tuple[str, ...] = ()
+    ambr_data: AmbrData | None = None
 
 
 def _whole_int(value: Any) -> int | None:
@@ -233,7 +248,13 @@ async def _sync_roster(settings: Settings, *, dry_run: bool, all_cards: bool = F
             *plan.warnings,
             *(c.body.warning for c in card_plans if c.body.warning),
         )
-        return RosterRun(roster=roster, plan=plan, cards=tuple(card_plans), warnings=warnings)
+        return RosterRun(
+            roster=roster,
+            plan=plan,
+            cards=tuple(card_plans),
+            warnings=warnings,
+            ambr_data=ambr_result.data,
+        )
     finally:
         await notion.aclose()
 
@@ -307,6 +328,7 @@ class NeedsRun:
     calculator_line: str = ""
     notes: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    ambr_data: AmbrData | None = None
 
 
 async def _costs(
@@ -474,7 +496,12 @@ def _unclassified_warnings(
     return warnings
 
 
-async def _sync_needs(settings: Settings, *, dry_run: bool) -> NeedsRun:
+async def _sync_needs(
+    settings: Settings,
+    *,
+    dry_run: bool,
+    ambr_data: AmbrData | None = None,
+) -> NeedsRun:
     run = NeedsRun()
     # Bad data files stop the run before any request.
     data_dir = classify.default_data_dir()
@@ -496,10 +523,15 @@ async def _sync_needs(settings: Settings, *, dry_run: bool) -> NeedsRun:
         run.map_line = _map_line(map_result)
         run.warnings.extend(map_result.warnings)
 
-        async with AmbrApi() as fetch:
-            ambr_result = await load_ambr(fetch, ambr_client.default_cache_dir())
-        run.ambr_line = _ambr_line(ambr_result)
-        run.warnings.extend(ambr_result.warnings)
+        if ambr_data is None:
+            async with AmbrApi() as fetch:
+                ambr_result = await load_ambr(fetch, ambr_client.default_cache_dir())
+            run.ambr_line = _ambr_line(ambr_result)
+            run.warnings.extend(ambr_result.warnings)
+            ambr_data = ambr_result.data
+        else:
+            run.ambr_line = f"Ambr: version {ambr_data.version} (cached)."
+        run.ambr_data = ambr_data
 
         all_costs = [cost for page_costs in costs.values() for cost in page_costs]
         materials = classify.classify_all(
@@ -508,7 +540,7 @@ async def _sync_needs(settings: Settings, *, dry_run: bool) -> NeedsRun:
             map_result.data,
             overrides,
             batch_sources=batch_sources,
-            ambr_data=ambr_result.data,
+            ambr_data=ambr_data,
             owned_by_item=owned_by_item,
         )
         run.warnings.extend(_unclassified_warnings(materials, targets, costs, map_result))
@@ -587,6 +619,37 @@ def cmd_sync_needs(args: argparse.Namespace) -> int:
 # daily
 
 
+def default_snapshot_file() -> Path:
+    return project_root() / "out" / "snapshot.json"
+
+
+def _resolve_snapshot_path(
+    settings: Settings, *, snapshot_file: Path | None, no_snapshot: bool
+) -> Path | None:
+    if no_snapshot:
+        return None
+    if snapshot_file is not None:
+        return snapshot_file.expanduser().resolve()
+    if settings.snapshot_file is not None:
+        raw = Path(settings.snapshot_file).expanduser()
+        return raw if raw.is_absolute() else project_root() / raw
+    return default_snapshot_file()
+
+
+def _write_snapshot(path: Path, payload: Mapping[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=".snapshot-", suffix=".tmp", dir=path.parent)
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle, ensure_ascii=False, indent=2)
+            handle.write("\n")
+        os.replace(tmp_path, path)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
 @dataclass
 class DailyRun:
     page: DailyPage
@@ -594,6 +657,8 @@ class DailyRun:
     map_line: str
     warnings: list[str]
     cookies_expired: bool
+    snapshot_path: Path | None = None
+    snapshot_written: bool = False
 
 
 async def _daily(
@@ -602,6 +667,11 @@ async def _daily(
     dry_run: bool,
     run_warnings: Sequence[str] = (),
     cookies_expired: bool = False,
+    snapshot_path: Path | None = None,
+    roster_characters: Sequence[CharacterSnapshot] = (),
+    recommendation_plan: RecommendationPlan | None = None,
+    meta_data: MetaData | None = None,
+    ambr_data: AmbrData | None = None,
 ) -> DailyRun:
     """Build and write the day's page.
 
@@ -609,6 +679,10 @@ async def _daily(
     page. With ``cookies_expired`` already known, Real-Time Notes aren't asked
     for again.
     """
+    # Bad data files stop the run before any request.
+    artifact_domains = classify.load_artifact_domains(
+        classify.default_data_dir() / "artifact_domains.yaml"
+    )
     clock = Clock(settings)
     now = clock.now_utc()
     notion = make_client(settings)
@@ -617,6 +691,11 @@ async def _daily(
         materials_ds = await require_schema(notion, MATERIALS, settings.notion_ds_materials)
         needs_ds = await require_schema(notion, NEEDS, settings.notion_ds_needs)
         daily_ds = await require_schema(notion, DAILY, settings.notion_ds_daily)
+        teams_ds = (
+            await require_schema(notion, TEAMS, settings.notion_ds_teams)
+            if settings.notion_ds_teams
+            else None
+        )
 
         # The page gets written even when HoYoLAB or the map fail (DESIGN.md section 11).
         page_warnings: list[str] = list(run_warnings)
@@ -636,10 +715,23 @@ async def _daily(
         if map_result.source not in ("fetched", "cached"):
             page_warnings.extend(map_result.warnings)
 
+        if ambr_data is None:
+            try:
+                async with AmbrApi() as fetch:
+                    ambr_result = await load_ambr(fetch, ambr_client.default_cache_dir())
+                ambr_data = ambr_result.data
+                if ambr_result.source not in ("fetched", "cached"):
+                    page_warnings.extend(ambr_result.warnings)
+            except AmbrError as exc:
+                page_warnings.append(f"Ambr: {exc}")
+
         characters, materials, needs = read_farm(
             await fetch_all(notion, characters_ds, "Characters"),
             await fetch_all(notion, materials_ds, "Materials"),
             await fetch_all(notion, needs_ds, "Needs"),
+        )
+        teams: list[FarmTeam] = (
+            read_teams(await fetch_all(notion, teams_ds, "Teams")) if teams_ds is not None else []
         )
         page = build_daily(
             clock,
@@ -648,6 +740,9 @@ async def _daily(
             materials=materials,
             characters=characters,
             needs=needs,
+            teams=teams,
+            artifact_domains=artifact_domains,
+            ambr_data=ambr_data,
             warnings=page_warnings,
             map_block_id=settings.notion_map_block_id,
         )
@@ -664,12 +759,37 @@ async def _daily(
         )
         if not dry_run:
             await apply_daily(notion, daily_ds, plan, sleep=pace_writes)
+
+        warnings = [*page.warnings, *plan.warnings]
+        snapshot_written = False
+        if snapshot_path is not None:
+            snapshot_payload = build_snapshot(
+                clock,
+                now,
+                local_tz=settings.local_tz,
+                notes=notes,
+                page=page,
+                resin_plan=page.resin_plan,
+                characters=characters,
+                materials=materials,
+                teams=teams,
+                roster=roster_characters,
+                recommendations=recommendation_plan,
+                meta=meta_data,
+                warnings=warnings,
+            )
+            if not dry_run:
+                _write_snapshot(snapshot_path, snapshot_payload)
+                snapshot_written = True
+
         return DailyRun(
             page=page,
             plan=plan,
             map_line=_map_line(map_result),
-            warnings=[*page.warnings, *plan.warnings],
+            warnings=warnings,
             cookies_expired=cookies_expired,
+            snapshot_path=snapshot_path,
+            snapshot_written=snapshot_written,
         )
     finally:
         await notion.aclose()
@@ -682,11 +802,25 @@ def format_daily_run(run: DailyRun, *, dry_run: bool) -> str:
     for block in page.blocks:
         if block.kind == "heading_2":
             heading = block.text
-            if heading == FARM_HEADING:
-                lines.append(f"{FARM_HEADING}: {len(page.farm)} items.")
-            elif heading == CHECKLIST_HEADING:
+            if heading == CHECKLIST_HEADING:
                 lines.append(f"{CHECKLIST_HEADING}:")
-        elif block.kind == "to_do" and heading in (CHECKLIST_HEADING, FARM_HEADING):
+            elif heading == RESIN_PLAN_HEADING:
+                steps_count = len(page.resin_plan.steps)
+                step_word = "step" if steps_count == 1 else "steps"
+                lines.append(
+                    f"{RESIN_PLAN_HEADING}: {steps_count} {step_word} "
+                    f"({page.resin_plan.allocated_resin}/"
+                    f"{page.resin_plan.budget.total_available} resin)."
+                )
+            elif heading == OVERWORLD_HEADING:
+                tasks_count = len(page.resin_plan.overworld_tasks)
+                task_word = "task" if tasks_count == 1 else "tasks"
+                lines.append(f"{OVERWORLD_HEADING}: {tasks_count} {task_word}.")
+        elif block.kind == "to_do" and heading in (
+            CHECKLIST_HEADING,
+            RESIN_PLAN_HEADING,
+            OVERWORLD_HEADING,
+        ):
             lines.append(f"  {block.text}")
     if plan.skipped:
         lines.append(f"Daily page {page.title}: skipped.")
@@ -705,14 +839,22 @@ def format_daily_run(run: DailyRun, *, dry_run: bool) -> str:
             parts.append(f"body rewritten ({len(body.insert)} blocks, {len(body.trash)} trashed)")
         verb = "to update" if dry_run else "updated"
         lines.append(f"Daily page {page.title} {verb}: {'; '.join(parts)}.")
+    if run.snapshot_path is not None:
+        if dry_run:
+            lines.append(f"Snapshot: {run.snapshot_path} (dry run, not written).")
+        else:
+            lines.append(f"Snapshot: {run.snapshot_path}.")
     return "\n".join(line for line in lines if line)
 
 
 def cmd_daily(args: argparse.Namespace) -> int:
     try:
         settings = Settings.load()
-        run = asyncio.run(_daily(settings, dry_run=args.dry_run))
-    except (ConfigError, NotionError) as exc:
+        snapshot_path = _resolve_snapshot_path(
+            settings, snapshot_file=args.snapshot_file, no_snapshot=args.no_snapshot
+        )
+        run = asyncio.run(_daily(settings, dry_run=args.dry_run, snapshot_path=snapshot_path))
+    except (ConfigError, NotionError, classify.DataFileError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_FAILED
 
@@ -846,6 +988,7 @@ class RecommendRun:
     characters: CharacterRecommendPlan = field(default_factory=CharacterRecommendPlan)
     teams: TeamsPlan = field(default_factory=TeamsPlan)
     warnings: list[str] = field(default_factory=list)
+    ambr_data: AmbrData | None = None
 
 
 async def _recommend(
@@ -854,6 +997,7 @@ async def _recommend(
     dry_run: bool,
     file_override: Path | None = None,
     roster_characters: Sequence[CharacterSnapshot] | None = None,
+    ambr_data: AmbrData | None = None,
 ) -> RecommendRun:
     notion = make_client(settings)
     try:
@@ -864,7 +1008,9 @@ async def _recommend(
             settings, meta_client.default_cache_dir(), file_override=file_override, dry_run=dry_run
         )
         if meta_result.data is None:
-            return RecommendRun(meta=meta_result, warnings=list(meta_result.warnings))
+            return RecommendRun(
+                meta=meta_result, warnings=list(meta_result.warnings), ambr_data=ambr_data
+            )
 
         roster_warnings: tuple[str, ...] = ()
         if roster_characters is None:
@@ -872,8 +1018,12 @@ async def _recommend(
             roster_characters = roster.characters
             roster_warnings = roster.warnings
 
-        async with AmbrApi() as fetch:
-            ambr_result = await load_ambr(fetch, ambr_client.default_cache_dir())
+        ambr_warnings: tuple[str, ...] = ()
+        if ambr_data is None:
+            async with AmbrApi() as fetch:
+                ambr_result = await load_ambr(fetch, ambr_client.default_cache_dir())
+            ambr_data = ambr_result.data
+            ambr_warnings = ambr_result.warnings
 
         character_pages = await fetch_pages(notion, characters_ds)
         team_pages = await fetch_teams(notion, teams_ds)
@@ -885,7 +1035,7 @@ async def _recommend(
         rec_plan = build_recommendations(
             roster_characters,
             meta_result.data,
-            ambr_data=ambr_result.data,
+            ambr_data=ambr_data,
             manual_overrides=manual_overrides,
             forced_active_team_keys=forced_active,
             forced_inactive_team_keys=forced_inactive,
@@ -900,7 +1050,7 @@ async def _recommend(
 
         warnings = [
             *meta_result.warnings,
-            *ambr_result.warnings,
+            *ambr_warnings,
             *roster_warnings,
             *char_override_warnings,
             *team_override_warnings,
@@ -914,6 +1064,7 @@ async def _recommend(
             characters=char_plan,
             teams=teams_plan,
             warnings=warnings,
+            ambr_data=ambr_data,
         )
     finally:
         await notion.aclose()
@@ -1021,7 +1172,12 @@ def _section(name: str) -> None:
     print(f"-- {name}")
 
 
-async def _run(settings: Settings, *, dry_run: bool) -> RunResult:
+async def _run(
+    settings: Settings,
+    *,
+    dry_run: bool,
+    snapshot_path: Path | None = None,
+) -> RunResult:
     """refresh-map, sync-roster, recommend, sync-needs, then daily (DESIGN.md sections 8 and 11).
 
     A failed step is reported and the run goes on, so the daily page still
@@ -1030,6 +1186,8 @@ async def _run(settings: Settings, *, dry_run: bool) -> RunResult:
     """
     result = RunResult()
     roster_run: RosterRun | None = None
+    rec_run: RecommendRun | None = None
+    ambr_data: AmbrData | None = None
     meta_warnings: list[str] = []
 
     _section("refresh-map")
@@ -1054,6 +1212,7 @@ async def _run(settings: Settings, *, dry_run: bool) -> RunResult:
         result.failures.append(f"Roster not synced: {exc}")
         print(f"Failed: {exc}")
     else:
+        ambr_data = roster_run.ambr_data
         print(format_plan(roster_run.plan, dry_run=dry_run))
         if summary := format_cards_summary(roster_run.cards, dry_run=dry_run):
             print(summary)
@@ -1072,6 +1231,7 @@ async def _run(settings: Settings, *, dry_run: bool) -> RunResult:
                 settings,
                 dry_run=dry_run,
                 roster_characters=roster_run.roster.characters,
+                ambr_data=ambr_data,
             )
         except NotionSchemaError:
             raise
@@ -1079,6 +1239,8 @@ async def _run(settings: Settings, *, dry_run: bool) -> RunResult:
             result.failures.append(f"Recommendations not synced: {exc}")
             print(f"Failed: {exc}")
         else:
+            if ambr_data is None and rec_run.ambr_data is not None:
+                ambr_data = rec_run.ambr_data
             if rec_run.meta.data is None:
                 if settings.meta_file is None and settings.meta_url is None:
                     print("Skipped: no meta data configured.")
@@ -1104,7 +1266,7 @@ async def _run(settings: Settings, *, dry_run: bool) -> RunResult:
         print("Skipped: the cookies were rejected.")
     else:
         try:
-            needs = await _sync_needs(settings, dry_run=dry_run)
+            needs = await _sync_needs(settings, dry_run=dry_run, ambr_data=ambr_data)
         except NotionSchemaError:
             raise
         except HoyolabAuthError as exc:
@@ -1115,6 +1277,8 @@ async def _run(settings: Settings, *, dry_run: bool) -> RunResult:
             result.failures.append(f"Needs not synced: {exc}")
             print(f"Failed: {exc}")
         else:
+            if ambr_data is None and needs.ambr_data is not None:
+                ambr_data = needs.ambr_data
             print(format_needs_run(needs, dry_run=dry_run))
             for note in needs.notes:
                 print(f"note: {note}")
@@ -1126,6 +1290,11 @@ async def _run(settings: Settings, *, dry_run: bool) -> RunResult:
         dry_run=dry_run,
         run_warnings=[*result.failures, *meta_warnings],
         cookies_expired=result.cookies_expired,
+        snapshot_path=snapshot_path,
+        roster_characters=roster_run.roster.characters if roster_run is not None else (),
+        recommendation_plan=rec_run.plan if rec_run is not None else None,
+        meta_data=rec_run.meta.data if rec_run is not None else None,
+        ambr_data=ambr_data,
     )
     result.cookies_expired = result.cookies_expired or result.daily.cookies_expired
     print(format_daily_run(result.daily, dry_run=dry_run))
@@ -1138,6 +1307,9 @@ def cmd_run(args: argparse.Namespace) -> int:
     with _logging_to(log_file):
         try:
             settings = Settings.load()
+            snapshot_path = _resolve_snapshot_path(
+                settings, snapshot_file=args.snapshot_file, no_snapshot=args.no_snapshot
+            )
             clock = Clock(settings)
             now = clock.now_utc()
             mode = ", dry run" if args.dry_run else ""
@@ -1146,8 +1318,8 @@ def cmd_run(args: argparse.Namespace) -> int:
                 f"({now.isoformat(timespec='minutes')}), "
                 f"server day {day_title(clock.server_day(now))}{mode}"
             )
-            result = asyncio.run(_run(settings, dry_run=args.dry_run))
-        except (ConfigError, NotionError) as exc:
+            result = asyncio.run(_run(settings, dry_run=args.dry_run, snapshot_path=snapshot_path))
+        except (ConfigError, NotionError, classify.DataFileError) as exc:
             print(f"error: {exc}", file=sys.stderr)
             print("== run failed: the daily page was not written.")
             return EXIT_FAILED
@@ -1202,12 +1374,25 @@ def build_parser() -> argparse.ArgumentParser:
     needs.set_defaults(func=cmd_sync_needs)
 
     daily = commands.add_parser(
-        "daily", help="Create or update today's Daily Log page: resin, checklist, farm list, map."
+        "daily",
+        help="Create or update today's Daily Log page: resin plan, tasks, checklist, map.",
     )
     daily.add_argument(
         "--dry-run",
         action="store_true",
         help="Print what would change and write nothing to Notion.",
+    )
+    daily_snapshot = daily.add_mutually_exclusive_group()
+    daily_snapshot.add_argument(
+        "--snapshot-file",
+        type=Path,
+        help=(
+            "Write the structured JSON snapshot here. "
+            "Default: out/snapshot.json in the project folder."
+        ),
+    )
+    daily_snapshot.add_argument(
+        "--no-snapshot", action="store_true", help="Skip writing snapshot.json."
     )
     daily.set_defaults(func=cmd_daily)
 
@@ -1277,6 +1462,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="Append the output here. Default: logs/run.log in the project folder.",
     )
     log.add_argument("--no-log", action="store_true", help="Only print. Keep no log file.")
+    run_snapshot = run.add_mutually_exclusive_group()
+    run_snapshot.add_argument(
+        "--snapshot-file",
+        type=Path,
+        help=(
+            "Write the structured JSON snapshot here. "
+            "Default: out/snapshot.json in the project folder."
+        ),
+    )
+    run_snapshot.add_argument(
+        "--no-snapshot", action="store_true", help="Skip writing snapshot.json."
+    )
     run.set_defaults(func=cmd_run)
     return parser
 

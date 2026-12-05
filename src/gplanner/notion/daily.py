@@ -27,6 +27,7 @@ from gplanner.models import (
     FarmCharacter,
     FarmMaterial,
     FarmNeed,
+    FarmTeam,
     PageBlock,
     Segment,
 )
@@ -55,7 +56,7 @@ TEXT_KINDS = ("heading_2", "paragraph", "bulleted_list_item", "to_do")
 
 
 def _whole(value: Any) -> int | None:
-    if isinstance(value, int | float) and float(value).is_integer():
+    if not isinstance(value, bool) and isinstance(value, int | float) and float(value).is_integer():
         return int(value)
     return None
 
@@ -79,8 +80,18 @@ def read_farm(
 ) -> tuple[list[FarmCharacter], list[FarmMaterial], list[FarmNeed]]:
     """Notion pages as the planner's inputs. Page IDs come back without dashes."""
     farm_characters = []
+    char_names = [
+        "Name",
+        "Priority",
+        "HoYo ID",
+        "Building",
+        "Build status",
+        "Recommended set",
+        "Build check",
+    ]
     for page in characters:
-        v = page_values(page, ["Name", "Priority"])
+        v = page_values(page, char_names)
+        building = bool(v["Building"]) if "Building" in v else True
         farm_characters.append(
             FarmCharacter(
                 bare_id(page["id"]),
@@ -88,13 +99,27 @@ def read_farm(
                 _whole(v.get("Priority")),
                 icon=external_url(page.get("icon")),
                 cover=external_url(page.get("cover")),
+                hoyo_id=_whole(v.get("HoYo ID")),
+                building=building,
+                build_status=v.get("Build status"),
+                recommended_set=v.get("Recommended set") or "",
+                build_check=v.get("Build check") or "",
             )
         )
 
     farm_materials = []
-    names = ["Name", "Type", "Source", "Region", "Farm days", "Map link"]
+    mat_names = [
+        "Name",
+        "HoYo item ID",
+        "Type",
+        "Source",
+        "Region",
+        "Farm days",
+        "Resin cost",
+        "Map link",
+    ]
     for page in materials:
-        v = page_values(page, names)
+        v = page_values(page, mat_names)
         farm_materials.append(
             FarmMaterial(
                 page_id=bare_id(page["id"]),
@@ -107,6 +132,8 @@ def read_farm(
                 short_by=_whole(_formula(page, "Short by")),
                 back_at=_formula(page, "Back at"),
                 icon=external_url(page.get("icon")),
+                item_id=_whole(v.get("HoYo item ID")),
+                resin_cost=_whole(v.get("Resin cost")),
             )
         )
 
@@ -118,6 +145,28 @@ def read_farm(
         if len(chars) == 1 and len(mats) == 1 and quantity:
             farm_needs.append(FarmNeed(chars[0], mats[0], quantity))
     return farm_characters, farm_materials, farm_needs
+
+
+def read_teams(pages: Sequence[dict[str, Any]]) -> list[FarmTeam]:
+    """Teams pages as the daily planner and snapshot exporter read them."""
+    names = ["Name", "Team key", "Active", "Members", "Readiness %", "Archetype", "Notes"]
+    teams: list[FarmTeam] = []
+    for page in pages:
+        v = page_values(page, names)
+        members = tuple(bare_id(m) for m in (v.get("Members") or ()))
+        teams.append(
+            FarmTeam(
+                page_id=bare_id(page["id"]),
+                name=v.get("Name") or "(untitled)",
+                team_key=(v.get("Team key") or "").strip(),
+                active=bool(v.get("Active")),
+                member_pages=members,
+                readiness_pct=_whole(v.get("Readiness %")),
+                archetype=v.get("Archetype") or "",
+                notes=v.get("Notes") or "",
+            )
+        )
+    return teams
 
 
 # Blocks
