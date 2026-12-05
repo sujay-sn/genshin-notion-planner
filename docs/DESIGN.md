@@ -218,7 +218,7 @@ Each material the calculator returns gets a type, a source, farm days, an icon, 
 
 ### 6.1 Databases
 
-`init-notion` creates all four databases under `NOTION_PARENT_PAGE_ID` and writes each data source ID to `.env` as soon as that database exists. It's safe to run again: databases whose ID is set are skipped, and the Materials finishing steps (naming the Needs relation, then the rollup and formulas) only add what's missing. `init-notion --dry-run` prints what it would create. `init-notion --check` confirms every property is still there with the right type, and names any that isn't. sync-roster runs the same check on Characters first, and stops if anything is wrong. The first real run on 28 Nov 2026 settled the API details the docs left open:
+`init-notion` creates all five databases (`Characters`, `Materials`, `Needs`, `Daily Log`, and `Teams` in M9) under `NOTION_PARENT_PAGE_ID` and writes each data source ID to `.env` as soon as that database exists. It's safe to run again: databases whose ID is set are skipped, existing databases gain any newly added schema properties without touching existing ones, and the Materials finishing steps (naming the Needs relation, then the rollup and formulas) only add what's missing. `init-notion --dry-run` prints what it would create. `init-notion --check` confirms every property is still there with the right type, and names any that isn't. sync-roster runs the same check on Characters first, and stops if anything is wrong. The first real run on 28 Nov 2026 settled the API details the docs left open:
 
 - Notion kept the reverse relation name given on create (`synced_property_name`). The rename step stays as a fallback.
 - It accepted select properties created with an explicit empty `options` list.
@@ -261,7 +261,8 @@ Default auto-pilot build targets (when `Manual override` is unchecked): **Charac
 | Members | relation to Characters | script |
 | Readiness % | number | script |
 | Notes | text (synergy, key constellations, missing slot if any) | script |
-| Active | checkbox | auto-pilot default (top 2 non-overlapping Spiral Abyss teams = 8 chars; once both are `Ready`, expands to a 3rd non-overlapping team = 12 chars for Stygian Onslaught / Imaginarium Theater), overridden by you |
+| Active | checkbox | auto-pilot (you when `Manual override` is ticked; top 2 non-overlapping Spiral Abyss teams = 8 chars, expanding to a 3rd non-overlapping 4/4 team = 12 chars once both are `Ready`) |
+| Manual override *(M9)* | checkbox | you |
 
 Talent levels are base levels: what the talent books raise, what targets mean, and what the calculator expects. A C5 character showing 13 in game has 10 here. Section 4.1 explains how they're worked out.
 
@@ -318,9 +319,9 @@ A Notion relation can't carry a quantity on its own, and that's why this table e
 
 Each property belongs to the script or to you, never both. The script reads your properties and writes only its own. Formulas and rollups belong to Notion. `init-notion` writes them, and nothing touches them after that.
 
-In v3 (M9), `Characters` adds an explicit **`Manual override`** checkbox (owned by you):
-- When **`Manual override` is unchecked** (default), the recommender owns `Building`, `Priority`, `Target level`, and `Target Normal / Skill / Burst`—driving them automatically from your active `Teams` and `meta.json` stop-points.
-- When **`Manual override` is checked**, you own those fields and the script never touches them on that character. Type a note or lock a target, and nothing overwrites it.
+In v3 (M9), both `Characters` and `Teams` add an explicit **`Manual override`** checkbox (owned by you):
+- On `Characters`: when **`Manual override` is unchecked** (default), the recommender owns `Building`, `Priority`, `Target level`, and `Target Normal / Skill / Burst`—driving them automatically from your active `Teams` and `meta.json` stop-points. When **`Manual override` is checked**, you own those fields and the script never touches them on that character.
+- On `Teams`: when **`Manual override` is unchecked** (default), the recommender owns `Active` (activating the top 2 non-overlapping teams, expanding to a 3rd once both are `Ready`, and deactivating stale teams). When **`Manual override` is checked**, you own `Active` (either pinning a team active or locking it inactive) and the script never overwrites it.
 
 ### 6.3 Daily page layout
 
@@ -392,6 +393,8 @@ Writes go one row at a time, so they aren't atomic. If a run fails partway throu
 
 On 4 Dec 2026 (M7 live verification), `gplanner run --no-log` updated all 66 Characters with avatar icons, namecard covers, and equipped artifact sets, wrote Nahida's visual Build Card, updated all 12 Materials with icons and live `Owned` counts, and created `Fri 4 Dec` with page visuals and live shortages. A rerun of `sync-roster --dry-run`, `sync-needs --dry-run`, and `daily --dry-run` reported zero changes across all databases.
 
+**`recommend`:** check the `Characters` and `Teams` schemas, load `meta.json` (from `--file`, `META_FILE`, `META_URL`, or cache fallback), fetch the roster (or reuse the `sync-roster` result inside `run`) and `AmbrData`, and read user `Manual override` rows from `Characters` and `Teams`. Pure `planner/recommend.py` filters mismatched weapon classes against `ambr_data`, scores owned teams (`4/4` before `3/4`), activates 2 non-overlapping Spiral Abyss teams (expanding to a 3rd `4/4` team once both reach `Ready`), evaluates equipped artifacts/stats/stop-points (`Ready`, `Needs Artifacts`, `Building`, `Queued`), and writes `Meta role`, `Meta tier`, `Build status`, `Build check`, `Recommended set`, `Weapon target`, `Teams`, and (where `Manual override` is unchecked) `Building`, `Priority`, and Lv 90 / talent 8–9 targets. Only changed properties are sent, so a repeat run makes zero writes.
+
 **`sync-needs`:** check the Characters, Materials and Needs schemas, then read Characters where Building is checked, along with your targets. A blank target means no change, and a target below the current level is ignored with a warning. For each character whose levels or targets changed, ask the calculator for the cost. The request holds every input, so its answer is cached in `.cache/calculator/` and reused until the request changes. Load the map data as refresh-map does, classify each material (section 5), and upsert it into Materials by HoYo item ID. Then diff each character's needs against their Needs rows: create, update the quantity, or trash what's no longer needed. Rows of characters no longer marked Building are trashed. A character whose calculator request failed keeps their rows as they are, with a warning. As with sync-roster, only changed script-owned properties are sent, so a second run makes zero writes.
 
 The first real run on 28 Nov 2026 built Nahida from level 80 to 90, with talent targets. It created 12 Materials and 12 Needs rows. Every quantity matched the game's ascension and talent cost tables, and Short by in Notion came out right. All 12 materials were classified once the first live check had added overrides for the Fungi drops, Quelled Creeper and Puppet Strings. A second run made zero writes and answered from the calculator cache without a request. That meets M3's "Done when" (section 16).
@@ -402,7 +405,7 @@ On 4 Dec 2026 (M6 live verification), `init-notion` added `Equipped set` to Char
 
 The first live run was on 28 Nov 2026, after the 3 PM reset, so the server day was already Sunday 29 Nov. sync-needs first moved Kalpalata Lotus's Map link to `lang=en-us` without the `utm_*` parameters. `daily` then created "Sun 29 Nov" in one request with 12 farm items for Nahida. As it should on a Sunday, the list included every Ingenuity book along with the Fungi drops, bosses, Hero's Wit, Mora and Kalpalata Lotus. The map came in as a synced copy of the block on the parent page. Resin full at read back as 07:34 UTC, 2:34 AM Boston time, matching the header. You then checked three more things. The map shows at the size set on the original. A second run, after the thousands-separator fix, edited the Mora to-do in place and kept a tick you'd made. A third run reported the page unchanged. That meets M4's "Done when" (section 16).
 
-**`run`:** refresh-map, sync-roster, sync-needs, then daily. This is what the scheduler calls. A step that fails is reported and the run goes on to the next, and daily lists each failed or skipped step under the page's warnings (section 11). The exit code is non-zero if any step failed or the cookies were rejected, so Task Scheduler's "Last Run Result" shows it. `run` appends everything it prints to `logs/run.log` in the project folder, starting with a line giving the local and UTC time and the server day, and ending with "run finished" or what went wrong. `--log-file` picks another file and `--no-log` keeps none. The individual commands only print.
+**`run`:** refresh-map, sync-roster, recommend, sync-needs, then daily. This is what the scheduler calls. `recommend` reuses the `sync-roster` roster so HoYoLAB isn't fetched twice, skips gracefully if no meta source is configured yet, and forwards any `old cache` meta warning to `daily`. A step that fails is reported and the run goes on to the next, and daily lists each failed or skipped step under the page's warnings (section 11). The exit code is non-zero if any step failed or the cookies were rejected, so Task Scheduler's "Last Run Result" shows it. `run` appends everything it prints to `logs/run.log` in the project folder, starting with a line giving the local and UTC time and the server day, and ending with "run finished" or what went wrong. `--log-file` picks another file and `--no-log` keeps none. The individual commands only print.
 
 Every command takes `--dry-run`, which prints what would change and writes nothing to Notion. sync-needs still fills the local caches in `.cache/`, since they hold only public map data and calculator answers. `refresh-map --dry-run` only checks the map version.
 
@@ -440,6 +443,7 @@ genshin-notion-planner/
 │   │   ├── build_card.py
 │   │   ├── client.py
 │   │   ├── props.py
+│   │   ├── recommend.py
 │   │   ├── schema.py
 │   │   ├── repo.py
 │   │   ├── needs.py
@@ -448,7 +452,8 @@ genshin-notion-planner/
 │       ├── build_card.py
 │       ├── needs.py
 │       ├── classify.py
-│       └── daily.py
+│       ├── daily.py
+│       └── recommend.py
 ├── data/
 │   ├── domain_schedule.yaml
 │   └── material_overrides.yaml
@@ -476,8 +481,10 @@ genshin-notion-planner/
 │   ├── test_notion_daily.py
 │   ├── test_notion_needs.py
 │   ├── test_notion_props.py
+│   ├── test_notion_recommend.py
 │   ├── test_notion_repo.py
 │   ├── test_notion_schema.py
+│   ├── test_recommend.py
 │   └── fake_notion.py
 ├── .github/workflows/
 │   └── ci.yml
@@ -609,6 +616,7 @@ GitHub Actions is worth trying once the local run is reliable (`cron: "10 20 * *
 10. ~~**Does starting one level up work for "Ascended at cap"?**~~ Resolved by the live run on 28 Nov 2026: yes. For Nahida, Lv 81 -> 90 instead of 80 -> 90 dropped exactly the sixth ascension's materials (6 Nagadus Emerald Gemstone, 20 Quelled Creeper, 60 Kalpalata Lotus, 24 Crystalline Cyst Dust), plus 10 Hero's Wit and about 157,000 Mora. That's 120,000 Mora for the ascension and the rest for one level of EXP. So at the 80 cap the undercount is 10 Hero's Wit and about 37,000 Mora. That's small enough to accept. The same run showed that the calculator accepts the request genshin.py builds from a `CostRequest`.
 11. ~~**Domain days for Natlan, Nod-Krai and Snezhnaya.**~~ Resolved on 2 Dec 2026: **yes, automatic from both `v3/batch_compute` and `ambr`.** Live `v3/batch_compute` returned `dungeon_calendar: {dungeon_name: "Steeple of Ignorance", drop_day: ["6", "1", "4"]}` (`0=Mon..6=Sun`), plus `MT_MONSTER` / `MT_WEEKLY_DUNGEON` boss names and icons. Live `gi.yatta.moe/api/v2/en/dailyDungeon` also returned HTTP 200 with all 16 Monday domains across all regions. Both are wired in M6.
 12. ~~**Do external asset CDNs load cleanly inside Notion?**~~ Resolved on 2 Dec 2026: **yes.** All 8 tested URLs across `act-webstatic.hoyoverse.com` (display portrait, weapon, talent, artifact, material), `enka.network/ui` (avatar icon), and `gi.yatta.moe/assets/UI` (avatar icon, namecard banner) returned `HTTP 200 image/png` without a `Referer` header, and a live Notion test page visually confirmed page `icon`, page `cover`, and all 7 inline `image` blocks render cleanly.
+13. ~~**Team `Manual override` and LLM `meta.json` edge cases (M9).**~~ Resolved in M9: `Teams` adds the same user-owned `Manual override` checkbox as `Characters` so progressive 2→3 team expansion works on existing `Teams` rows without overwriting pinned active/inactive overrides; `planner/recommend.py` cross-checks `ranked_weapons` against `ambr_data` weapon types (filtering mismatched LLM weapon classes with a warning) and assigns `(8, 8, 8)` / `(1, 8, 8)` fallback targets when a `teams[*].slots` character is absent from `meta.characters`.
 
 ## 16. Build plan
 
@@ -623,7 +631,7 @@ GitHub Actions is worth trying once the local run is reliable (`cron: "10 20 * *
 | M6 | Done | `v3/batch_compute` (`uid`/`region`, live `lack_num`/inventory, `drop_day`, boss/monster sources, weapon costs); full-roster equipped artifacts & live stats; patch-cached `ambr` (`gi.yatta.moe`) adapter | `sync-roster` & `sync-needs` run with zero manual `Owned` counts and auto-classify materials across all regions including Natlan/Nod-Krai/Snezhnaya |
 | M7 | Done | Visual Notion workspace: `Characters` avatar `icon` + namecard `cover` + Build Card body (preserving notes below divider); `Materials` icons; `Daily Log` domain banners | Gallery view shows character namecard cards, icons appear across databases, and Nahida's page renders her visual build sheet without touching user notes |
 | M8 | Done | **Local-first n8n meta pipeline (`meta-n8n/`):** Docker Compose (n8n + Postgres) + exportable weekly workflow JSON fetching live v7.2 sources (`genshin.gg` tier-list/teams/builds + `genshin-builds.com/en/teams`) → `meta.json` + strict schema + `gplanner sync-meta` loader/cache *(live Docker/n8n & `sync-meta` verified)* | Local n8n workflow produces a valid `meta.json` with current meta DPS/supports, teams, and build stop-points; `gplanner` validates and caches it cleanly |
-| M9 | Planned | Pure `planner/recommend.py` matching `meta.json` against owned roster (constellations, weapons, artifacts); `Teams` database; progressive auto-pilot (2 Abyss teams → 3rd Stygian Onslaught/Theater team once Ready) setting Lv 90 char/weapon & resin-efficient talent targets in `Characters` while honoring `Manual override` | System ranks your top buildable meta teams, auto-populates build priorities and stop-points, and never overwrites `Manual override` rows |
+| M9 | Done *(offline verified)* | Pure `planner/recommend.py` matching `meta.json` against owned roster (constellations, weapons, artifacts); `Teams` database; progressive auto-pilot (2 Abyss teams → 3rd Stygian Onslaught/Theater team once Ready) setting Lv 90 char/weapon & resin-efficient talent targets in `Characters` while honoring `Manual override`; `gplanner recommend` & `gplanner run` pipeline integration *(verified offline via `pytest`, `FakeNotion`, cached `meta.json`/`ambr` regression tests, and `--dry-run` CLI checks)* | System ranks your top buildable meta teams, auto-populates build priorities and stop-points, and never overwrites `Manual override` rows |
 | M10 | Planned | Pure `planner/resin.py` dynamic daily resin budgeter (`current + regen before reset`, Condensed equivalents; Monday weekly bosses only when drops are lacked → day-locked weapon/talent domains → bosses/ley lines → shared artifact domains + 0-resin overworld routes) rendered on `Daily Log` + structured `snapshot.json` export | Daily Log shows a complete dynamic-resin run-by-run action plan (with Condensed counts & domain banners) + 0-resin map routes matching today's server day and live shortages |
 | M11a | Planned | **Local Web App & API (`web/`):** React + Vite + TypeScript (Cloudflare Vite plugin on Workers) + Hono API + D1 + R2 running locally via `cf dev`; visual Genshin build cards, meta teams, live reset/resin countdowns, interactive resin budgeter, sync logs, public demo mode, and `POST /api/ingest` sink from `gplanner` | Full end-to-end build (`gplanner` + local n8n + Notion + local `cf dev` web app) runs and passes locally with zero cloud deploy yet |
 | M11b | Planned | **Staged Cloudflare Deployment:** Deploy `web/` to `genshin.<yourdomain>` (D1 + R2 + Access), deploy `meta-n8n/` to `n8n.<yourdomain>` (Cloudflare Containers + Neon Postgres + Access), and run the HoYoLAB cloud-IP check to either promote `gplanner` to a Cloudflare Container Cron or keep it as a lightweight local ingest collector | Both custom subdomains live over HTTPS, weekly n8n updates R2, daily sync updates D1 + Notion cleanly, and public showcase mode works for portfolio viewing |
