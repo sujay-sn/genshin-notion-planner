@@ -25,6 +25,7 @@ from gplanner.config import project_root
 from gplanner.models import (
     UNCLASSIFIED,
     AmbrData,
+    ArtifactDomain,
     BatchMaterialSource,
     MapData,
     Material,
@@ -217,6 +218,58 @@ def parse_overrides(raw: Mapping[str, Any], source: str = "material_overrides.ya
 
 def load_overrides(path: Path) -> Overrides:
     return parse_overrides(_load_yaml(path), path.name)
+
+
+# Artifact domains
+
+
+@dataclass(frozen=True)
+class ArtifactDomainMap:
+    domains: tuple[ArtifactDomain, ...] = ()
+
+    def find(self, set_name: str) -> ArtifactDomain | None:
+        key = _key(set_name)
+        if not key:
+            return None
+        for entry in self.domains:
+            if key in (_key(s) for s in entry.sets):
+                return entry
+        return None
+
+
+def parse_artifact_domains(
+    raw: Mapping[str, Any], source: str = "artifact_domains.yaml"
+) -> ArtifactDomainMap:
+    entries = raw.get("domains") or []
+    if not isinstance(entries, list):
+        raise DataFileError(f"{source}: domains must be a list")
+    parsed: list[ArtifactDomain] = []
+    seen: dict[str, str] = {}
+    for index, entry in enumerate(entries):
+        where = f"{source}: domains[{index}]"
+        if not isinstance(entry, dict):
+            raise DataFileError(f"{where}: expected a mapping")
+        domain = _text(entry, "domain", where)
+        region = _text(entry, "region", where, required=False) or None
+        sets = entry.get("sets")
+        if (
+            not isinstance(sets, list)
+            or not sets
+            or not all(isinstance(s, str) and s.strip() for s in sets)
+        ):
+            raise DataFileError(f"{where}: sets must be a non-empty list of set names")
+        cleaned_sets = tuple(s.strip() for s in sets)
+        for set_name in cleaned_sets:
+            k = _key(set_name)
+            if k in seen:
+                raise DataFileError(f"{where}: {set_name!r} is also in {seen[k]}")
+            seen[k] = where
+        parsed.append(ArtifactDomain(domain=domain, region=region, sets=cleaned_sets))
+    return ArtifactDomainMap(tuple(parsed))
+
+
+def load_artifact_domains(path: Path) -> ArtifactDomainMap:
+    return parse_artifact_domains(_load_yaml(path), path.name)
 
 
 # Classification

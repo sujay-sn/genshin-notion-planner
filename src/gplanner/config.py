@@ -76,6 +76,9 @@ class Settings:
     meta_token: str | None = field(default=None, repr=False)
     meta_file: str | None = None
 
+    # Snapshot export (M10: DESIGN.md section 10)
+    snapshot_file: str | None = None
+
     def __post_init__(self) -> None:
         try:
             ZoneInfo(self.local_tz)
@@ -147,6 +150,7 @@ class Settings:
             meta_url=text("META_URL"),
             meta_token=text("META_TOKEN"),
             meta_file=text("META_FILE"),
+            snapshot_file=text("SNAPSHOT_FILE"),
         )
 
 

@@ -145,12 +145,26 @@ def test_naive_datetimes_rejected(clock: Clock) -> None:
         clock.next_reset_local(naive)
     with pytest.raises(ValueError):
         clock.is_server_monday(naive)
+    with pytest.raises(ValueError):
+        clock.seconds_until_reset(naive)
 
 
 def test_default_now_is_used_when_omitted(clock: Clock) -> None:
     reset = clock.next_reset_utc()
     assert reset.tzinfo is UTC
     assert timedelta(0) < reset - datetime.now(UTC) <= timedelta(days=1)
+    secs = clock.seconds_until_reset()
+    assert 0 <= secs <= 86400
+
+
+def test_seconds_until_reset(clock: Clock) -> None:
+    assert clock.seconds_until_reset(utc(2026, 11, 25, 19, 59, 30)) == 30
+    assert clock.seconds_until_reset(utc(2026, 11, 25, 4, 0, 0)) == 16 * 3600
+    # At exact reset, next_reset_utc rolls to the next day (86400s).
+    exact_reset = utc(2026, 11, 25, 20, 0, 0)
+    assert clock.seconds_until_reset(exact_reset) == 86400
+    assert clock.seconds_until_reset(exact_reset - timedelta(microseconds=1)) == 0
+    assert clock.seconds_until_reset(utc(2026, 11, 25, 20, 0, 1)) == 86399
 
 
 # 13: everything comes from config
