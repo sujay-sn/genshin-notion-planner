@@ -1,0 +1,1227 @@
+"""Meta-to-roster recommendation and progressive auto-pilot engine.
+
+Pure: works on ``CharacterSnapshot``, ``MetaData``, and optional ``AmbrData``
+in memory. Zero network calls, zero filesystem or env reads, zero Notion imports.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from collections import Counter
+from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
+from dataclasses import dataclass
+from types import MappingProxyType
+
+from gplanner.meta.schema import (
+    MetaCharacter,
+    MetaData,
+    MetaTeam,
+    MetaWeapon,
+)
+from gplanner.models import (
+    TALENT_SLOTS,
+    AmbrAvatar,
+    AmbrData,
+    AmbrWeapon,
+    CharacterSnapshot,
+    CharacterStat,
+    TalentTargets,
+)
+
+TARGET_CHARACTER_LEVEL = 90
+TARGET_WEAPON_LEVEL = 90
+MAX_AUTOPILOT_TALENT = 9
+MIN_PRIORITY_TALENT = 8
+ABYSS_TEAM_SLOTS = 2
+EXPANDED_TEAM_SLOTS = 3
+VALID_BUILD_STATUSES: tuple[str, ...] = ("Ready", "Needs Artifacts", "Building", "Queued")
+TIER_SCORES: dict[str, int] = {"S+": 5, "S": 4, "A": 3, "B": 2, "C": 1}
+ROLE_PRIORITY: dict[str, int] = {
+    "On-Field DPS": 0,
+    "Sub-DPS": 1,
+    "Support": 2,
+    "Sustain": 3,
+}
+
+_TRAVELER_IDS: frozenset[int] = frozenset({10000005, 10000007})
+_TRAVELER_NAMES: frozenset[str] = frozenset({"traveler", "aether", "lumine"})
+_ELEMENTS: frozenset[str] = frozenset(
+    {"pyro", "hydro", "anemo", "electro", "dendro", "cryo", "geo"}
+)
+_DMG_ELEMENTS: frozenset[str] = _ELEMENTS | frozenset({"physical"})
+
+_TRAVELER_PAREN_RE = re.compile(r"^(traveler|aether|lumine)\s*\(([^)]+)\)$")
+_TRAVELER_PREFIX_RE = re.compile(r"^([a-z]+)\s+(traveler|aether|lumine)$")
+
+_CHARACTER_ALIASES: dict[str, str] = {
+    "kazuha": "kaedehara kazuha",
+    "ayaka": "kamisato ayaka",
+    "ayato": "kamisato ayato",
+    "itto": "arataki itto",
+    "sara": "kujou sara",
+    "heizou": "shikanoin heizou",
+    "kokomi": "sangonomiya kokomi",
+    "shinobu": "kuki shinobu",
+    "raiden": "raiden shogun",
+    "yae": "yae miko",
+    "childe": "tartaglia",
+}
+
+_SLOT_ALIASES: dict[str, str] = {
+    "flower": "flower",
+    "flower of life": "flower",
+    "plume": "plume",
+    "plume of death": "plume",
+    "sands": "sands",
+    "sands of eon": "sands",
+    "goblet": "goblet",
+    "goblet of eonothem": "goblet",
+    "circlet": "circlet",
+    "circlet of logos": "circlet",
+}
+
+_STAT_ALIASES: dict[str, str] = {
+    "em": "elemental mastery",
+    "er": "energy recharge",
+    "cr": "crit rate",
+    "cd": "crit dmg",
+    "healing": "healing bonus",
+}
+
+
+@dataclass(frozen=True)
+class ArtifactCheckResult:
+    set_ok: bool
+    main_stats_ok: bool
+    er_ok: bool
+    benchmarks_ok: bool
+    er_current: float | None
+    er_target: float | None
+    summary: str
+
+    @property
+    def is_ready(self) -> bool:
+        return self.set_ok and self.main_stats_ok and self.er_ok and self.benchmarks_ok
+
+
+@dataclass(frozen=True)
+class ManualCharacterOverride:
+    building: bool = False
+    target_level: int | None = None
+    target_talents: TalentTargets = TalentTargets()
+
+
+@dataclass(frozen=True)
+class CharacterEvaluation:
+    hoyo_id: int
+    name: str
+    in_meta: bool
+    meta_role: str | None
+    meta_tier: str | None
+    build_status: str
+    build_check: str
+    recommended_set: str
+    weapon_target: str
+    valid_weapons: tuple[MetaWeapon, ...]
+    filtered_weapons: tuple[tuple[str, str], ...]
+    target_level: int | None
+    target_talents: TalentTargets
+    weapon_level_ready: bool
+    guaranteed_ready: bool
+    artifacts_ready: bool
+    readiness_score: float
+    building: bool
+    priority: int | None
+    manual_override: bool = False
+
+
+@dataclass(frozen=True)
+class TeamSlotAssignment:
+    slot_index: int
+    requested_character: str
+    role: str
+    required: bool
+    assigned_character: str | None
+    assigned_hoyo_id: int | None
+    is_substitute: bool
+    substitutes_listed: tuple[str, ...]
+    in_meta: bool
+
+
+@dataclass(frozen=True)
+class TeamRecommendation:
+    key: str
+    name: str
+    archetype: str
+    mode: str
+    meta_rank: int
+    usage_pct: float | None
+    meta_score_value: float
+    slots: tuple[TeamSlotAssignment, ...]
+    member_hoyo_ids: tuple[int, ...]
+    exact_owned: int
+    effective_owned: int
+    readiness_pct: int
+    is_ready: bool
+    active: bool
+    notes: str
+    icon_url: str | None
+
+
+@dataclass(frozen=True)
+class RecommendationPlan:
+    teams: tuple[TeamRecommendation, ...]
+    characters: tuple[CharacterEvaluation, ...]
+    active_team_keys: tuple[str, ...]
+    expanded_to_three: bool
+    warnings: tuple[str, ...] = ()
+    notes: tuple[str, ...] = ()
+
+
+def _norm(text: str) -> str:
+    return " ".join(text.split()).casefold()
+
+
+def _parse_traveler(name: str) -> tuple[bool, str | None]:
+    """Return ``(is_traveler, requested_element)`` for a character name."""
+    folded = _norm(name)
+    if folded in _TRAVELER_NAMES:
+        return True, None
+    paren = _TRAVELER_PAREN_RE.fullmatch(folded)
+    if paren:
+        elem = paren.group(2).strip()
+        if elem in _ELEMENTS:
+            return True, elem.title()
+        return True, None
+    prefixed = _TRAVELER_PREFIX_RE.fullmatch(folded)
+    if prefixed and prefixed.group(1) in _ELEMENTS:
+        return True, prefixed.group(1).title()
+    return False, None
+
+
+def _is_snapshot_traveler(char: CharacterSnapshot) -> bool:
+    return char.hoyo_id in _TRAVELER_IDS or _parse_traveler(char.name)[0]
+
+
+def _canonical_char_name(name: str) -> str:
+    folded = _norm(name)
+    return _CHARACTER_ALIASES.get(folded, folded)
+
+
+def _match_unique_suffix(query: str, candidates: Iterable[tuple[str, object]]) -> object | None:
+    """Match a single-token query iff it uniquely equals the last word of one candidate."""
+    folded = _norm(query)
+    if not folded or " " in folded:
+        return None
+    matches = [
+        obj
+        for cand_name, obj in candidates
+        if (words := _norm(cand_name).split()) and words[-1] == folded
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _resolve_meta_character(
+    char: CharacterSnapshot,
+    meta_characters: Sequence[MetaCharacter],
+) -> MetaCharacter | None:
+    is_traveler = _is_snapshot_traveler(char)
+    if is_traveler:
+        traveler_entries = [mc for mc in meta_characters if _parse_traveler(mc.name)[0]]
+        if traveler_entries:
+            char_elem = char.element.casefold()
+            elem_matches = [
+                mc
+                for mc in traveler_entries
+                if (req := _parse_traveler(mc.name)[1]) is not None and req.casefold() == char_elem
+            ]
+            if elem_matches:
+                for mc in elem_matches:
+                    if mc.hoyo_id == char.hoyo_id:
+                        return mc
+                return elem_matches[0]
+            for mc in traveler_entries:
+                if mc.hoyo_id == char.hoyo_id:
+                    return mc
+            return traveler_entries[0]
+
+    for mc in meta_characters:
+        if mc.hoyo_id is not None and mc.hoyo_id == char.hoyo_id:
+            return mc
+
+    target = _canonical_char_name(char.name)
+    for mc in meta_characters:
+        if _canonical_char_name(mc.name) == target:
+            return mc
+
+    matched = _match_unique_suffix(char.name, ((mc.name, mc) for mc in meta_characters))
+    return matched if isinstance(matched, MetaCharacter) else None
+
+
+def _resolve_meta_by_name(
+    name: str,
+    meta_characters: Sequence[MetaCharacter],
+) -> MetaCharacter | None:
+    is_trav, req_elem = _parse_traveler(name)
+    if is_trav:
+        traveler_entries = [mc for mc in meta_characters if _parse_traveler(mc.name)[0]]
+        if traveler_entries:
+            if req_elem is not None:
+                for mc in traveler_entries:
+                    mc_elem = _parse_traveler(mc.name)[1]
+                    if mc_elem is not None and mc_elem.casefold() == req_elem.casefold():
+                        return mc
+            return traveler_entries[0]
+
+    target = _canonical_char_name(name)
+    for mc in meta_characters:
+        if _canonical_char_name(mc.name) == target:
+            return mc
+
+    matched = _match_unique_suffix(name, ((mc.name, mc) for mc in meta_characters))
+    return matched if isinstance(matched, MetaCharacter) else None
+
+
+def _resolve_roster_character(
+    query: str,
+    roster: Sequence[CharacterSnapshot],
+    *,
+    excluded_ids: AbstractSet[int] = frozenset(),
+) -> CharacterSnapshot | None:
+    available = [c for c in roster if c.hoyo_id not in excluded_ids]
+    is_trav, req_elem = _parse_traveler(query)
+    if is_trav:
+        travelers = [c for c in available if _is_snapshot_traveler(c)]
+        if travelers:
+            if req_elem is not None:
+                for c in travelers:
+                    if c.element.casefold() == req_elem.casefold():
+                        return c
+            return travelers[0]
+
+    target = _canonical_char_name(query)
+    for c in available:
+        if _canonical_char_name(c.name) == target:
+            return c
+
+    matched = _match_unique_suffix(query, ((c.name, c) for c in available))
+    return matched if isinstance(matched, CharacterSnapshot) else None
+
+
+def _resolve_ambr_avatar(
+    *,
+    hoyo_id: int | None,
+    name: str,
+    ambr_data: AmbrData | None,
+) -> AmbrAvatar | None:
+    if ambr_data is None:
+        return None
+    if hoyo_id is not None and hoyo_id in ambr_data.avatars:
+        return ambr_data.avatars[hoyo_id]
+    is_trav, _ = _parse_traveler(name)
+    if is_trav:
+        for avatar in ambr_data.avatars.values():
+            if avatar.id in _TRAVELER_IDS or _parse_traveler(avatar.name)[0]:
+                return avatar
+    target = _canonical_char_name(name)
+    for avatar in ambr_data.avatars.values():
+        if _canonical_char_name(avatar.name) == target:
+            return avatar
+    matched = _match_unique_suffix(name, ((av.name, av) for av in ambr_data.avatars.values()))
+    return matched if isinstance(matched, AmbrAvatar) else None
+
+
+def _build_weapon_index(
+    ambr_data: AmbrData | None,
+) -> tuple[dict[str, list[AmbrWeapon]], dict[str, list[AmbrWeapon]]]:
+    exact: dict[str, list[AmbrWeapon]] = {}
+    no_the: dict[str, list[AmbrWeapon]] = {}
+    if ambr_data is None:
+        return exact, no_the
+    for weapon in ambr_data.weapons.values():
+        key = _norm(weapon.name)
+        exact.setdefault(key, []).append(weapon)
+        stripped = key[4:] if key.startswith("the ") else key
+        no_the.setdefault(stripped, []).append(weapon)
+    return exact, no_the
+
+
+def _resolve_ambr_weapon(
+    name: str,
+    exact_index: Mapping[str, list[AmbrWeapon]],
+    no_the_index: Mapping[str, list[AmbrWeapon]],
+) -> AmbrWeapon | None:
+    key = _norm(name)
+    exact_hits = exact_index.get(key)
+    if exact_hits:
+        return exact_hits[0]
+    stripped = key[4:] if key.startswith("the ") else key
+    fallback_hits = no_the_index.get(stripped)
+    if fallback_hits and len(fallback_hits) == 1:
+        return fallback_hits[0]
+    return None
+
+
+def _filter_weapons(
+    meta_char: MetaCharacter,
+    char_weapon_type: str | None,
+    ambr_data: AmbrData | None,
+    exact_weapons: Mapping[str, list[AmbrWeapon]],
+    no_the_weapons: Mapping[str, list[AmbrWeapon]],
+) -> tuple[tuple[MetaWeapon, ...], tuple[tuple[str, str], ...], list[str]]:
+    ordered = sorted(meta_char.ranked_weapons, key=lambda w: w.rank)
+    if ambr_data is None or not char_weapon_type:
+        return tuple(ordered), (), []
+
+    valid: list[MetaWeapon] = []
+    filtered: list[tuple[str, str]] = []
+    warnings: list[str] = []
+    expected_fold = char_weapon_type.casefold()
+    for mw in ordered:
+        ambr_weapon = _resolve_ambr_weapon(mw.name, exact_weapons, no_the_weapons)
+        if ambr_weapon is not None and ambr_weapon.weapon_type.casefold() != expected_fold:
+            reason = f"{ambr_weapon.weapon_type}, expected {char_weapon_type}"
+            filtered.append((mw.name, reason))
+            warnings.append(
+                f"{meta_char.name}: filtered {mw.name!r} "
+                f"({ambr_weapon.weapon_type}, expected {char_weapon_type})."
+            )
+            continue
+        valid.append(mw)
+    return tuple(valid), tuple(filtered), warnings
+
+
+def _autopilot_targets(
+    char: CharacterSnapshot,
+    meta_char: MetaCharacter | None,
+    slot_role: str | None,
+) -> tuple[int | None, TalentTargets]:
+    if meta_char is not None:
+        target_level = max(TARGET_CHARACTER_LEVEL, char.level)
+        prio = meta_char.stop_points.talent_priority
+        raw_targets = meta_char.stop_points.talent_targets
+        computed: dict[str, int] = {}
+        for slot in TALENT_SLOTS:
+            raw = getattr(raw_targets, slot)
+            assert raw is not None
+            if slot == "normal":
+                if (
+                    "normal" not in prio
+                    or raw <= 1
+                    or (meta_char.role != "On-Field DPS" and prio[-1] == "normal" and raw <= 6)
+                ):
+                    base = 1
+                else:
+                    base = min(max(raw, MIN_PRIORITY_TALENT), MAX_AUTOPILOT_TALENT)
+            elif slot in prio:
+                if raw <= 1:
+                    base = 1
+                elif slot == prio[0]:
+                    base = min(max(raw, MIN_PRIORITY_TALENT), MAX_AUTOPILOT_TALENT)
+                else:
+                    base = min(raw, MAX_AUTOPILOT_TALENT)
+            else:
+                base = min(raw, MAX_AUTOPILOT_TALENT)
+            if char.talents is not None:
+                base = max(base, getattr(char.talents, slot))
+            computed[slot] = base
+        return target_level, TalentTargets(
+            normal=computed["normal"],
+            skill=computed["skill"],
+            burst=computed["burst"],
+        )
+
+    if slot_role is not None:
+        target_level = max(TARGET_CHARACTER_LEVEL, char.level)
+        defaults = (8, 8, 8) if slot_role == "On-Field DPS" else (1, 8, 8)
+        computed = {}
+        for slot, base in zip(TALENT_SLOTS, defaults, strict=True):
+            if char.talents is not None:
+                base = max(base, getattr(char.talents, slot))
+            computed[slot] = base
+        return target_level, TalentTargets(
+            normal=computed["normal"],
+            skill=computed["skill"],
+            burst=computed["burst"],
+        )
+
+    return None, TalentTargets(None, None, None)
+
+
+def _normalize_slot(slot: str) -> str:
+    folded = _norm(slot)
+    if folded in _SLOT_ALIASES:
+        return _SLOT_ALIASES[folded]
+    first = folded.split(" ", 1)[0]
+    return _SLOT_ALIASES.get(first, folded)
+
+
+def _normalize_stat(name: str, *, value: str | None = None) -> str:
+    folded = _norm(name)
+    if folded in ("hp", "atk", "def") and value is not None and value.strip().endswith("%"):
+        return f"{folded}%"
+    if folded.endswith("%") and folded not in ("hp%", "atk%", "def%"):
+        folded = folded[:-1].strip()
+    if folded in _STAT_ALIASES:
+        return _STAT_ALIASES[folded]
+    if folded.endswith(" dmg"):
+        elem = folded[:-4].strip()
+        if elem in _DMG_ELEMENTS:
+            return f"{elem} dmg bonus"
+    return folded
+
+
+def _normalize_benchmark_stat(name: str) -> str:
+    norm = _normalize_stat(name)
+    return "max hp" if norm == "hp" else norm
+
+
+def _parse_stat_number(value: str) -> float | None:
+    cleaned = value.strip().replace(",", "")
+    if cleaned.endswith("%"):
+        cleaned = cleaned[:-1].strip()
+    if not cleaned:
+        return None
+    try:
+        parsed = float(cleaned)
+    except ValueError:
+        return None
+    return parsed if math.isfinite(parsed) else None
+
+
+def _stats_index(stats: Sequence[CharacterStat]) -> dict[str, float]:
+    index: dict[str, float] = {}
+    for stat in stats:
+        key = _normalize_benchmark_stat(stat.name)
+        num = _parse_stat_number(stat.final)
+        if num is not None and key not in index:
+            index[key] = num
+    return index
+
+
+def _format_set_option(meta_char: MetaCharacter) -> str:
+    top = meta_char.recommended_sets[0]
+    return " / ".join(f"{piece.count}pc {piece.set_name}" for piece in top.pieces)
+
+
+def _format_num(value: float) -> str:
+    if abs(value - round(value)) < 1e-6:
+        return str(round(value))
+    return f"{value:g}"
+
+
+def _evaluate_artifacts(
+    char: CharacterSnapshot,
+    meta_char: MetaCharacter | None,
+    *,
+    in_team: bool,
+) -> ArtifactCheckResult:
+    if meta_char is None:
+        main_ok = len(char.artifacts) >= 5
+        summary = "No meta build" if in_team else ""
+        return ArtifactCheckResult(
+            set_ok=True,
+            main_stats_ok=main_ok,
+            er_ok=True,
+            benchmarks_ok=True,
+            er_current=None,
+            er_target=None,
+            summary=summary,
+        )
+
+    set_counts = Counter(_norm(a.set_name) for a in char.artifacts if a.set_name.strip())
+    set_ok = any(
+        all(set_counts.get(_norm(piece.set_name), 0) >= piece.count for piece in option.pieces)
+        for option in meta_char.recommended_sets
+    )
+
+    by_slot = {_normalize_slot(a.slot): a for a in char.artifacts}
+    bad_slots: list[str] = []
+    for slot in ("sands", "goblet", "circlet"):
+        allowed = {_normalize_stat(s) for s in getattr(meta_char.main_stats, slot)}
+        equipped = by_slot.get(slot)
+        if equipped is None:
+            bad_slots.append(slot.title())
+            continue
+        actual = _normalize_stat(equipped.main_stat.name, value=equipped.main_stat.value)
+        if actual not in allowed:
+            bad_slots.append(slot.title())
+    main_stats_ok = len(bad_slots) == 0
+
+    stats_by_key = _stats_index(char.stats)
+    er_target = meta_char.stop_points.er_target
+    er_current = stats_by_key.get("energy recharge")
+    er_ok = True if er_current is None else (er_current + 1e-6 >= er_target)
+
+    failed_benchmarks: list[str] = []
+    for bench in meta_char.stop_points.stat_benchmarks:
+        bench_key = _normalize_benchmark_stat(bench.stat)
+        actual_val = stats_by_key.get(bench_key)
+        if actual_val is None:
+            continue
+        if actual_val + 1e-6 < bench.min_value:
+            failed_benchmarks.append(
+                f"{bench.stat} {_format_num(actual_val)}/{_format_num(bench.min_value)}"
+            )
+    benchmarks_ok = len(failed_benchmarks) == 0
+
+    top_set_label = _format_set_option(meta_char)
+    if not char.artifacts:
+        summary = "No artifacts"
+    else:
+        parts = [
+            "Set OK" if set_ok else f"Need {top_set_label}",
+            "Main stats OK" if main_stats_ok else f"Fix {', '.join(bad_slots)}",
+        ]
+        if er_current is not None:
+            parts.append(f"ER {round(er_current)}%/{round(er_target)}%")
+        parts.extend(failed_benchmarks)
+        summary = " · ".join(parts)
+
+    return ArtifactCheckResult(
+        set_ok=set_ok,
+        main_stats_ok=main_stats_ok,
+        er_ok=er_ok,
+        benchmarks_ok=benchmarks_ok,
+        er_current=er_current,
+        er_target=er_target,
+        summary=summary,
+    )
+
+
+def _compute_readiness_score(
+    char: CharacterSnapshot,
+    *,
+    in_meta: bool,
+    target_level: int | None,
+    target_talents: TalentTargets,
+    artifact_check: ArtifactCheckResult,
+) -> float:
+    lv_target = target_level or TARGET_CHARACTER_LEVEL
+    level_part = 0.25 * min(char.level / lv_target, 1.0)
+    weapon_part = 0.20 * min(char.weapon.level / TARGET_WEAPON_LEVEL, 1.0)
+
+    if char.talents is None:
+        talent_progress = 0.0
+    else:
+        relevant = [
+            (getattr(char.talents, slot), t)
+            for slot in TALENT_SLOTS
+            if (t := getattr(target_talents, slot)) is not None and t > 1
+        ]
+        if not relevant:
+            talent_progress = 1.0
+        else:
+            talent_progress = sum(min(cur / tgt, 1.0) for cur, tgt in relevant) / len(relevant)
+    talent_part = 0.30 * talent_progress
+
+    if in_meta:
+        artifact_score = (
+            (0.10 if artifact_check.set_ok else 0.0)
+            + (0.10 if artifact_check.main_stats_ok else 0.0)
+            + (0.05 if (artifact_check.er_ok and artifact_check.benchmarks_ok) else 0.0)
+        )
+    else:
+        artifact_score = 0.25 if len(char.artifacts) >= 5 else 0.05 * len(char.artifacts)
+
+    return min(max(level_part + weapon_part + talent_part + artifact_score, 0.0), 1.0)
+
+
+def _resolve_targets_with_override(
+    char: CharacterSnapshot,
+    meta_char: MetaCharacter | None,
+    slot_role: str | None,
+    override: ManualCharacterOverride | None,
+) -> tuple[int | None, TalentTargets]:
+    auto_level, auto_talents = _autopilot_targets(char, meta_char, slot_role)
+    if override is None:
+        return auto_level, auto_talents
+    eval_level = override.target_level if override.target_level is not None else auto_level
+    resolved_talents: dict[str, int | None] = {}
+    for slot in TALENT_SLOTS:
+        ov_val = getattr(override.target_talents, slot)
+        resolved_talents[slot] = ov_val if ov_val is not None else getattr(auto_talents, slot)
+    return eval_level, TalentTargets(
+        normal=resolved_talents["normal"],
+        skill=resolved_talents["skill"],
+        burst=resolved_talents["burst"],
+    )
+
+
+def _is_guaranteed_ready(
+    char: CharacterSnapshot,
+    eval_target_level: int | None,
+    eval_target_talents: TalentTargets,
+) -> bool:
+    if eval_target_level is None:
+        return False
+    if char.level < eval_target_level:
+        return False
+    if char.weapon.level < TARGET_WEAPON_LEVEL:
+        return False
+    if char.talents is None:
+        return False
+    for slot in TALENT_SLOTS:
+        target_val = getattr(eval_target_talents, slot)
+        if target_val is not None and getattr(char.talents, slot) < target_val:
+            return False
+    return True
+
+
+def _pick_team_icon(
+    slots: Sequence[TeamSlotAssignment],
+    roster_by_id: Mapping[int, CharacterSnapshot],
+    ambr_data: AmbrData | None,
+) -> str | None:
+    dps_ids = [
+        s.assigned_hoyo_id
+        for s in slots
+        if s.assigned_hoyo_id is not None and s.role == "On-Field DPS"
+    ]
+    all_ids = [s.assigned_hoyo_id for s in slots if s.assigned_hoyo_id is not None]
+    for hid in [*dps_ids, *all_ids]:
+        snap = roster_by_id.get(hid)
+        if snap is not None and snap.icon:
+            return snap.icon
+        if ambr_data is not None and hid in ambr_data.avatars and ambr_data.avatars[hid].icon_url:
+            return ambr_data.avatars[hid].icon_url
+    return None
+
+
+@dataclass(frozen=True)
+class _CandidateTeam:
+    team: MetaTeam
+    slots: tuple[TeamSlotAssignment, ...]
+    member_hoyo_ids: tuple[int, ...]
+    exact_owned: int
+    effective_owned: int
+    readiness_pct: int
+    is_ready: bool
+    meta_tier_sum: int
+    notes: str
+    icon_url: str | None
+
+
+def _build_candidate_team(
+    team: MetaTeam,
+    roster: Sequence[CharacterSnapshot],
+    roster_by_id: Mapping[int, CharacterSnapshot],
+    meta_by_hoyo_id: Mapping[int, MetaCharacter | None],
+    meta: MetaData,
+    ambr_data: AmbrData | None,
+    manual_overrides: Mapping[int, ManualCharacterOverride],
+    intrinsic_art_by_id: Mapping[int, ArtifactCheckResult],
+) -> _CandidateTeam | None:
+    used_in_team: set[int] = set()
+    assigned_slots: list[TeamSlotAssignment] = []
+    member_hoyo_ids: list[int] = []
+    exact_owned = 0
+    effective_owned = 0
+    sub_notes: list[str] = []
+    missing_notes: list[str] = []
+    traveler_notes: list[str] = []
+    key_cons_notes: list[str] = []
+
+    for idx, slot in enumerate(team.slots):
+        primary = _resolve_roster_character(slot.character, roster, excluded_ids=used_in_team)
+        if primary is not None:
+            used_in_team.add(primary.hoyo_id)
+            member_hoyo_ids.append(primary.hoyo_id)
+            exact_owned += 1
+            effective_owned += 1
+            mc = meta_by_hoyo_id.get(primary.hoyo_id)
+            in_meta = mc is not None
+            assigned_slots.append(
+                TeamSlotAssignment(
+                    slot_index=idx,
+                    requested_character=slot.character,
+                    role=slot.role,
+                    required=slot.required,
+                    assigned_character=primary.name,
+                    assigned_hoyo_id=primary.hoyo_id,
+                    is_substitute=False,
+                    substitutes_listed=slot.substitutes,
+                    in_meta=in_meta,
+                )
+            )
+            _, req_elem = _parse_traveler(slot.character)
+            if req_elem is not None and primary.element.casefold() != req_elem.casefold():
+                msg = f"Resonate Traveler to {req_elem}"
+                if msg not in traveler_notes:
+                    traveler_notes.append(msg)
+            if mc is not None and mc.key_constellations:
+                unmet = [c for c in mc.key_constellations if primary.constellation < c]
+                if unmet:
+                    key_cons_notes.append(
+                        f"Key C{unmet[0]} {primary.name} (C{primary.constellation})"
+                    )
+            continue
+
+        sub_char: CharacterSnapshot | None = None
+        sub_query = ""
+        for sub_name in slot.substitutes:
+            cand = _resolve_roster_character(sub_name, roster, excluded_ids=used_in_team)
+            if cand is not None:
+                sub_char = cand
+                sub_query = sub_name
+                break
+
+        if sub_char is not None:
+            used_in_team.add(sub_char.hoyo_id)
+            member_hoyo_ids.append(sub_char.hoyo_id)
+            effective_owned += 1
+            mc = meta_by_hoyo_id.get(sub_char.hoyo_id)
+            in_meta = mc is not None
+            assigned_slots.append(
+                TeamSlotAssignment(
+                    slot_index=idx,
+                    requested_character=slot.character,
+                    role=slot.role,
+                    required=slot.required,
+                    assigned_character=sub_char.name,
+                    assigned_hoyo_id=sub_char.hoyo_id,
+                    is_substitute=True,
+                    substitutes_listed=slot.substitutes,
+                    in_meta=in_meta,
+                )
+            )
+            sub_notes.append(f"Sub: {sub_char.name} for {slot.character}")
+            _, req_elem = _parse_traveler(sub_query)
+            if req_elem is not None and sub_char.element.casefold() != req_elem.casefold():
+                msg = f"Resonate Traveler to {req_elem}"
+                if msg not in traveler_notes:
+                    traveler_notes.append(msg)
+            if mc is not None and mc.key_constellations:
+                unmet = [c for c in mc.key_constellations if sub_char.constellation < c]
+                if unmet:
+                    key_cons_notes.append(
+                        f"Key C{unmet[0]} {sub_char.name} (C{sub_char.constellation})"
+                    )
+        else:
+            in_meta = _resolve_meta_by_name(slot.character, meta.characters) is not None
+            assigned_slots.append(
+                TeamSlotAssignment(
+                    slot_index=idx,
+                    requested_character=slot.character,
+                    role=slot.role,
+                    required=slot.required,
+                    assigned_character=None,
+                    assigned_hoyo_id=None,
+                    is_substitute=False,
+                    substitutes_listed=slot.substitutes,
+                    in_meta=in_meta,
+                )
+            )
+            if slot.substitutes:
+                missing_notes.append(
+                    f"Missing: {slot.character} ({slot.role}; subs: {', '.join(slot.substitutes)})"
+                )
+            else:
+                missing_notes.append(f"Missing: {slot.character} ({slot.role})")
+
+    if effective_owned < 3:
+        return None
+
+    slot_scores: list[float] = []
+    slot_ready_flags: list[bool] = []
+    meta_tier_sum = 0
+    for assigned in assigned_slots:
+        hid = assigned.assigned_hoyo_id
+        if hid is None:
+            slot_scores.append(0.0)
+            slot_ready_flags.append(False)
+            continue
+        char = roster_by_id[hid]
+        mc = meta_by_hoyo_id.get(hid)
+        if mc is not None:
+            meta_tier_sum += TIER_SCORES.get(mc.tier, 0)
+        eval_lv, eval_tal = _resolve_targets_with_override(
+            char, mc, assigned.role, manual_overrides.get(hid)
+        )
+        art = intrinsic_art_by_id[hid]
+        slot_scores.append(
+            _compute_readiness_score(
+                char,
+                in_meta=mc is not None,
+                target_level=eval_lv,
+                target_talents=eval_tal,
+                artifact_check=art,
+            )
+        )
+        slot_ready_flags.append(_is_guaranteed_ready(char, eval_lv, eval_tal) and art.is_ready)
+
+    readiness_pct = round(100.0 * sum(slot_scores) / 4.0)
+    is_ready = effective_owned == 4 and all(slot_ready_flags)
+
+    note_parts = [
+        *(n for n in (team.notes.strip(),) if n),
+        *sub_notes,
+        *missing_notes,
+        *traveler_notes,
+        *key_cons_notes,
+    ]
+    notes = " · ".join(note_parts)
+    icon_url = _pick_team_icon(assigned_slots, roster_by_id, ambr_data)
+
+    return _CandidateTeam(
+        team=team,
+        slots=tuple(assigned_slots),
+        member_hoyo_ids=tuple(member_hoyo_ids),
+        exact_owned=exact_owned,
+        effective_owned=effective_owned,
+        readiness_pct=readiness_pct,
+        is_ready=is_ready,
+        meta_tier_sum=meta_tier_sum,
+        notes=notes,
+        icon_url=icon_url,
+    )
+
+
+def _rank_key(cand: _CandidateTeam) -> tuple[int, int, float, int, int, int, str]:
+    usage = cand.team.usage_pct
+    return (
+        -cand.effective_owned,
+        -cand.exact_owned,
+        -(usage if usage is not None else -1.0),
+        cand.team.rank,
+        -cand.readiness_pct,
+        -cand.meta_tier_sum,
+        cand.team.key,
+    )
+
+
+def _pick_phase1_team(
+    candidates: Sequence[_CandidateTeam],
+    *,
+    effective_owned: int,
+    selected_keys: AbstractSet[str],
+    used_hoyo_ids: AbstractSet[int],
+    forced_inactive_keys: AbstractSet[str],
+) -> _CandidateTeam | None:
+    def mode_bucket(mode: str) -> int:
+        if mode == "abyss":
+            return 0
+        if mode == "general":
+            return 1
+        return 2
+
+    for bucket in (0, 1, 2):
+        for cand in candidates:
+            if (
+                cand.effective_owned == effective_owned
+                and mode_bucket(cand.team.mode) == bucket
+                and cand.team.key not in selected_keys
+                and cand.team.key not in forced_inactive_keys
+                and used_hoyo_ids.isdisjoint(cand.member_hoyo_ids)
+            ):
+                return cand
+    return None
+
+
+def _pick_phase2_team(
+    candidates: Sequence[_CandidateTeam],
+    *,
+    selected_keys: AbstractSet[str],
+    used_hoyo_ids: AbstractSet[int],
+    forced_inactive_keys: AbstractSet[str],
+) -> _CandidateTeam | None:
+    def mode_bucket(mode: str) -> int:
+        if mode in ("stygian", "theater"):
+            return 0
+        if mode == "general":
+            return 1
+        return 2
+
+    for bucket in (0, 1, 2):
+        for cand in candidates:
+            if (
+                cand.effective_owned == 4
+                and mode_bucket(cand.team.mode) == bucket
+                and cand.team.key not in selected_keys
+                and cand.team.key not in forced_inactive_keys
+                and used_hoyo_ids.isdisjoint(cand.member_hoyo_ids)
+            ):
+                return cand
+    return None
+
+
+def recommend(
+    roster: Sequence[CharacterSnapshot],
+    meta: MetaData,
+    *,
+    ambr_data: AmbrData | None = None,
+    manual_overrides: Mapping[int, ManualCharacterOverride] = MappingProxyType({}),
+    forced_active_team_keys: AbstractSet[str] = frozenset(),
+    forced_inactive_team_keys: AbstractSet[str] = frozenset(),
+) -> RecommendationPlan:
+    """Match ``meta`` against ``roster`` and run progressive 2 -> 3 auto-pilot."""
+    ordered_roster = sorted(roster, key=lambda c: (c.name.casefold(), c.hoyo_id))
+    roster_by_id: dict[int, CharacterSnapshot] = {char.hoyo_id: char for char in ordered_roster}
+    meta_by_hoyo_id: dict[int, MetaCharacter | None] = {}
+    intrinsic_art_by_id: dict[int, ArtifactCheckResult] = {}
+
+    exact_weapons, no_the_weapons = _build_weapon_index(ambr_data)
+    filtered_weapons_by_id: dict[
+        int, tuple[tuple[MetaWeapon, ...], tuple[tuple[str, str], ...]]
+    ] = {}
+    warnings: list[str] = []
+
+    for char in ordered_roster:
+        mc = _resolve_meta_character(char, meta.characters)
+        meta_by_hoyo_id[char.hoyo_id] = mc
+        if mc is not None:
+            avatar = _resolve_ambr_avatar(
+                hoyo_id=mc.hoyo_id or char.hoyo_id, name=char.name, ambr_data=ambr_data
+            )
+            char_weapon_type = avatar.weapon_type if avatar is not None else char.weapon_type
+            valid_w, filtered_w, w_warns = _filter_weapons(
+                mc, char_weapon_type, ambr_data, exact_weapons, no_the_weapons
+            )
+            filtered_weapons_by_id[char.hoyo_id] = (valid_w, filtered_w)
+            warnings.extend(w_warns)
+
+        intrinsic_art_by_id[char.hoyo_id] = _evaluate_artifacts(char, mc, in_team=mc is not None)
+
+    candidates: list[_CandidateTeam] = []
+    for team in meta.teams:
+        cand = _build_candidate_team(
+            team,
+            ordered_roster,
+            roster_by_id,
+            meta_by_hoyo_id,
+            meta,
+            ambr_data,
+            manual_overrides,
+            intrinsic_art_by_id,
+        )
+        if cand is not None:
+            candidates.append(cand)
+
+    candidates.sort(key=_rank_key)
+
+    # Progressive auto-pilot selection
+    initial_selected: list[_CandidateTeam] = []
+    selected_keys: set[str] = set()
+    used_hoyo_ids: set[int] = set()
+
+    for cand in candidates:
+        if cand.team.key in forced_active_team_keys:
+            initial_selected.append(cand)
+            selected_keys.add(cand.team.key)
+            used_hoyo_ids.update(cand.member_hoyo_ids)
+
+    while len(initial_selected) < ABYSS_TEAM_SLOTS:
+        picked = _pick_phase1_team(
+            candidates,
+            effective_owned=4,
+            selected_keys=selected_keys,
+            used_hoyo_ids=used_hoyo_ids,
+            forced_inactive_keys=forced_inactive_team_keys,
+        )
+        if picked is None:
+            break
+        initial_selected.append(picked)
+        selected_keys.add(picked.team.key)
+        used_hoyo_ids.update(picked.member_hoyo_ids)
+
+    while len(initial_selected) < ABYSS_TEAM_SLOTS:
+        picked = _pick_phase1_team(
+            candidates,
+            effective_owned=3,
+            selected_keys=selected_keys,
+            used_hoyo_ids=used_hoyo_ids,
+            forced_inactive_keys=forced_inactive_team_keys,
+        )
+        if picked is None:
+            break
+        initial_selected.append(picked)
+        selected_keys.add(picked.team.key)
+        used_hoyo_ids.update(picked.member_hoyo_ids)
+
+    final_selected = list(initial_selected)
+    expanded_to_three = False
+    plan_notes: list[str] = []
+
+    if len(initial_selected) == ABYSS_TEAM_SLOTS and all(t.is_ready for t in initial_selected):
+        third = _pick_phase2_team(
+            candidates,
+            selected_keys=selected_keys,
+            used_hoyo_ids=used_hoyo_ids,
+            forced_inactive_keys=forced_inactive_team_keys,
+        )
+        if third is not None:
+            final_selected.append(third)
+            selected_keys.add(third.team.key)
+            used_hoyo_ids.update(third.member_hoyo_ids)
+            expanded_to_three = True
+            plan_notes.append(
+                f"Expanded auto-pilot to 3rd team ({third.team.name}) "
+                "as both initial teams are Ready."
+            )
+
+    if len(final_selected) < ABYSS_TEAM_SLOTS and candidates:
+        plan_notes.append(
+            f"Only {len(final_selected)} non-overlapping team(s) available from owned roster."
+        )
+
+    # Active character priority & role assignment in selection order
+    active_priority: dict[int, int] = {}
+    active_ids: set[int] = set()
+    preferred_slot_role: dict[int, str] = {}
+    next_priority = 1
+
+    # Walk active teams first, then remaining ranked candidate teams for fallback slot roles
+    for cand in [*final_selected, *candidates]:
+        ordered_slots = sorted(
+            (s for s in cand.slots if s.assigned_hoyo_id is not None),
+            key=lambda s: (ROLE_PRIORITY.get(s.role, 9), s.slot_index),
+        )
+        for slot in ordered_slots:
+            hid = slot.assigned_hoyo_id
+            assert hid is not None
+            preferred_slot_role.setdefault(hid, slot.role)
+
+    for cand in final_selected:
+        ordered_slots = sorted(
+            (s for s in cand.slots if s.assigned_hoyo_id is not None),
+            key=lambda s: (ROLE_PRIORITY.get(s.role, 9), s.slot_index),
+        )
+        for slot in ordered_slots:
+            hid = slot.assigned_hoyo_id
+            assert hid is not None
+            if hid in active_ids:
+                continue
+            active_ids.add(hid)
+            char = roster_by_id[hid]
+            mc = meta_by_hoyo_id[hid]
+            in_team = hid in preferred_slot_role
+            art = _evaluate_artifacts(char, mc, in_team=in_team)
+            eval_lv, eval_tal = _resolve_targets_with_override(
+                char, mc, preferred_slot_role.get(hid), manual_overrides.get(hid)
+            )
+            guaranteed = _is_guaranteed_ready(char, eval_lv, eval_tal)
+            if hid not in manual_overrides and not guaranteed:
+                active_priority[hid] = next_priority
+                next_priority += 1
+
+    evaluations: list[CharacterEvaluation] = []
+    for char in ordered_roster:
+        hid = char.hoyo_id
+        mc = meta_by_hoyo_id[hid]
+        in_meta = mc is not None
+        in_team = hid in preferred_slot_role
+        slot_role = preferred_slot_role.get(hid)
+        override = manual_overrides.get(hid)
+        is_manual = override is not None
+
+        eval_lv, eval_tal = _resolve_targets_with_override(char, mc, slot_role, override)
+        art = _evaluate_artifacts(char, mc, in_team=in_team)
+        weapon_ready = char.weapon.level >= TARGET_WEAPON_LEVEL
+        guaranteed = _is_guaranteed_ready(char, eval_lv, eval_tal)
+        artifacts_ready = art.is_ready
+
+        if guaranteed and artifacts_ready:
+            build_status = "Ready"
+        elif guaranteed and not artifacts_ready:
+            build_status = "Needs Artifacts"
+        elif hid in active_ids or (override is not None and override.building):
+            build_status = "Building"
+        else:
+            build_status = "Queued"
+
+        if is_manual:
+            assert override is not None
+            building = override.building
+            priority = None
+        elif hid in active_ids and build_status == "Building":
+            building = True
+            priority = active_priority[hid]
+        else:
+            building = False
+            priority = None
+
+        if mc is not None:
+            valid_w, filtered_w = filtered_weapons_by_id[hid]
+            weapon_target = " / ".join(w.name for w in valid_w[:2]) + " (Lv 90)" if valid_w else ""
+            recommended_set = _format_set_option(mc)
+            meta_role: str | None = mc.role
+            meta_tier: str | None = mc.tier
+        else:
+            valid_w = ()
+            filtered_w = ()
+            weapon_target = ""
+            recommended_set = ""
+            meta_role = None
+            meta_tier = None
+
+        readiness_score = _compute_readiness_score(
+            char,
+            in_meta=in_meta,
+            target_level=eval_lv,
+            target_talents=eval_tal,
+            artifact_check=art,
+        )
+
+        evaluations.append(
+            CharacterEvaluation(
+                hoyo_id=hid,
+                name=char.name,
+                in_meta=in_meta,
+                meta_role=meta_role,
+                meta_tier=meta_tier,
+                build_status=build_status,
+                build_check=art.summary,
+                recommended_set=recommended_set,
+                weapon_target=weapon_target,
+                valid_weapons=valid_w,
+                filtered_weapons=filtered_w,
+                target_level=eval_lv,
+                target_talents=eval_tal,
+                weapon_level_ready=weapon_ready,
+                guaranteed_ready=guaranteed,
+                artifacts_ready=artifacts_ready,
+                readiness_score=readiness_score,
+                building=building,
+                priority=priority,
+                manual_override=is_manual,
+            )
+        )
+
+    evaluations.sort(
+        key=lambda e: (e.priority is None, e.priority or 0, not e.building, e.name, e.hoyo_id)
+    )
+
+    team_recs = tuple(
+        TeamRecommendation(
+            key=cand.team.key,
+            name=cand.team.name,
+            archetype=cand.team.archetype,
+            mode=cand.team.mode,
+            meta_rank=cand.team.rank,
+            usage_pct=cand.team.usage_pct,
+            meta_score_value=(
+                cand.team.usage_pct if cand.team.usage_pct is not None else float(cand.team.rank)
+            ),
+            slots=cand.slots,
+            member_hoyo_ids=cand.member_hoyo_ids,
+            exact_owned=cand.exact_owned,
+            effective_owned=cand.effective_owned,
+            readiness_pct=cand.readiness_pct,
+            is_ready=cand.is_ready,
+            active=cand.team.key in selected_keys,
+            notes=cand.notes,
+            icon_url=cand.icon_url,
+        )
+        for cand in candidates
+    )
+
+    return RecommendationPlan(
+        teams=team_recs,
+        characters=tuple(evaluations),
+        active_team_keys=tuple(c.team.key for c in final_selected),
+        expanded_to_three=expanded_to_three,
+        warnings=tuple(warnings),
+        notes=tuple(plan_notes),
+    )
