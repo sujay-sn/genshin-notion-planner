@@ -1,0 +1,450 @@
+export interface DailyNotesSnapshot {
+  current_resin: number;
+  max_resin: number;
+  resin_full_in_seconds: number;
+  resin_full_at_utc: string | null;
+  completed_commissions: number;
+  max_commissions: number;
+  commission_reward_claimed: boolean;
+  weekly_discounts_left: number;
+  max_weekly_discounts: number;
+  expeditions_finished: number;
+  expeditions_out: number;
+  max_expeditions: number;
+  realm_currency: number;
+  max_realm_currency: number;
+  transformer_ready_in_seconds: number | null;
+}
+
+export interface ResinBudgetSnapshot {
+  current_resin: number | null;
+  max_resin: number;
+  regen_before_reset: number | null;
+  total_available: number;
+  seconds_until_reset: number;
+  capped_before_reset: boolean;
+  overflow_resin: number;
+  is_estimated: boolean;
+}
+
+export interface ResinStepSnapshot {
+  tier: number;
+  category: string;
+  key: string;
+  source: string;
+  region: string | null;
+  runs: number;
+  resin_per_run: number;
+  total_resin: number;
+  condensed_runs: number;
+  single_runs: number;
+  condensed_eligible: boolean;
+  materials: string[];
+  short_by_total: number | null;
+  characters: string[];
+  icon: string | null;
+  notes: string;
+}
+
+export interface OverworldTaskSnapshot {
+  page_id: string;
+  item_id: number | null;
+  name: string;
+  type: string;
+  source: string;
+  region: string | null;
+  short_by: number | null;
+  map_link: string | null;
+  icon: string | null;
+  characters: string[];
+  back_at_utc: string | null;
+}
+
+export interface ResinPlanSnapshot {
+  budget: ResinBudgetSnapshot;
+  allocated_resin: number;
+  unallocated_resin: number;
+  total_condensed: number;
+  deferred_weekly_bosses: string[];
+  notes: string[];
+  steps: ResinStepSnapshot[];
+  overworld_tasks: OverworldTaskSnapshot[];
+}
+
+export interface MetaSummarySnapshot {
+  version: string;
+  game_version: string;
+  generated_at: string;
+}
+
+export interface TeamMemberSnapshot {
+  page_id?: string;
+  hoyo_id: number | null;
+  name: string | null;
+}
+
+export interface TeamSlotSnapshot {
+  slot_index: number;
+  requested_character: string;
+  role: string;
+  required: boolean;
+  assigned_character: string | null;
+  assigned_hoyo_id: number | null;
+  is_substitute: boolean;
+  substitutes_listed: string[];
+  in_meta: boolean;
+}
+
+export interface TeamSnapshot {
+  page_id?: string;
+  key: string;
+  name: string;
+  archetype: string;
+  mode: string | null;
+  meta_rank: number | null;
+  usage_pct: number | null;
+  active: boolean;
+  readiness_pct: number | null;
+  is_ready: boolean | null;
+  notes: string;
+  icon_url: string | null;
+  members: TeamMemberSnapshot[];
+  slots: TeamSlotSnapshot[];
+}
+
+export interface TalentsSnapshot {
+  normal: number;
+  skill: number;
+  burst: number;
+}
+
+export interface TargetTalentsSnapshot {
+  normal: number | null;
+  skill: number | null;
+  burst: number | null;
+}
+
+export interface WeaponSnapshot {
+  hoyo_id: number;
+  name: string;
+  rarity: number;
+  level: number;
+  ascension: number;
+  refinement: number;
+  icon: string | null;
+  label: string;
+}
+
+export interface ArtifactStatSnapshot {
+  name: string;
+  value: string;
+  rolls: number;
+}
+
+export interface ArtifactSnapshot {
+  id: number;
+  name: string;
+  slot: string;
+  set_name: string;
+  rarity: number;
+  level: number;
+  main_stat: ArtifactStatSnapshot;
+  sub_stats: ArtifactStatSnapshot[];
+  icon: string | null;
+}
+
+export interface CharacterStatSnapshot {
+  name: string;
+  final: string;
+  base: string;
+  add: string;
+}
+
+export interface RosterCharacterSnapshot {
+  hoyo_id: number;
+  name: string;
+  element: string;
+  weapon_type: string;
+  rarity: number;
+  level: number;
+  ascension: number;
+  ascension_ambiguous: boolean;
+  constellation: number;
+  talents: TalentsSnapshot | null;
+  weapon: WeaponSnapshot;
+  icon: string | null;
+  display_image: string | null;
+  talent_icons: string[];
+  equipped_set_summary: string;
+  artifacts: ArtifactSnapshot[];
+  stats: CharacterStatSnapshot[];
+}
+
+export interface RecommendedWeaponSnapshot {
+  name: string;
+  rarity: number;
+  rank: number;
+  refinement: number | null;
+  notes: string;
+}
+
+export interface FilteredWeaponSnapshot {
+  name: string;
+  reason: string;
+}
+
+export interface CharacterRecommendationSnapshot {
+  in_meta: boolean;
+  meta_role: string | null;
+  meta_tier: string | null;
+  build_status: string;
+  build_check: string;
+  recommended_set: string;
+  weapon_target: string;
+  valid_weapons: RecommendedWeaponSnapshot[];
+  filtered_weapons: FilteredWeaponSnapshot[];
+  target_level: number | null;
+  target_talents: TargetTalentsSnapshot;
+  weapon_level_ready: boolean;
+  guaranteed_ready: boolean;
+  artifacts_ready: boolean;
+  readiness_score: number;
+  building: boolean;
+  priority: number | null;
+  manual_override: boolean;
+}
+
+export interface CharacterEntrySnapshot {
+  page_id: string | null;
+  hoyo_id: number | null;
+  name: string;
+  priority: number | null;
+  building: boolean;
+  build_status: string | null;
+  build_check: string;
+  recommended_set: string;
+  icon: string | null;
+  cover: string | null;
+  roster: RosterCharacterSnapshot | null;
+  recommendation: CharacterRecommendationSnapshot | null;
+}
+
+export interface MaterialSnapshot {
+  page_id: string;
+  item_id: number | null;
+  name: string;
+  type: string;
+  source: string;
+  region: string | null;
+  farm_days: string[];
+  resin_cost: number | null;
+  short_by: number | null;
+  back_at: string | null;
+  map_link: string | null;
+  icon: string | null;
+}
+
+export interface SnapshotV1 {
+  schema_version: 1;
+  generated_at: string;
+  server_day: string;
+  title: string;
+  is_server_monday: boolean;
+  next_reset_utc: string;
+  local_tz: string;
+  notes: DailyNotesSnapshot | null;
+  resin_plan: ResinPlanSnapshot;
+  meta: MetaSummarySnapshot | null;
+  teams: TeamSnapshot[];
+  characters: CharacterEntrySnapshot[];
+  materials: MaterialSnapshot[];
+  warnings: string[];
+}
+
+// meta.json v1 schema (src/gplanner/meta/schema.py)
+
+export type MetaSourceKind = "endgame_usage" | "build_guide" | "curated";
+export type MetaTier = "S+" | "S" | "A" | "B" | "C";
+export type MetaRole = "On-Field DPS" | "Sub-DPS" | "Support" | "Sustain";
+export type MetaTalentSlot = "normal" | "skill" | "burst";
+export type MetaTeamMode = "abyss" | "theater" | "stygian" | "general";
+
+export interface MetaSourceV1 {
+  name: string;
+  url: string;
+  kind: MetaSourceKind;
+  fetched_at: string;
+}
+
+export interface StatBenchmarkV1 {
+  stat: string;
+  min_value: number;
+}
+
+export interface MetaStopPointsV1 {
+  target_level: number;
+  talent_priority: MetaTalentSlot[];
+  talent_targets: {
+    normal: number;
+    skill: number;
+    burst: number;
+  };
+  er_target: number;
+  substat_targets: string[];
+  stat_benchmarks?: StatBenchmarkV1[];
+}
+
+export interface ArtifactSetPieceV1 {
+  set_name: string;
+  count: 2 | 4;
+}
+
+export interface ArtifactSetOptionV1 {
+  pieces: ArtifactSetPieceV1[];
+  notes?: string;
+}
+
+export interface MetaMainStatsV1 {
+  sands: string[];
+  goblet: string[];
+  circlet: string[];
+}
+
+export interface MetaWeaponV1 {
+  name: string;
+  rarity: 3 | 4 | 5;
+  rank: number;
+  refinement?: number | null;
+  notes?: string;
+}
+
+export interface MetaCharacterV1 {
+  name: string;
+  hoyo_id?: number | null;
+  tier: MetaTier;
+  role: MetaRole;
+  key_constellations: number[];
+  stop_points: MetaStopPointsV1;
+  recommended_sets: ArtifactSetOptionV1[];
+  main_stats: MetaMainStatsV1;
+  ranked_weapons: MetaWeaponV1[];
+}
+
+export interface MetaTeamSlotV1 {
+  character: string;
+  role: MetaRole;
+  required: boolean;
+  substitutes: string[];
+}
+
+export interface MetaTeamV1 {
+  key: string;
+  name: string;
+  archetype: string;
+  rank: number;
+  usage_pct?: number | null;
+  mode?: MetaTeamMode;
+  slots: MetaTeamSlotV1[];
+  notes?: string;
+}
+
+export interface MetaDataV1 {
+  schema_version: 1;
+  version: string;
+  generated_at: string;
+  game_version: string;
+  sources: MetaSourceV1[];
+  characters: MetaCharacterV1[];
+  teams: MetaTeamV1[];
+}
+
+// Worker HTTP API contracts
+
+export type DashboardMode = "auto" | "demo" | "live";
+
+export interface HealthResponse {
+  ok: boolean;
+  service: string;
+  d1: "ok" | "error";
+  r2: "ok" | "error";
+  has_ingested: boolean;
+  latest_server_day: string | null;
+  latest_ingested_at: string | null;
+}
+
+export interface IngestResponse {
+  ok: true;
+  snapshot_id: string;
+  server_day: string;
+  schema_version: 1;
+  r2_key: string;
+  counts: {
+    characters: number;
+    teams: number;
+    materials: number;
+    warnings: number;
+  };
+  ingested_at: string;
+}
+
+export interface MetaIngestResponse {
+  ok: true;
+  schema_version: 1;
+  version: string;
+  game_version: string;
+  r2_key: string;
+  counts: {
+    sources: number;
+    characters: number;
+    teams: number;
+  };
+  ingested_at: string;
+}
+
+export interface SyncLogEntry {
+  id: string;
+  snapshot_id: string | null;
+  status: "ok" | "error";
+  source: string;
+  server_day: string | null;
+  schema_version: number | null;
+  characters_count: number;
+  teams_count: number;
+  materials_count: number;
+  warnings_count: number;
+  r2_key: string | null;
+  message: string | null;
+  created_at: string;
+}
+
+export interface SyncLogsResponse {
+  logs: SyncLogEntry[];
+}
+
+export interface DashboardResponse {
+  mode: "demo" | "live";
+  read_only: true;
+  has_ingested: boolean;
+  snapshot_id: string | null;
+  ingested_at: string | null;
+  snapshot: SnapshotV1;
+  sync_logs: SyncLogEntry[];
+}
+
+export interface LatestSnapshotResponse {
+  mode: "demo" | "live";
+  read_only: true;
+  snapshot_id: string | null;
+  ingested_at: string | null;
+  snapshot: SnapshotV1;
+}
+
+export interface MetaResponse {
+  source: "r2" | "snapshot" | "none";
+  meta: MetaDataV1 | MetaSummarySnapshot | null;
+}
+
+export interface ApiErrorResponse {
+  error: string;
+  has_ingested?: boolean;
+}

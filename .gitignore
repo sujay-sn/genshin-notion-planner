@@ -38,3 +38,13 @@ desktop.ini
 meta-n8n/.env
 meta-n8n/output/*.json
 meta-n8n/data/
+
+# M11 web app (Cloudflare Workers + Vite + React)
+web/node_modules/
+web/dist/
+web/.wrangler/
+web/.dev.vars
+web/.env
+web/.env.*
+web/worker-configuration.d.ts
+

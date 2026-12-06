@@ -1,0 +1,2 @@
+# Local Wrangler Worker secrets (copy to web/.dev.vars; never commit .dev.vars)
+WEB_INGEST_TOKEN=replace-with-local-dev-token

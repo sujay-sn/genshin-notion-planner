@@ -1,0 +1,965 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-06T09:00:00+00:00",
+  "server_day": "2026-12-06",
+  "title": "Sun 6 Dec",
+  "is_server_monday": false,
+  "next_reset_utc": "2026-12-07T09:00:00+00:00",
+  "local_tz": "America/New_York",
+  "notes": {
+    "current_resin": 138,
+    "max_resin": 200,
+    "resin_full_in_seconds": 29760,
+    "resin_full_at_utc": "2026-12-06T17:16:00+00:00",
+    "completed_commissions": 4,
+    "max_commissions": 4,
+    "commission_reward_claimed": true,
+    "weekly_discounts_left": 1,
+    "max_weekly_discounts": 3,
+    "expeditions_finished": 2,
+    "expeditions_out": 5,
+    "max_expeditions": 5,
+    "realm_currency": 1640,
+    "max_realm_currency": 2400,
+    "transformer_ready_in_seconds": 0
+  },
+  "resin_plan": {
+    "budget": {
+      "current_resin": 138,
+      "max_resin": 200,
+      "regen_before_reset": 62,
+      "total_available": 200,
+      "seconds_until_reset": 86400,
+      "capped_before_reset": true,
+      "overflow_resin": 118,
+      "is_estimated": false
+    },
+    "allocated_resin": 200,
+    "unallocated_resin": 0,
+    "total_condensed": 4,
+    "deferred_weekly_bosses": [],
+    "notes": [
+      "Sunday: all talent book and weapon material domains are open.",
+      "Prioritized active Abyss team upgrades before artifact domain runs."
+    ],
+    "steps": [
+      {
+        "tier": 2,
+        "category": "talent_book",
+        "key": "Pale Forgotten Glory — Justice",
+        "source": "Pale Forgotten Glory",
+        "region": "Fontaine",
+        "runs": 4,
+        "resin_per_run": 20,
+        "total_resin": 80,
+        "condensed_runs": 2,
+        "single_runs": 0,
+        "condensed_eligible": true,
+        "materials": [
+          "Guide to Justice",
+          "Philosophies of Justice"
+        ],
+        "short_by_total": 18,
+        "characters": [
+          "Furina"
+        ],
+        "icon": "https://gi.yatta.moe/assets/UI/UI_ItemIcon_104343.png",
+        "notes": "Open today (Tue/Fri/Sun)."
+      },
+      {
+        "tier": 2,
+        "category": "weapon_material",
+        "key": "Echoes of the Deep Tides — Mon/Thu/Sun",
+        "source": "Echoes of the Deep Tides",
+        "region": "Fontaine",
+        "runs": 2,
+        "resin_per_run": 20,
+        "total_resin": 40,
+        "condensed_runs": 1,
+        "single_runs": 0,
+        "condensed_eligible": true,
+        "materials": [
+          "Chalice of the Sacred Dew"
+        ],
+        "short_by_total": 6,
+        "characters": [
+          "Furina"
+        ],
+        "icon": "https://gi.yatta.moe/assets/UI/UI_ItemIcon_114055.png",
+        "notes": "Open today (Mon/Thu/Sun)."
+      },
+      {
+        "tier": 3,
+        "category": "boss",
+        "key": "Boss — Secret Source Automaton",
+        "source": "Secret Source Automaton: Configuration Device",
+        "region": "Natlan",
+        "runs": 1,
+        "resin_per_run": 40,
+        "total_resin": 40,
+        "condensed_runs": 0,
+        "single_runs": 1,
+        "condensed_eligible": false,
+        "materials": [
+          "Gold-Inscribed Secret Source Core"
+        ],
+        "short_by_total": 4,
+        "characters": [
+          "Xilonen"
+        ],
+        "icon": "https://gi.yatta.moe/assets/UI/UI_ItemIcon_113066.png",
+        "notes": "World boss (Original Resin only)."
+      },
+      {
+        "tier": 4,
+        "category": "artifact_domain",
+        "key": "Denouement of Sin",
+        "source": "Denouement of Sin",
+        "region": "Fontaine",
+        "runs": 2,
+        "resin_per_run": 20,
+        "total_resin": 40,
+        "condensed_runs": 1,
+        "single_runs": 0,
+        "condensed_eligible": true,
+        "materials": [
+          "Golden Troupe"
+        ],
+        "short_by_total": null,
+        "characters": [
+          "Fischl",
+          "Furina"
+        ],
+        "icon": "https://gi.yatta.moe/assets/UI/UI_RelicIcon_15032_4.png",
+        "notes": "Remainder resin assigned to Golden Troupe / Marechaussee Hunter."
+      }
+    ],
+    "overworld_tasks": [
+      {
+        "page_id": "demo-mat-05",
+        "item_id": 101238,
+        "name": "Lakelight Lily",
+        "type": "Local specialty",
+        "source": "Erinnyes Forest",
+        "region": "Fontaine",
+        "short_by": 24,
+        "map_link": "https://act.hoyolab.com/ys/app/interactive-map/index.html",
+        "icon": "https://gi.yatta.moe/assets/UI/UI_ItemIcon_101238.png",
+        "characters": [
+          "Furina"
+        ],
+        "back_at_utc": "2026-12-07T02:00:00+00:00"
+      },
+      {
+        "page_id": "demo-mat-06",
+        "item_id": 112039,
+        "name": "Energy Nectar",
+        "type": "Common enemy drop",
+        "source": "Whopperflowers",
+        "region": "Liyue",
+        "short_by": 12,
+        "map_link": "https://act.hoyolab.com/ys/app/interactive-map/index.html",
+        "icon": "https://gi.yatta.moe/assets/UI/UI_ItemIcon_112039.png",
+        "characters": [
+          "Furina"
+        ],
+        "back_at_utc": null
+      }
+    ]
+  },
+  "meta": {
+    "version": "2026.12.01-demo",
+    "game_version": "5.2",
+    "generated_at": "2026-12-01T08:00:00+00:00"
+  },
+  "teams": [
+    {
+      "key": "hypercarry-vaporize",
+      "name": "Furina Double Hydro National",
+      "archetype": "Vaporize / Quickswap",
+      "mode": "abyss",
+      "meta_rank": 1,
+      "usage_pct": 34.8,
+      "active": true,
+      "readiness_pct": 88,
+      "is_ready": false,
+      "notes": "Sub: Xilonen for Zhongli · Finish Furina Skill/Burst Lv9",
+      "icon_url": "https://gi.yatta.moe/assets/UI/UI_AvatarIcon_Furina.png",
+      "members": [
+        { "hoyo_id": 10000089, "name": "Furina" },
+        { "hoyo_id": 10000023, "name": "Xiangling" },
+        { "hoyo_id": 10000032, "name": "Bennett" },
+        { "hoyo_id": 10000103, "name": "Xilonen" }
+      ],
+      "slots": [
+        {
+          "slot_index": 0,
+          "requested_character": "Furina",
+          "role": "Sub-DPS",
+          "required": true,
+          "assigned_character": "Furina",
+          "assigned_hoyo_id": 10000089,
+          "is_substitute": false,
+          "substitutes_listed": ["Xingqiu"],
+          "in_meta": true
+        },
+        {
+          "slot_index": 1,
+          "requested_character": "Xiangling",
+          "role": "On-Field DPS",
+          "required": true,
+          "assigned_character": "Xiangling",
+          "assigned_hoyo_id": 10000023,
+          "is_substitute": false,
+          "substitutes_listed": [],
+          "in_meta": true
+        },
+        {
+          "slot_index": 2,
+          "requested_character": "Bennett",
+          "role": "Sustain",
+          "required": true,
+          "assigned_character": "Bennett",
+          "assigned_hoyo_id": 10000032,
+          "is_substitute": false,
+          "substitutes_listed": [],
+          "in_meta": true
+        },
+        {
+          "slot_index": 3,
+          "requested_character": "Kaedehara Kazuha",
+          "role": "Support",
+          "required": false,
+          "assigned_character": "Xilonen",
+          "assigned_hoyo_id": 10000103,
+          "is_substitute": true,
+          "substitutes_listed": ["Xilonen", "Sucrose"],
+          "in_meta": true
+        }
+      ]
+    },
+    {
+      "key": "aggravate-fischl",
+      "name": "Nahida Aggravate",
+      "archetype": "Aggravate",
+      "mode": "abyss",
+      "meta_rank": 2,
+      "usage_pct": 21.4,
+      "active": true,
+      "readiness_pct": 79,
+      "is_ready": false,
+      "notes": "Fischl needs 4pc Golden Troupe upgrade",
+      "icon_url": "https://gi.yatta.moe/assets/UI/UI_AvatarIcon_Nahida.png",
+      "members": [
+        { "hoyo_id": 10000073, "name": "Nahida" },
+        { "hoyo_id": 10000031, "name": "Fischl" },
+        { "hoyo_id": 10000047, "name": "Kaedehara Kazuha" },
+        { "hoyo_id": 10000030, "name": "Zhongli" }
+      ],
+      "slots": [
+        {
+          "slot_index": 0,
+          "requested_character": "Nahida",
+          "role": "Support",
+          "required": true,
+          "assigned_character": "Nahida",
+          "assigned_hoyo_id": 10000073,
+          "is_substitute": false,
+          "substitutes_listed": [],
+          "in_meta": true
+        },
+        {
+          "slot_index": 1,
+          "requested_character": "Fischl",
+          "role": "Sub-DPS",
+          "required": true,
+          "assigned_character": "Fischl",
+          "assigned_hoyo_id": 10000031,
+          "is_substitute": false,
+          "substitutes_listed": ["Yae Miko"],
+          "in_meta": true
+        },
+        {
+          "slot_index": 2,
+          "requested_character": "Kaedehara Kazuha",
+          "role": "Support",
+          "required": false,
+          "assigned_character": "Kaedehara Kazuha",
+          "assigned_hoyo_id": 10000047,
+          "is_substitute": false,
+          "substitutes_listed": ["Sucrose"],
+          "in_meta": true
+        },
+        {
+          "slot_index": 3,
+          "requested_character": "Zhongli",
+          "role": "Sustain",
+          "required": false,
+          "assigned_character": "Zhongli",
+          "assigned_hoyo_id": 10000030,
+          "is_substitute": false,
+          "substitutes_listed": ["Kirara"],
+          "in_meta": true
+        }
+      ]
+    },
+    {
+      "key": "theater-mono-pyro",
+      "name": "Imaginarium Mono Pyro",
+      "archetype": "Mono Pyro",
+      "mode": "theater",
+      "meta_rank": 5,
+      "usage_pct": 11.2,
+      "active": false,
+      "readiness_pct": 64,
+      "is_ready": false,
+      "notes": "Standby rotation for Pyro Theater cycles",
+      "icon_url": "https://gi.yatta.moe/assets/UI/UI_AvatarIcon_Xiangling.png",
+      "members": [
+        { "hoyo_id": 10000023, "name": "Xiangling" },
+        { "hoyo_id": 10000032, "name": "Bennett" },
+        { "hoyo_id": 10000047, "name": "Kaedehara Kazuha" }
+      ],
+      "slots": [
+        {
+          "slot_index": 0,
+          "requested_character": "Xiangling",
+          "role": "Sub-DPS",
+          "required": true,
+          "assigned_character": "Xiangling",
+          "assigned_hoyo_id": 10000023,
+          "is_substitute": false,
+          "substitutes_listed": [],
+          "in_meta": true
+        },
+        {
+          "slot_index": 1,
+          "requested_character": "Bennett",
+          "role": "Sustain",
+          "required": true,
+          "assigned_character": "Bennett",
+          "assigned_hoyo_id": 10000032,
+          "is_substitute": false,
+          "substitutes_listed": [],
+          "in_meta": true
+        },
+        {
+          "slot_index": 2,
+          "requested_character": "Kaedehara Kazuha",
+          "role": "Support",
+          "required": false,
+          "assigned_character": "Kaedehara Kazuha",
+          "assigned_hoyo_id": 10000047,
+          "is_substitute": false,
+          "substitutes_listed": [],
+          "in_meta": true
+        },
+        {
+          "slot_index": 3,
+          "requested_character": "Lyney",
+          "role": "On-Field DPS",
+          "required": true,
+          "assigned_character": null,
+          "assigned_hoyo_id": null,
+          "is_substitute": false,
+          "substitutes_listed": ["Arlecchino"],
+          "in_meta": false
+        }
+      ]
+    }
+  ],
+  "characters": [
+    {
+      "page_id": "demo-char-furina",
+      "hoyo_id": 10000089,
+      "name": "Furina",
+      "priority": 1,
+      "building": true,
+      "build_status": "Building",
+      "build_check": "Set OK · Main stats OK · ER 186%/180%",
+      "recommended_set": "4pc Golden Troupe",
+      "icon": "https://gi.yatta.moe/assets/UI/UI_AvatarIcon_Furina.png",
+      "cover": null,
+      "roster": {
+        "hoyo_id": 10000089,
+        "name": "Furina",
+        "element": "Hydro",
+        "weapon_type": "Sword",
+        "rarity": 5,
+        "level": 80,
+        "ascension": 5,
+        "ascension_ambiguous": true,
+        "constellation": 0,
+        "talents": { "normal": 1, "skill": 7, "burst": 7 },
+        "weapon": {
+          "hoyo_id": 11426,
+          "name": "Fleuve Cendre Ferryman",
+          "rarity": 4,
+          "level": 80,
+          "ascension": 5,
+          "refinement": 5,
+          "icon": "https://gi.yatta.moe/assets/UI/UI_EquipIcon_Sword_Machination.png",
+          "label": "Fleuve Cendre Ferryman Lv80 R5"
+        },
+        "icon": "https://gi.yatta.moe/assets/UI/UI_AvatarIcon_Furina.png",
+        "display_image": null,
+        "talent_icons": [],
+        "equipped_set_summary": "4pc Golden Troupe",
+        "artifacts": [
+          {
+            "id": 9000101,
+            "name": "Golden Song's Variation",
+            "slot": "Flower",
+            "set_name": "Golden Troupe",
+            "rarity": 5,
+            "level": 20,
+            "main_stat": { "name": "HP", "value": "4,780", "rolls": 0 },
+            "sub_stats": [
+              { "name": "CRIT Rate", "value": "7.8%", "rolls": 2 },
+              { "name": "CRIT DMG", "value": "19.4%", "rolls": 3 },
+              { "name": "Energy Recharge", "value": "11.0%", "rolls": 2 },
+              { "name": "HP%", "value": "5.3%", "rolls": 1 }
+            ],
+            "icon": "https://gi.yatta.moe/assets/UI/UI_RelicIcon_15032_4.png"
+          },
+          {
+            "id": 9000102,
+            "name": "Golden Bird's Shedding",
+            "slot": "Plume",
+            "set_name": "Golden Troupe",
+            "rarity": 5,
+            "level": 20,
+            "main_stat": { "name": "ATK", "value": "311", "rolls": 0 },
+            "sub_stats": [
+              { "name": "CRIT Rate", "value": "10.5%", "rolls": 3 },
+              { "name": "CRIT DMG", "value": "14.0%", "rolls": 2 },
+              { "name": "HP%", "value": "9.9%", "rolls": 2 }
+            ],
+            "icon": "https://gi.yatta.moe/assets/UI/UI_RelicIcon_15032_2.png"
+          },
+          {
+            "id": 9000103,
+            "name": "Golden Era's Prelude",
+            "slot": "Sands",
+            "set_name": "Golden Troupe",
+            "rarity": 5,
+            "level": 20,
+            "main_stat": { "name": "HP%", "value": "46.6%", "rolls": 0 },
+            "sub_stats": [
+              { "name": "Energy Recharge", "value": "16.8%", "rolls": 3 },
+              { "name": "CRIT Rate", "value": "6.6%", "rolls": 2 }
+            ],
+            "icon": "https://gi.yatta.moe/assets/UI/UI_RelicIcon_15032_5.png"
+          },
+          {
+            "id": 9000104,
+            "name": "Golden Night's Bustle",
+            "slot": "Goblet",
+            "set_name": "Golden Troupe",
+            "rarity": 5,
+            "level": 20,
+            "main_stat": { "name": "HP%", "value": "46.6%", "rolls": 0 },
+            "sub_stats": [
+              { "name": "CRIT DMG", "value": "21.8%", "rolls": 3 },
+              { "name": "Energy Recharge", "value": "12.3%", "rolls": 2 }
+            ],
+            "icon": "https://gi.yatta.moe/assets/UI/UI_RelicIcon_15032_1.png"
+          },
+          {
+            "id": 9000105,
+            "name": "Golden Troupe's Reward",
+            "slot": "Circlet",
+            "set_name": "Golden Troupe",
+            "rarity": 5,
+            "level": 20,
+            "main_stat": { "name": "CRIT Rate", "value": "31.1%", "rolls": 0 },
+            "sub_stats": [
+              { "name": "CRIT DMG", "value": "20.2%", "rolls": 3 },
+              { "name": "HP%", "value": "10.5%", "rolls": 2 }
+            ],
+            "icon": "https://gi.yatta.moe/assets/UI/UI_RelicIcon_15032_3.png"
+          }
+        ],
+        "stats": [
+          { "name": "Max HP", "final": "38,420", "base": "14,256", "add": "24,164" },
+          { "name": "CRIT Rate", "final": "64.8%", "base": "24.2%", "add": "40.6%" },
+          { "name": "CRIT DMG", "final": "125.4%", "base": "50.0%", "add": "75.4%" },
+          { "name": "Energy Recharge", "final": "186.0%", "base": "100.0%", "add": "86.0%" }
+        ]
+      },
+      "recommendation": {
+        "in_meta": true,
+        "meta_role": "Sub-DPS",
+        "meta_tier": "S+",
+        "build_status": "Building",
+        "build_check": "Set OK · Main stats OK · ER 186%/180%",
+        "recommended_set": "4pc Golden Troupe",
+        "weapon_target": "Fleuve Cendre Ferryman",
+        "valid_weapons": [
+          { "name": "Splendor of Tranquil Waters", "rarity": 5, "rank": 1, "refinement": 1, "notes": "BiS personal DMG" },
+          { "name": "Fleuve Cendre Ferryman", "rarity": 4, "rank": 2, "refinement": 5, "notes": "Best F2P ER option" }
+        ],
+        "filtered_weapons": [],
+        "target_level": 90,
+        "target_talents": { "normal": 1, "skill": 9, "burst": 9 },
+        "weapon_level_ready": false,
+        "guaranteed_ready": false,
+        "artifacts_ready": true,
+        "readiness_score": 0.84,
+        "building": true,
+        "priority": 1,
+        "manual_override": false
+      }
+    },
+    {
+      "page_id": "demo-char-fischl",
+      "hoyo_id": 10000031,
+      "name": "Fischl",
+      "priority": 2,
+      "building": true,
+      "build_status": "Needs Artifacts",
+      "build_check": "Need 4pc Golden Troupe · Fix Sands",
+      "recommended_set": "4pc Golden Troupe",
+      "icon": "https://gi.yatta.moe/assets/UI/UI_AvatarIcon_Fischl.png",
+      "cover": null,
+      "roster": {
+        "hoyo_id": 10000031,
+        "name": "Fischl",
+        "element": "Electro",
+        "weapon_type": "Bow",
+        "rarity": 4,
+        "level": 90,
+        "ascension": 6,
+        "ascension_ambiguous": false,
+        "constellation": 6,
+        "talents": { "normal": 2, "skill": 9, "burst": 8 },
+        "weapon": {
+          "hoyo_id": 15402,
+          "name": "The Stringless",
+          "rarity": 4,
+          "level": 90,
+          "ascension": 6,
+          "refinement": 4,
+          "icon": "https://gi.yatta.moe/assets/UI/UI_EquipIcon_Bow_Troupe.png",
+          "label": "The Stringless Lv90 R4"
+        },
+        "icon": "https://gi.yatta.moe/assets/UI/UI_AvatarIcon_Fischl.png",
+        "display_image": null,
+        "talent_icons": [],
+        "equipped_set_summary": "2pc Thundering Fury / 2pc Gladiator's Finale",
+        "artifacts": [
+          {
+            "id": 9000201,
+            "name": "Thunderbird's Mercy",
+            "slot": "Flower",
+            "set_name": "Thundering Fury",
+            "rarity": 5,
+            "level": 20,
+            "main_stat": { "name": "HP", "value": "4,780", "rolls": 0 },
+            "sub_stats": [
+              { "name": "CRIT Rate", "value": "7.0%", "rolls": 2 },
+              { "name": "CRIT DMG", "value": "14.8%", "rolls": 2 }
+            ],
+            "icon": "https://gi.yatta.moe/assets/UI/UI_RelicIcon_15005_4.png"
+          }
+        ],
+        "stats": [
+          { "name": "ATK", "final": "1,892", "base": "754", "add": "1,138" },
+          { "name": "Elemental Mastery", "final": "248", "base": "0", "add": "248" },
+          { "name": "CRIT Rate", "final": "58.1%", "base": "5.0%", "add": "53.1%" },
+          { "name": "CRIT DMG", "final": "116.8%", "base": "50.0%", "add": "66.8%" }
+        ]
+      },
+      "recommendation": {
+        "in_meta": true,
+        "meta_role": "Sub-DPS",
+        "meta_tier": "S",
+        "build_status": "Needs Artifacts",
+        "build_check": "Need 4pc Golden Troupe · Fix Sands",
+        "recommended_set": "4pc Golden Troupe",
+        "weapon_target": "The Stringless",
+        "valid_weapons": [
+          { "name": "Aqua Simulacra", "rarity": 5, "rank": 1, "refinement": 1, "notes": "Best stat stick" },
+          { "name": "The Stringless", "rarity": 4, "rank": 2, "refinement": 5, "notes": "Ideal for Aggravate" }
+        ],
+        "filtered_weapons": [],
+        "target_level": 90,
+        "target_talents": { "normal": 1, "skill": 9, "burst": 8 },
+        "weapon_level_ready": true,
+        "guaranteed_ready": true,
+        "artifacts_ready": false,
+        "readiness_score": 0.78,
+        "building": true,
+        "priority": 2,
+        "manual_override": false
+      }
+    },
+    {
+      "page_id": "demo-char-bennett",
+      "hoyo_id": 10000032,
+      "name": "Bennett",
+      "priority": null,
+      "building": false,
+      "build_status": "Ready",
+      "build_check": "Set OK · Main stats OK · ER 234%/220%",
+      "recommended_set": "4pc Noblesse Oblige",
+      "icon": "https://gi.yatta.moe/assets/UI/UI_AvatarIcon_Bennett.png",
+      "cover": null,
+      "roster": {
+        "hoyo_id": 10000032,
+        "name": "Bennett",
+        "element": "Pyro",
+        "weapon_type": "Sword",
+        "rarity": 4,
+        "level": 90,
+        "ascension": 6,
+        "ascension_ambiguous": false,
+        "constellation": 5,
+        "talents": { "normal": 1, "skill": 6, "burst": 9 },
+        "weapon": {
+          "hoyo_id": 11502,
+          "name": "Aquila Favonia",
+          "rarity": 5,
+          "level": 90,
+          "ascension": 6,
+          "refinement": 1,
+          "icon": "https://gi.yatta.moe/assets/UI/UI_EquipIcon_Sword_Falcon.png",
+          "label": "Aquila Favonia Lv90 R1"
+        },
+        "icon": "https://gi.yatta.moe/assets/UI/UI_AvatarIcon_Bennett.png",
+        "display_image": null,
+        "talent_icons": [],
+        "equipped_set_summary": "4pc Noblesse Oblige",
+        "artifacts": [],
+        "stats": [
+          { "name": "Max HP", "final": "27,910", "base": "12,397", "add": "15,513" },
+          { "name": "ATK", "final": "1,128", "base": "865", "add": "263" },
+          { "name": "Energy Recharge", "final": "234.2%", "base": "126.7%", "add": "107.5%" }
+        ]
+      },
+      "recommendation": {
+        "in_meta": true,
+        "meta_role": "Sustain",
+        "meta_tier": "S+",
+        "build_status": "Ready",
+        "build_check": "Set OK · Main stats OK · ER 234%/220%",
+        "recommended_set": "4pc Noblesse Oblige",
+        "weapon_target": "Aquila Favonia",
+        "valid_weapons": [
+          { "name": "Aquila Favonia", "rarity": 5, "rank": 1, "refinement": 1, "notes": "Highest base ATK" }
+        ],
+        "filtered_weapons": [],
+        "target_level": 90,
+        "target_talents": { "normal": 1, "skill": 6, "burst": 9 },
+        "weapon_level_ready": true,
+        "guaranteed_ready": true,
+        "artifacts_ready": true,
+        "readiness_score": 1.0,
+        "building": false,
+        "priority": null,
+        "manual_override": false
+      }
+    },
+    {
+      "page_id": "demo-char-xilonen",
+      "hoyo_id": 10000103,
+      "name": "Xilonen",
+      "priority": 3,
+      "building": false,
+      "build_status": "Queued",
+      "build_check": "Set OK · Main stats OK · ER 168%/165%",
+      "recommended_set": "4pc Scroll of the Hero of Cinder City",
+      "icon": "https://gi.yatta.moe/assets/UI/UI_AvatarIcon_Xilonen.png",
+      "cover": null,
+      "roster": {
+        "hoyo_id": 10000103,
+        "name": "Xilonen",
+        "element": "Geo",
+        "weapon_type": "Sword",
+        "rarity": 5,
+        "level": 70,
+        "ascension": 4,
+        "ascension_ambiguous": true,
+        "constellation": 0,
+        "talents": { "normal": 1, "skill": 6, "burst": 6 },
+        "weapon": {
+          "hoyo_id": 11401,
+          "name": "Favonius Sword",
+          "rarity": 4,
+          "level": 80,
+          "ascension": 5,
+          "refinement": 5,
+          "icon": "https://gi.yatta.moe/assets/UI/UI_EquipIcon_Sword_Zephyrus.png",
+          "label": "Favonius Sword Lv80 R5"
+        },
+        "icon": "https://gi.yatta.moe/assets/UI/UI_AvatarIcon_Xilonen.png",
+        "display_image": null,
+        "talent_icons": [],
+        "equipped_set_summary": "4pc Scroll of the Hero of Cinder City",
+        "artifacts": [],
+        "stats": [
+          { "name": "DEF", "final": "2,410", "base": "820", "add": "1,590" },
+          { "name": "Energy Recharge", "final": "168.4%", "base": "100.0%", "add": "68.4%" }
+        ]
+      },
+      "recommendation": {
+        "in_meta": true,
+        "meta_role": "Support",
+        "meta_tier": "S+",
+        "build_status": "Queued",
+        "build_check": "Set OK · Main stats OK · ER 168%/165%",
+        "recommended_set": "4pc Scroll of the Hero of Cinder City",
+        "weapon_target": "Favonius Sword",
+        "valid_weapons": [
+          { "name": "Peak Patrol Song", "rarity": 5, "rank": 1, "refinement": 1, "notes": "Signature support sword" },
+          { "name": "Favonius Sword", "rarity": 4, "rank": 2, "refinement": 5, "notes": "Team energy battery" }
+        ],
+        "filtered_weapons": [],
+        "target_level": 90,
+        "target_talents": { "normal": 1, "skill": 9, "burst": 8 },
+        "weapon_level_ready": false,
+        "guaranteed_ready": false,
+        "artifacts_ready": true,
+        "readiness_score": 0.72,
+        "building": false,
+        "priority": 3,
+        "manual_override": false
+      }
+    },
+    {
+      "page_id": "demo-char-nahida",
+      "hoyo_id": 10000073,
+      "name": "Nahida",
+      "priority": null,
+      "building": false,
+      "build_status": "Ready",
+      "build_check": "Set OK · Main stats OK · EM 942/850",
+      "recommended_set": "4pc Deepwood Memories",
+      "icon": "https://gi.yatta.moe/assets/UI/UI_AvatarIcon_Nahida.png",
+      "cover": null,
+      "roster": {
+        "hoyo_id": 10000073,
+        "name": "Nahida",
+        "element": "Dendro",
+        "weapon_type": "Catalyst",
+        "rarity": 5,
+        "level": 90,
+        "ascension": 6,
+        "ascension_ambiguous": false,
+        "constellation": 0,
+        "talents": { "normal": 1, "skill": 9, "burst": 8 },
+        "weapon": {
+          "hoyo_id": 14403,
+          "name": "Sacrificial Fragments",
+          "rarity": 4,
+          "level": 90,
+          "ascension": 6,
+          "refinement": 5,
+          "icon": "https://gi.yatta.moe/assets/UI/UI_EquipIcon_Catalyst_Fossil.png",
+          "label": "Sacrificial Fragments Lv90 R5"
+        },
+        "icon": "https://gi.yatta.moe/assets/UI/UI_AvatarIcon_Nahida.png",
+        "display_image": null,
+        "talent_icons": [],
+        "equipped_set_summary": "4pc Deepwood Memories",
+        "artifacts": [],
+        "stats": [
+          { "name": "Elemental Mastery", "final": "942", "base": "115", "add": "827" },
+          { "name": "CRIT Rate", "final": "42.3%", "base": "5.0%", "add": "37.3%" }
+        ]
+      },
+      "recommendation": {
+        "in_meta": true,
+        "meta_role": "Support",
+        "meta_tier": "S+",
+        "build_status": "Ready",
+        "build_check": "Set OK · Main stats OK · EM 942/850",
+        "recommended_set": "4pc Deepwood Memories",
+        "weapon_target": "Sacrificial Fragments",
+        "valid_weapons": [
+          { "name": "A Thousand Floating Dreams", "rarity": 5, "rank": 1, "refinement": 1, "notes": "Signature EM boost" },
+          { "name": "Sacrificial Fragments", "rarity": 4, "rank": 2, "refinement": 5, "notes": "High EM stat stick" }
+        ],
+        "filtered_weapons": [],
+        "target_level": 90,
+        "target_talents": { "normal": 1, "skill": 9, "burst": 8 },
+        "weapon_level_ready": true,
+        "guaranteed_ready": true,
+        "artifacts_ready": true,
+        "readiness_score": 1.0,
+        "building": false,
+        "priority": null,
+        "manual_override": false
+      }
+    },
+    {
+      "page_id": "demo-char-kazuha",
+      "hoyo_id": 10000047,
+      "name": "Kaedehara Kazuha",
+      "priority": null,
+      "building": false,
+      "build_status": "Ready",
+      "build_check": "Set OK · Main stats OK · ER 172%/160%",
+      "recommended_set": "4pc Viridescent Venerer",
+      "icon": "https://gi.yatta.moe/assets/UI/UI_AvatarIcon_Kazuha.png",
+      "cover": null,
+      "roster": {
+        "hoyo_id": 10000047,
+        "name": "Kaedehara Kazuha",
+        "element": "Anemo",
+        "weapon_type": "Sword",
+        "rarity": 5,
+        "level": 90,
+        "ascension": 6,
+        "ascension_ambiguous": false,
+        "constellation": 0,
+        "talents": { "normal": 1, "skill": 8, "burst": 8 },
+        "weapon": {
+          "hoyo_id": 11407,
+          "name": "Iron Sting",
+          "rarity": 4,
+          "level": 90,
+          "ascension": 6,
+          "refinement": 1,
+          "icon": "https://gi.yatta.moe/assets/UI/UI_EquipIcon_Sword_Exotic.png",
+          "label": "Iron Sting Lv90 R1"
+        },
+        "icon": "https://gi.yatta.moe/assets/UI/UI_AvatarIcon_Kazuha.png",
+        "display_image": null,
+        "talent_icons": [],
+        "equipped_set_summary": "4pc Viridescent Venerer",
+        "artifacts": [],
+        "stats": [
+          { "name": "Elemental Mastery", "final": "918", "base": "115", "add": "803" },
+          { "name": "Energy Recharge", "final": "172.0%", "base": "100.0%", "add": "72.0%" }
+        ]
+      },
+      "recommendation": {
+        "in_meta": true,
+        "meta_role": "Support",
+        "meta_tier": "S+",
+        "build_status": "Ready",
+        "build_check": "Set OK · Main stats OK · ER 172%/160%",
+        "recommended_set": "4pc Viridescent Venerer",
+        "weapon_target": "Iron Sting",
+        "valid_weapons": [
+          { "name": "Freedom-Sworn", "rarity": 5, "rank": 1, "refinement": 1, "notes": "Team DMG buff" },
+          { "name": "Iron Sting", "rarity": 4, "rank": 2, "refinement": 1, "notes": "Craftable EM" }
+        ],
+        "filtered_weapons": [],
+        "target_level": 90,
+        "target_talents": { "normal": 1, "skill": 8, "burst": 8 },
+        "weapon_level_ready": true,
+        "guaranteed_ready": true,
+        "artifacts_ready": true,
+        "readiness_score": 1.0,
+        "building": false,
+        "priority": null,
+        "manual_override": false
+      }
+    }
+  ],
+  "materials": [
+    {
+      "page_id": "demo-mat-01",
+      "item_id": 104343,
+      "name": "Philosophies of Justice",
+      "type": "Talent book",
+      "source": "Pale Forgotten Glory",
+      "region": "Fontaine",
+      "farm_days": ["Tue", "Fri", "Sun"],
+      "resin_cost": 20,
+      "short_by": 12,
+      "back_at": null,
+      "map_link": null,
+      "icon": "https://gi.yatta.moe/assets/UI/UI_ItemIcon_104343.png"
+    },
+    {
+      "page_id": "demo-mat-02",
+      "item_id": 104342,
+      "name": "Guide to Justice",
+      "type": "Talent book",
+      "source": "Pale Forgotten Glory",
+      "region": "Fontaine",
+      "farm_days": ["Tue", "Fri", "Sun"],
+      "resin_cost": 20,
+      "short_by": 6,
+      "back_at": null,
+      "map_link": null,
+      "icon": "https://gi.yatta.moe/assets/UI/UI_ItemIcon_104342.png"
+    },
+    {
+      "page_id": "demo-mat-03",
+      "item_id": 114055,
+      "name": "Chalice of the Sacred Dew",
+      "type": "Weapon material",
+      "source": "Echoes of the Deep Tides",
+      "region": "Fontaine",
+      "farm_days": ["Mon", "Thu", "Sun"],
+      "resin_cost": 20,
+      "short_by": 6,
+      "back_at": null,
+      "map_link": null,
+      "icon": "https://gi.yatta.moe/assets/UI/UI_ItemIcon_114055.png"
+    },
+    {
+      "page_id": "demo-mat-04",
+      "item_id": 113066,
+      "name": "Gold-Inscribed Secret Source Core",
+      "type": "Boss drop",
+      "source": "Secret Source Automaton: Configuration Device",
+      "region": "Natlan",
+      "farm_days": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+      "resin_cost": 40,
+      "short_by": 4,
+      "back_at": null,
+      "map_link": null,
+      "icon": "https://gi.yatta.moe/assets/UI/UI_ItemIcon_113066.png"
+    },
+    {
+      "page_id": "demo-mat-05",
+      "item_id": 101238,
+      "name": "Lakelight Lily",
+      "type": "Local specialty",
+      "source": "Erinnyes Forest",
+      "region": "Fontaine",
+      "farm_days": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+      "resin_cost": null,
+      "short_by": 24,
+      "back_at": "2026-12-07T02:00:00+00:00",
+      "map_link": "https://act.hoyolab.com/ys/app/interactive-map/index.html",
+      "icon": "https://gi.yatta.moe/assets/UI/UI_ItemIcon_101238.png"
+    },
+    {
+      "page_id": "demo-mat-06",
+      "item_id": 112039,
+      "name": "Energy Nectar",
+      "type": "Common enemy drop",
+      "source": "Whopperflowers",
+      "region": "Liyue",
+      "farm_days": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+      "resin_cost": null,
+      "short_by": 12,
+      "back_at": null,
+      "map_link": "https://act.hoyolab.com/ys/app/interactive-map/index.html",
+      "icon": "https://gi.yatta.moe/assets/UI/UI_ItemIcon_112039.png"
+    },
+    {
+      "page_id": "demo-mat-07",
+      "item_id": 113056,
+      "name": "Lightless Mass",
+      "type": "Weekly boss drop",
+      "source": "All-Devouring Narwhal",
+      "region": "Fontaine",
+      "farm_days": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+      "resin_cost": 30,
+      "short_by": 2,
+      "back_at": null,
+      "map_link": null,
+      "icon": "https://gi.yatta.moe/assets/UI/UI_ItemIcon_113056.png"
+    }
+  ],
+  "warnings": [
+    "Showcase demo data loaded. Run gplanner push-web or configure WEB_INGEST_URL to stream live snapshots."
+  ]
+}

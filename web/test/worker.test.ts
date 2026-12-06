@@ -1,0 +1,735 @@
+import {
+  createExecutionContext,
+  env as testEnv,
+  reset,
+  SELF,
+  waitOnExecutionContext,
+} from "cloudflare:test";
+import { beforeEach, describe, expect, it } from "vitest";
+import type {
+  DashboardResponse,
+  HealthResponse,
+  IngestResponse,
+  LatestSnapshotResponse,
+  MetaDataV1,
+  MetaIngestResponse,
+  MetaResponse,
+  SnapshotV1,
+  SyncLogsResponse,
+} from "../src/types/snapshot.ts";
+import { DEMO_SNAPSHOT } from "../worker/demo.ts";
+import worker from "../worker/index.ts";
+import { MAX_INGEST_BODY_BYTES, validateSnapshotV1 } from "../worker/validate.ts";
+import { applyTestMigrations } from "./apply-migrations.ts";
+
+const VALID_TOKEN = "test-local-ingest-token";
+
+function authHeaders(token: string = VALID_TOKEN): Record<string, string> {
+  return {
+    Authorization: `Bearer ${token}`,
+    "Content-Type": "application/json",
+  };
+}
+
+function makeSnapshot(overrides: Partial<SnapshotV1> = {}): SnapshotV1 {
+  return {
+    ...DEMO_SNAPSHOT,
+    generated_at: "2026-12-06T12:00:00+00:00",
+    server_day: "2026-12-06",
+    title: "Sun 6 Dec (Live Test)",
+    ...overrides,
+  };
+}
+
+function makeValidMeta(): MetaDataV1 {
+  return {
+    schema_version: 1,
+    version: "2026.12.06-test",
+    generated_at: "2026-12-06T08:00:00+00:00",
+    game_version: "5.2",
+    sources: [
+      {
+        name: "Curated Test Meta",
+        url: "https://example.com/meta",
+        kind: "curated",
+        fetched_at: "2026-12-06T07:55:00+00:00",
+      },
+    ],
+    characters: [
+      {
+        name: "Furina",
+        hoyo_id: 10000089,
+        tier: "S+",
+        role: "Sub-DPS",
+        key_constellations: [1, 2],
+        stop_points: {
+          target_level: 90,
+          talent_priority: ["skill", "burst"],
+          talent_targets: { normal: 1, skill: 9, burst: 9 },
+          er_target: 180,
+          substat_targets: ["CRIT Rate", "CRIT DMG", "HP%"],
+          stat_benchmarks: [{ stat: "Max HP", min_value: 35000 }],
+        },
+        recommended_sets: [
+          {
+            pieces: [{ set_name: "Golden Troupe", count: 4 }],
+          },
+        ],
+        main_stats: {
+          sands: ["HP%", "Energy Recharge"],
+          goblet: ["HP%"],
+          circlet: ["CRIT Rate", "CRIT DMG"],
+        },
+        ranked_weapons: [
+          {
+            name: "Splendor of Tranquil Waters",
+            rarity: 5,
+            rank: 1,
+            refinement: 1,
+          },
+          {
+            name: "Fleuve Cendre Ferryman",
+            rarity: 4,
+            rank: 2,
+            refinement: 5,
+          },
+        ],
+      },
+    ],
+    teams: [
+      {
+        key: "furina-test-team",
+        name: "Furina Test Team",
+        archetype: "Vaporize",
+        rank: 1,
+        usage_pct: 25.5,
+        mode: "abyss",
+        slots: [
+          { character: "Furina", role: "Sub-DPS", required: true, substitutes: [] },
+          { character: "Xiangling", role: "On-Field DPS", required: true, substitutes: [] },
+          { character: "Bennett", role: "Sustain", required: true, substitutes: [] },
+          { character: "Kaedehara Kazuha", role: "Support", required: false, substitutes: ["Xilonen"] },
+        ],
+      },
+    ],
+  };
+}
+
+describe("Worker API, D1 & R2 integration", () => {
+  beforeEach(async () => {
+    await reset();
+    await applyTestMigrations();
+  });
+
+  it("demo-snapshot.json is valid SnapshotV1 and free of personal/secret markers", () => {
+    const validated = validateSnapshotV1(DEMO_SNAPSHOT);
+    expect(validated.schema_version).toBe(1);
+    expect(validated.characters.length).toBeGreaterThanOrEqual(4);
+    expect(validated.teams.length).toBeGreaterThanOrEqual(2);
+    expect(validated.resin_plan.steps.some((s) => s.condensed_eligible)).toBe(true);
+
+    const raw = JSON.stringify(DEMO_SNAPSHOT);
+    expect(raw).not.toMatch(/ltoken|ltuid|cookie_token|secret_|ntn_/i);
+    expect(raw).not.toMatch(/[A-Z]:\\\\Users\\\\/i);
+    expect(raw).not.toMatch(/\b\d{9,10}\b/);
+  });
+
+  it("GET /api/health reports D1/R2 ok and has_ingested=false when empty", async () => {
+    const res = await SELF.fetch("http://localhost/api/health");
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as HealthResponse;
+    expect(body).toEqual({
+      ok: true,
+      service: "genshin-notion-planner-web",
+      d1: "ok",
+      r2: "ok",
+      has_ingested: false,
+      latest_server_day: null,
+      latest_ingested_at: null,
+    });
+  });
+
+  it("GET /api/dashboard and /api/snapshot/latest fall back to demo when D1 is empty", async () => {
+    const dashAuto = await SELF.fetch("http://localhost/api/dashboard");
+    expect(dashAuto.status).toBe(200);
+    const dashBody = (await dashAuto.json()) as DashboardResponse;
+    expect(dashBody.mode).toBe("demo");
+    expect(dashBody.read_only).toBe(true);
+    expect(dashBody.has_ingested).toBe(false);
+    expect(dashBody.snapshot_id).toBeNull();
+    expect(dashBody.ingested_at).toBeNull();
+    expect(dashBody.sync_logs).toEqual([]);
+    expect(dashBody.snapshot.title).toBe(DEMO_SNAPSHOT.title);
+
+    const dashLive = await SELF.fetch("http://localhost/api/dashboard?mode=live");
+    expect(dashLive.status).toBe(404);
+    expect(await dashLive.json()).toEqual({
+      error: "No ingested snapshot available",
+      has_ingested: false,
+    });
+
+    const dashBadMode = await SELF.fetch("http://localhost/api/dashboard?mode=invalid");
+    expect(dashBadMode.status).toBe(400);
+
+    const latestAuto = await SELF.fetch("http://localhost/api/snapshot/latest");
+    expect(latestAuto.status).toBe(200);
+    const latestBody = (await latestAuto.json()) as LatestSnapshotResponse;
+    expect(latestBody.mode).toBe("demo");
+    expect(latestBody.read_only).toBe(true);
+    expect(latestBody.snapshot.title).toBe(DEMO_SNAPSHOT.title);
+
+    const latestLive = await SELF.fetch("http://localhost/api/snapshot/latest?mode=live");
+    expect(latestLive.status).toBe(404);
+  });
+
+  it("fails closed with 503 when WEB_INGEST_TOKEN is unset or blank", async () => {
+    for (const token of [undefined, "", "   "]) {
+      const ctx = createExecutionContext();
+      const req = new Request("http://localhost/api/ingest", {
+        method: "POST",
+        headers: authHeaders("anything"),
+        body: JSON.stringify(makeSnapshot()),
+      });
+      const res = await worker.fetch(
+        req,
+        { ...testEnv, WEB_INGEST_TOKEN: token },
+        ctx,
+      );
+      await waitOnExecutionContext(ctx);
+      expect(res.status).toBe(503);
+      expect(await res.json()).toEqual({
+        error: "Server ingest token is not configured",
+      });
+    }
+  });
+
+  it("rejects missing, malformed, and wrong Bearer tokens with 401 + WWW-Authenticate", async () => {
+    const cases: Array<Record<string, string>> = [
+      { "Content-Type": "application/json" },
+      { Authorization: "Basic dXNlcjpwYXNz", "Content-Type": "application/json" },
+      { Authorization: "Bearer", "Content-Type": "application/json" },
+      authHeaders("wrong-token"),
+      authHeaders(`${VALID_TOKEN}-extra`),
+    ];
+
+    for (const headers of cases) {
+      const res = await SELF.fetch("http://localhost/api/ingest", {
+        method: "POST",
+        headers,
+        body: JSON.stringify(makeSnapshot()),
+      });
+      expect(res.status).toBe(401);
+      expect(res.headers.get("WWW-Authenticate")).toBe("Bearer");
+    }
+
+    const metaUnauth = await SELF.fetch("http://localhost/api/meta", {
+      method: "POST",
+      headers: authHeaders("wrong-token"),
+      body: JSON.stringify(makeValidMeta()),
+    });
+    expect(metaUnauth.status).toBe(401);
+    expect(metaUnauth.headers.get("WWW-Authenticate")).toBe("Bearer");
+  });
+
+  it("rejects oversized request bodies with 413 (both Content-Length and streamed body)", async () => {
+    const hugeText = JSON.stringify({
+      ...makeSnapshot(),
+      warnings: ["x".repeat(MAX_INGEST_BODY_BYTES + 1024)],
+    });
+
+    const withHeader = await SELF.fetch("http://localhost/api/ingest", {
+      method: "POST",
+      headers: authHeaders(),
+      body: hugeText,
+    });
+    expect(withHeader.status).toBe(413);
+
+    const encoded = new TextEncoder().encode(hugeText);
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        const half = Math.floor(encoded.byteLength / 2);
+        controller.enqueue(encoded.subarray(0, half));
+        controller.enqueue(encoded.subarray(half));
+        controller.close();
+      },
+    });
+    const streamedReq = new Request("http://localhost/api/ingest", {
+      method: "POST",
+      headers: authHeaders(),
+      body: stream,
+      duplex: "half",
+    } as RequestInit);
+    const ctx = createExecutionContext();
+    const streamedRes = await worker.fetch(
+      streamedReq,
+      { ...testEnv, WEB_INGEST_TOKEN: VALID_TOKEN },
+      ctx,
+    );
+    await waitOnExecutionContext(ctx);
+    expect(streamedRes.status).toBe(413);
+  });
+
+  it("rejects invalid snapshot and meta payloads with 400", async () => {
+    const badJson = await SELF.fetch("http://localhost/api/ingest", {
+      method: "POST",
+      headers: authHeaders(),
+      body: "{not-valid-json",
+    });
+    expect(badJson.status).toBe(400);
+
+    const badVersion = await SELF.fetch("http://localhost/api/ingest", {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({ ...makeSnapshot(), schema_version: 2 }),
+    });
+    expect(badVersion.status).toBe(400);
+
+    const badDay = await SELF.fetch("http://localhost/api/ingest", {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({ ...makeSnapshot(), server_day: "12/06/2026" }),
+    });
+    expect(badDay.status).toBe(400);
+
+    const badMeta = await SELF.fetch("http://localhost/api/meta", {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({ ...makeValidMeta(), sources: [] }),
+    });
+    expect(badMeta.status).toBe(400);
+
+    const badMetaUrl = await SELF.fetch("http://localhost/api/meta", {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({
+        ...makeValidMeta(),
+        sources: [
+          {
+            name: "Bad",
+            url: "ftp://example.com/meta",
+            kind: "curated",
+            fetched_at: "2026-12-06T08:00:00+00:00",
+          },
+        ],
+      }),
+    });
+    expect(badMetaUrl.status).toBe(400);
+  });
+
+  it("POST /api/ingest persists D1 rows and R2 objects and switches dashboard to live", async () => {
+    const payload = makeSnapshot({ title: "Sun 6 Dec — Ingested" });
+    const res = await SELF.fetch("http://localhost/api/ingest", {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify(payload),
+    });
+    expect(res.status).toBe(201);
+    const body = (await res.json()) as IngestResponse;
+    expect(body.ok).toBe(true);
+    expect(body.schema_version).toBe(1);
+    expect(body.server_day).toBe("2026-12-06");
+    expect(body.r2_key).toBe(`snapshots/2026-12-06/${body.snapshot_id}.json`);
+    expect(body.counts).toEqual({
+      characters: payload.characters.length,
+      teams: payload.teams.length,
+      materials: payload.materials.length,
+      warnings: payload.warnings.length,
+    });
+
+    // Verify R2 archive and latest.json exist
+    const r2Archive = await testEnv.BUCKET.get(body.r2_key);
+    expect(r2Archive).not.toBeNull();
+    expect(((await r2Archive!.json()) as SnapshotV1).title).toBe(
+      "Sun 6 Dec — Ingested",
+    );
+
+    const r2Latest = await testEnv.BUCKET.get("snapshots/latest.json");
+    expect(r2Latest).not.toBeNull();
+    expect(((await r2Latest!.json()) as SnapshotV1).title).toBe(
+      "Sun 6 Dec — Ingested",
+    );
+
+    // Verify D1 normalized tables
+    const charCount = await testEnv.DB.prepare(
+      "SELECT COUNT(*) AS cnt FROM characters",
+    ).first<{ cnt: number }>();
+    expect(charCount?.cnt).toBe(payload.characters.length);
+
+    const teamCount = await testEnv.DB.prepare(
+      "SELECT COUNT(*) AS cnt FROM teams",
+    ).first<{ cnt: number }>();
+    expect(teamCount?.cnt).toBe(payload.teams.length);
+
+    const matCount = await testEnv.DB.prepare(
+      "SELECT COUNT(*) AS cnt FROM materials",
+    ).first<{ cnt: number }>();
+    expect(matCount?.cnt).toBe(payload.materials.length);
+
+    // Verify /api/health updated
+    const healthRes = await SELF.fetch("http://localhost/api/health");
+    const health = (await healthRes.json()) as HealthResponse;
+    expect(health.has_ingested).toBe(true);
+    expect(health.latest_server_day).toBe("2026-12-06");
+
+    // Verify /api/dashboard auto -> live and ?mode=demo toggle
+    const dashAuto = await SELF.fetch("http://localhost/api/dashboard");
+    expect(dashAuto.status).toBe(200);
+    const dashAutoBody = (await dashAuto.json()) as DashboardResponse;
+    expect(dashAutoBody.mode).toBe("live");
+    expect(dashAutoBody.read_only).toBe(true);
+    expect(dashAutoBody.has_ingested).toBe(true);
+    expect(dashAutoBody.snapshot_id).toBe(body.snapshot_id);
+    expect(dashAutoBody.snapshot.title).toBe("Sun 6 Dec — Ingested");
+    expect(dashAutoBody.sync_logs.length).toBe(1);
+    expect(dashAutoBody.sync_logs[0].status).toBe("ok");
+
+    const dashDemo = await SELF.fetch("http://localhost/api/dashboard?mode=demo");
+    expect(dashDemo.status).toBe(200);
+    const dashDemoBody = (await dashDemo.json()) as DashboardResponse;
+    expect(dashDemoBody.mode).toBe("demo");
+    expect(dashDemoBody.read_only).toBe(true);
+    expect(dashDemoBody.has_ingested).toBe(true);
+    expect(dashDemoBody.snapshot.title).toBe(DEMO_SNAPSHOT.title);
+    expect(dashDemoBody.sync_logs.length).toBe(1);
+  });
+
+  it("GET /api/snapshot/latest uses D1-first lookup and falls back to D1 payload_json when R2 key is absent", async () => {
+    const payload = makeSnapshot({ title: "D1 Fallback Test" });
+    const ingestRes = await SELF.fetch("http://localhost/api/ingest", {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify(payload),
+    });
+    const ingested = (await ingestRes.json()) as IngestResponse;
+
+    // Overwrite snapshots/latest.json with stale data to prove /api/snapshot/latest does NOT read stale latest.json
+    await testEnv.BUCKET.put(
+      "snapshots/latest.json",
+      JSON.stringify(makeSnapshot({ title: "Stale Pointer" })),
+    );
+
+    const latestRes1 = await SELF.fetch("http://localhost/api/snapshot/latest");
+    expect(latestRes1.status).toBe(200);
+    const latest1 = (await latestRes1.json()) as LatestSnapshotResponse;
+    expect(latest1.mode).toBe("live");
+    expect(latest1.snapshot.title).toBe("D1 Fallback Test");
+
+    // Delete the archived R2 key -> should fall back to D1 payload_json
+    await testEnv.BUCKET.delete(ingested.r2_key);
+    const latestRes2 = await SELF.fetch(
+      "http://localhost/api/snapshot/latest?mode=live",
+    );
+    expect(latestRes2.status).toBe(200);
+    const latest2 = (await latestRes2.json()) as LatestSnapshotResponse;
+    expect(latest2.snapshot.title).toBe("D1 Fallback Test");
+  });
+
+  it("handles standalone daily snapshots, duplicate keys, and >100 total bindings safely", async () => {
+    const manyChars = Array.from({ length: 30 }, (_, i) => ({
+      page_id: `daily-char-${i}`,
+      hoyo_id: i < 2 ? 10000089 : 20000000 + i, // intentional duplicate hoyo_id on index 0 & 1
+      name: `Character ${i}`,
+      priority: i + 1,
+      building: true,
+      build_status: null,
+      build_check: "",
+      recommended_set: "",
+      icon: null,
+      cover: null,
+      roster: null,
+      recommendation: null,
+    }));
+
+    const manyMaterials = Array.from({ length: 20 }, (_, i) => ({
+      page_id: `daily-mat-${i}`,
+      item_id: i < 2 ? 104343 : 500000 + i, // intentional duplicate item_id on index 0 & 1
+      name: `Material ${i}`,
+      type: "Talent book",
+      source: "Domain",
+      region: "Fontaine",
+      farm_days: ["Sun"],
+      resin_cost: 20,
+      short_by: 5,
+      back_at: null,
+      map_link: null,
+      icon: null,
+    }));
+
+    const dailySnapshot = makeSnapshot({
+      title: "Standalone Daily",
+      notes: null,
+      meta: null,
+      teams: [
+        {
+          page_id: "daily-team-1",
+          key: "",
+          name: "Fallback Key Team",
+          archetype: "Vaporize",
+          mode: null,
+          meta_rank: null,
+          usage_pct: null,
+          active: true,
+          readiness_pct: 80,
+          is_ready: null,
+          notes: "Standalone daily team",
+          icon_url: null,
+          members: [{ page_id: "daily-char-0", hoyo_id: 10000089, name: "Character 0" }],
+          slots: [],
+        },
+        {
+          key: "",
+          name: "Slug Fallback Team!",
+          archetype: "Aggravate",
+          mode: null,
+          meta_rank: null,
+          usage_pct: null,
+          active: false,
+          readiness_pct: null,
+          is_ready: null,
+          notes: "",
+          icon_url: null,
+          members: [],
+          slots: [],
+        },
+        {
+          key: "daily-team-1", // intentional duplicate matching page_id fallback above
+          name: "Duplicate Team Key",
+          archetype: "Other",
+          mode: null,
+          meta_rank: null,
+          usage_pct: null,
+          active: false,
+          readiness_pct: null,
+          is_ready: null,
+          notes: "",
+          icon_url: null,
+          members: [],
+          slots: [],
+        },
+      ],
+      characters: manyChars,
+      materials: manyMaterials,
+    });
+
+    const res = await SELF.fetch("http://localhost/api/ingest", {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify(dailySnapshot),
+    });
+    expect(res.status).toBe(201);
+    const body = (await res.json()) as IngestResponse;
+    expect(body.counts.characters).toBe(29);
+    expect(body.counts.teams).toBe(2);
+    expect(body.counts.materials).toBe(19);
+  });
+
+  it("stores payload_json=NULL in D1 when snapshot exceeds 1_500_000 bytes and resolves from R2", async () => {
+    const bigSnapshot = makeSnapshot({
+      title: "Large Snapshot",
+      warnings: ["w".repeat(1_550_000)],
+    });
+
+    const ingestRes = await SELF.fetch("http://localhost/api/ingest", {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify(bigSnapshot),
+    });
+    expect(ingestRes.status).toBe(201);
+    const ingested = (await ingestRes.json()) as IngestResponse;
+
+    const row = await testEnv.DB.prepare(
+      "SELECT payload_json FROM snapshots WHERE id = ?1",
+    )
+      .bind(ingested.snapshot_id)
+      .first<{ payload_json: string | null }>();
+    expect(row?.payload_json).toBeNull();
+
+    const dashRes = await SELF.fetch("http://localhost/api/dashboard?mode=live");
+    expect(dashRes.status).toBe(200);
+    const dash = (await dashRes.json()) as DashboardResponse;
+    expect(dash.snapshot.title).toBe("Large Snapshot");
+    expect(dash.snapshot.warnings[0].length).toBe(1_550_000);
+  });
+
+  it("POST /api/meta and GET /api/meta store and return meta.json from R2", async () => {
+    const beforeRes = await SELF.fetch("http://localhost/api/meta");
+    expect(beforeRes.status).toBe(200);
+    const before = (await beforeRes.json()) as MetaResponse;
+    expect(before.source).toBe("snapshot");
+    expect(before.meta?.version).toBe(DEMO_SNAPSHOT.meta?.version);
+
+    const meta = makeValidMeta();
+    const postRes = await SELF.fetch("http://localhost/api/meta", {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify(meta),
+    });
+    expect(postRes.status).toBe(201);
+    const postBody = (await postRes.json()) as MetaIngestResponse;
+    expect(postBody.r2_key).toBe("meta/latest.json");
+    expect(postBody.version).toBe("2026.12.06-test");
+
+    const afterRes = await SELF.fetch("http://localhost/api/meta");
+    expect(afterRes.status).toBe(200);
+    const after = (await afterRes.json()) as MetaResponse;
+    expect(after.source).toBe("r2");
+    expect(after.meta?.version).toBe("2026.12.06-test");
+
+    const logsRes = await SELF.fetch("http://localhost/api/sync-logs?limit=5");
+    expect(logsRes.status).toBe(200);
+    const logsBody = (await logsRes.json()) as SyncLogsResponse;
+    expect(logsBody.logs.length).toBe(1);
+    expect(logsBody.logs[0].source).toBe("api-meta");
+    expect(logsBody.logs[0].status).toBe("ok");
+  });
+
+  it("GET /api/sync-logs returns newest first, clamps limit 1..100, and unknown /api/* returns JSON 404", async () => {
+    const badLimit = await SELF.fetch("http://localhost/api/sync-logs?limit=abc");
+    expect(badLimit.status).toBe(400);
+
+    await SELF.fetch("http://localhost/api/ingest", {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify(makeSnapshot({ title: "First Ingest" })),
+    });
+    await SELF.fetch("http://localhost/api/ingest", {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify(makeSnapshot({ title: "Second Ingest" })),
+    });
+
+    const clampedLow = await SELF.fetch("http://localhost/api/sync-logs?limit=0");
+    expect(clampedLow.status).toBe(200);
+    const lowBody = (await clampedLow.json()) as SyncLogsResponse;
+    expect(lowBody.logs.length).toBe(1);
+    expect(lowBody.logs[0].message).toContain("Second Ingest");
+
+    const clampedHigh = await SELF.fetch("http://localhost/api/sync-logs?limit=500");
+    expect(clampedHigh.status).toBe(200);
+    const highBody = (await clampedHigh.json()) as SyncLogsResponse;
+    expect(highBody.logs.length).toBe(2);
+    expect(highBody.logs[0].message).toContain("Second Ingest");
+    expect(highBody.logs[1].message).toContain("First Ingest");
+
+    const unknown = await SELF.fetch("http://localhost/api/does-not-exist");
+    expect(unknown.status).toBe(404);
+    expect(await unknown.json()).toEqual({ error: "Not found" });
+  });
+
+  it("rejects non-object JSON, boolean schema_version, invalid mode on /api/snapshot/latest, and invalid /api/meta payloads", async () => {
+    for (const nonObject of ["[]", "null", '"str"']) {
+      const ingestRes = await SELF.fetch("http://localhost/api/ingest", {
+        method: "POST",
+        headers: authHeaders(),
+        body: nonObject,
+      });
+      expect(ingestRes.status).toBe(400);
+
+      const metaRes = await SELF.fetch("http://localhost/api/meta", {
+        method: "POST",
+        headers: authHeaders(),
+        body: nonObject,
+      });
+      expect(metaRes.status).toBe(400);
+    }
+
+    const boolVersionIngest = await SELF.fetch("http://localhost/api/ingest", {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({ ...makeSnapshot(), schema_version: true }),
+    });
+    expect(boolVersionIngest.status).toBe(400);
+
+    const boolVersionMeta = await SELF.fetch("http://localhost/api/meta", {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({ ...makeValidMeta(), schema_version: true }),
+    });
+    expect(boolVersionMeta.status).toBe(400);
+
+    const badLatestMode = await SELF.fetch("http://localhost/api/snapshot/latest?mode=invalid");
+    expect(badLatestMode.status).toBe(400);
+
+    const badMetaChars = await SELF.fetch("http://localhost/api/meta", {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({ ...makeValidMeta(), characters: [] }),
+    });
+    expect(badMetaChars.status).toBe(400);
+
+    const badMetaSlots = await SELF.fetch("http://localhost/api/meta", {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({
+        ...makeValidMeta(),
+        teams: [
+          {
+            ...makeValidMeta().teams[0],
+            slots: makeValidMeta().teams[0].slots.slice(0, 3),
+          },
+        ],
+      }),
+    });
+    expect(badMetaSlots.status).toBe(400);
+  });
+
+  it("handles Bearer case-insensitivity/whitespace and rejects extra token segments", async () => {
+    const okHeaders = [
+      `bearer ${VALID_TOKEN}`,
+      `BEARER   ${VALID_TOKEN}`,
+      `  Bearer\t${VALID_TOKEN}  `,
+    ];
+    for (const auth of okHeaders) {
+      const res = await SELF.fetch("http://localhost/api/ingest", {
+        method: "POST",
+        headers: { Authorization: auth, "Content-Type": "application/json" },
+        body: JSON.stringify(makeSnapshot()),
+      });
+      expect(res.status).toBe(201);
+    }
+
+    const extraToken = await SELF.fetch("http://localhost/api/ingest", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${VALID_TOKEN} extra`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(makeSnapshot()),
+    });
+    expect(extraToken.status).toBe(401);
+  });
+
+  it("serves 1.6MB snapshot from R2 on both /api/dashboard and /api/snapshot/latest when payload_json is NULL", async () => {
+    const bigSnapshot = makeSnapshot({
+      title: "1.6MB R2 Snapshot",
+      warnings: ["w".repeat(1_600_000)],
+    });
+
+    const ingestRes = await SELF.fetch("http://localhost/api/ingest", {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify(bigSnapshot),
+    });
+    expect(ingestRes.status).toBe(201);
+    const ingested = (await ingestRes.json()) as IngestResponse;
+
+    const row = await testEnv.DB.prepare(
+      "SELECT payload_json FROM snapshots WHERE id = ?1",
+    )
+      .bind(ingested.snapshot_id)
+      .first<{ payload_json: string | null }>();
+    expect(row?.payload_json).toBeNull();
+
+    const dashRes = await SELF.fetch("http://localhost/api/dashboard?mode=live");
+    expect(dashRes.status).toBe(200);
+    const dash = (await dashRes.json()) as DashboardResponse;
+    expect(dash.snapshot.title).toBe("1.6MB R2 Snapshot");
+    expect(dash.snapshot.warnings[0].length).toBe(1_600_000);
+
+    const latestRes = await SELF.fetch("http://localhost/api/snapshot/latest?mode=live");
+    expect(latestRes.status).toBe(200);
+    const latest = (await latestRes.json()) as LatestSnapshotResponse;
+    expect(latest.snapshot.title).toBe("1.6MB R2 Snapshot");
+    expect(latest.snapshot.warnings[0].length).toBe(1_600_000);
+  });
+});
