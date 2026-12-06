@@ -20,6 +20,8 @@ def test_defaults_match_env_example() -> None:
     assert s.meta_token is None
     assert s.meta_file is None
     assert s.snapshot_file is None
+    assert s.web_ingest_url is None
+    assert s.web_ingest_token is None
 
 
 def test_values_are_read_and_blank_means_unset() -> None:
@@ -66,6 +68,7 @@ def test_secrets_not_in_repr() -> None:
             "GENSHIN_UID": "fake-uid",
             "NOTION_TOKEN": "fake-notion-token",
             "META_TOKEN": "fake-meta-token",
+            "WEB_INGEST_TOKEN": "fake-web-ingest-token",
         }
     )
     text = repr(s)
@@ -76,6 +79,7 @@ def test_secrets_not_in_repr() -> None:
         "fake-uid",
         "fake-notion-token",
         "fake-meta-token",
+        "fake-web-ingest-token",
     ):
         assert secret not in text
 
@@ -125,7 +129,42 @@ def test_env_example_includes_notion_ds_teams_after_daily() -> None:
     ]
     assert "NOTION_DS_TEAMS" in keys
     assert keys.index("NOTION_DS_TEAMS") == keys.index("NOTION_DS_DAILY") + 1
-    assert keys[-1] == "SNAPSHOT_FILE"
+    assert "SNAPSHOT_FILE" in keys
+    assert keys.index("WEB_INGEST_URL") == keys.index("SNAPSHOT_FILE") + 1
+    assert keys.index("WEB_INGEST_TOKEN") == keys.index("WEB_INGEST_URL") + 1
+    assert keys[-1] == "WEB_INGEST_TOKEN"
+
+
+def test_web_ingest_settings_are_read_and_blank_means_unset() -> None:
+    s = Settings.load(
+        {
+            "WEB_INGEST_URL": " http://127.0.0.1:8787 ",
+            "WEB_INGEST_TOKEN": " ingest-tok-123 ",
+        }
+    )
+    assert s.web_ingest_url == "http://127.0.0.1:8787"
+    assert s.web_ingest_token == "ingest-tok-123"
+
+    url_only = Settings.load({"WEB_INGEST_URL": "https://genshin.example.invalid/api/ingest"})
+    assert url_only.web_ingest_url == "https://genshin.example.invalid/api/ingest"
+    assert url_only.web_ingest_token is None
+
+    blank = Settings.load({"WEB_INGEST_URL": "   ", "WEB_INGEST_TOKEN": ""})
+    assert (blank.web_ingest_url, blank.web_ingest_token) == (None, None)
+
+
+@pytest.mark.parametrize(
+    "bad_url",
+    ["ftp://example.invalid/api/ingest", "https://", "http://", "not-a-url", "/api/ingest"],
+)
+def test_invalid_web_ingest_url_raises(bad_url: str) -> None:
+    with pytest.raises(ConfigError, match="WEB_INGEST_URL"):
+        Settings.load({"WEB_INGEST_URL": bad_url})
+
+
+def test_direct_whitespace_web_ingest_url_raises() -> None:
+    with pytest.raises(ConfigError, match="WEB_INGEST_URL"):
+        Settings(web_ingest_url="   ")
 
 
 def test_snapshot_file_is_read_and_blank_means_unset() -> None:

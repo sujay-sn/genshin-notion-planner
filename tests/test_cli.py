@@ -29,6 +29,7 @@ from gplanner.models import (
 )
 from gplanner.notion.props import external_url
 from gplanner.notion.repo import plan_roster
+from gplanner.web import IngestResult, WebIngestError
 
 
 def snapshot(**overrides: object) -> CharacterSnapshot:
@@ -1465,3 +1466,222 @@ def test_run_dry_run_and_no_snapshot_never_write_snapshot(
     out = capsys.readouterr().out
     assert "Snapshot:" not in out
     assert not snap_path.exists()
+
+
+# web ingest & push-web
+
+
+def test_daily_auto_ingest_pushes_skips_and_warns_non_fatally(
+    daily_workspace: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    pushed: list[tuple[str | None, str]] = []
+    outcome: dict[str, Any] = {
+        "result": IngestResult(
+            snapshot_id="snap-abc",
+            server_day="2026-11-26",
+            schema_version=1,
+        )
+    }
+
+    async def fake_push_snapshot(settings: Settings, payload: Any, **_: Any) -> IngestResult:
+        pushed.append((settings.web_ingest_url, payload["server_day"]))
+        if outcome["result"] is None:
+            raise WebIngestError("HTTP 503: service unavailable")
+        return outcome["result"]
+
+    monkeypatch.setattr(cli, "push_snapshot", fake_push_snapshot)
+
+    daily_workspace["env"]["WEB_INGEST_URL"] = "http://127.0.0.1:8787"
+    daily_workspace["env"]["WEB_INGEST_TOKEN"] = "ingest-token"
+    capsys.readouterr()
+
+    # 1. Dry run skips push and prints dry-run ingest status.
+    assert cli.main(["daily", "--dry-run"]) == cli.EXIT_OK
+    out = capsys.readouterr().out
+    assert "Web ingest: dry run, not pushed." in out
+    assert pushed == []
+
+    # 2. --no-ingest skips push even when snapshot is written.
+    assert cli.main(["daily", "--no-ingest"]) == cli.EXIT_OK
+    out = capsys.readouterr().out
+    assert "Web ingest:" not in out
+    assert pushed == []
+
+    # 3. --no-snapshot skips push as well.
+    assert cli.main(["daily", "--no-snapshot"]) == cli.EXIT_OK
+    assert pushed == []
+    capsys.readouterr()
+
+    # 4. Normal daily writes snapshot and pushes automatically.
+    assert cli.main(["daily"]) == cli.EXIT_OK
+    out, err = capsys.readouterr()
+    assert "Web ingest: pushed (snapshot snap-abc)." in out
+    assert pushed == [("http://127.0.0.1:8787", "2026-11-26")]
+    assert "Web ingest" not in err
+
+    # 5. WebIngestError warns on stderr without failing daily exit code.
+    outcome["result"] = None
+    assert cli.main(["daily"]) == cli.EXIT_OK
+    out, err = capsys.readouterr()
+    assert "Daily page Thu 26 Nov: unchanged." in out
+    assert "Web ingest: pushed" not in out
+    assert "warning: Web ingest failed: HTTP 503: service unavailable" in err
+
+    # 6. Missing WEB_INGEST_TOKEN warns on stderr without failing daily exit code.
+    del daily_workspace["env"]["WEB_INGEST_TOKEN"]
+    assert cli.main(["daily"]) == cli.EXIT_OK
+    _, err = capsys.readouterr()
+    assert "warning: Web ingest skipped: WEB_INGEST_TOKEN is not set." in err
+
+
+def test_run_auto_ingest_respects_no_ingest_and_warns_non_fatally(
+    run_workspace: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    pushed: list[str] = []
+    fail_ingest = {"fail": False}
+
+    async def fake_push_snapshot(settings: Settings, payload: Any, **_: Any) -> IngestResult:
+        pushed.append(payload["server_day"])
+        if fail_ingest["fail"]:
+            raise WebIngestError("connection refused")
+        return IngestResult(
+            snapshot_id="snap-run-1",
+            server_day=payload["server_day"],
+            schema_version=1,
+        )
+
+    monkeypatch.setattr(cli, "push_snapshot", fake_push_snapshot)
+    run_workspace["env"]["WEB_INGEST_URL"] = "http://127.0.0.1:8787"
+    run_workspace["env"]["WEB_INGEST_TOKEN"] = "run-secret"
+    capsys.readouterr()
+
+    assert cli.main(["run", "--no-log", "--no-ingest"]) == cli.EXIT_OK
+    assert pushed == []
+    capsys.readouterr()
+
+    assert cli.main(["run", "--no-log"]) == cli.EXIT_OK
+    out = capsys.readouterr().out
+    assert "Web ingest: pushed (snapshot snap-run-1)." in out
+    assert "== run finished." in out
+    assert pushed == ["2026-11-26"]
+
+    fail_ingest["fail"] = True
+    assert cli.main(["run", "--no-log"]) == cli.EXIT_OK
+    out, err = capsys.readouterr()
+    assert "== run finished." in out
+    assert "warning: Web ingest failed: connection refused" in err
+
+
+def test_push_web_command_handles_validation_dry_run_push_and_errors(
+    workspace: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    snap_path: Path = workspace["snapshot_file"]
+    valid_payload = {
+        "schema_version": 1,
+        "generated_at": "2026-12-06T04:00:00+00:00",
+        "server_day": "2026-12-06",
+        "title": "Sun 6 Dec",
+        "is_server_monday": False,
+        "next_reset_utc": "2026-12-06T20:00:00+00:00",
+        "local_tz": "America/New_York",
+        "notes": None,
+        "resin_plan": {"budget": {"total_available": 180}, "steps": [], "overworld_tasks": []},
+        "meta": None,
+        "teams": [],
+        "characters": [],
+        "materials": [],
+        "warnings": [],
+    }
+    pushed: list[tuple[str | None, dict[str, Any]]] = []
+    fail_push = {"fail": False}
+
+    async def fake_push_snapshot(settings: Settings, payload: Any, **_: Any) -> IngestResult:
+        pushed.append((settings.web_ingest_url, dict(payload)))
+        if fail_push["fail"]:
+            raise WebIngestError("HTTP 401: Unauthorized")
+        return IngestResult(
+            snapshot_id="snap-cli-99",
+            server_day=payload["server_day"],
+            schema_version=1,
+        )
+
+    monkeypatch.setattr(cli, "push_snapshot", fake_push_snapshot)
+
+    # 1. Missing WEB_INGEST_URL -> error
+    assert cli.main(["push-web"]) == cli.EXIT_FAILED
+    assert "error: WEB_INGEST_URL is not set." in capsys.readouterr().err
+
+    # 2. Missing WEB_INGEST_TOKEN -> error
+    workspace["env"]["WEB_INGEST_URL"] = "http://127.0.0.1:8787"
+    assert cli.main(["push-web"]) == cli.EXIT_FAILED
+    assert "error: WEB_INGEST_TOKEN is not set." in capsys.readouterr().err
+
+    # 3. Missing snapshot file -> error
+    workspace["env"]["WEB_INGEST_TOKEN"] = "cli-ingest-secret"
+    assert cli.main(["push-web"]) == cli.EXIT_FAILED
+    assert "error: cannot read snapshot file" in capsys.readouterr().err
+
+    # 4. Invalid snapshot file -> error
+    snap_path.parent.mkdir(parents=True, exist_ok=True)
+    snap_path.write_text('{"schema_version": 99}', encoding="utf-8")
+    assert cli.main(["push-web"]) == cli.EXIT_FAILED
+    assert "error: snapshot schema_version must be 1" in capsys.readouterr().err
+
+    # 5. --dry-run validates without calling push_snapshot
+    snap_path.write_text(json.dumps(valid_payload), encoding="utf-8")
+    assert cli.main(["push-web", "--dry-run"]) == cli.EXIT_OK
+    out = capsys.readouterr().out
+    assert f"Web ingest: {snap_path} -> http://127.0.0.1:8787/api/ingest" in out
+    assert "dry run, not pushed" in out
+    assert "Dry run: nothing was pushed." in out
+    assert pushed == []
+
+    # 6. Normal push succeeds
+    assert cli.main(["push-web"]) == cli.EXIT_OK
+    out = capsys.readouterr().out
+    assert (
+        f"Web ingest: pushed {snap_path} -> http://127.0.0.1:8787/api/ingest "
+        "(snapshot snap-cli-99, 2026-12-06)."
+    ) in out
+    assert len(pushed) == 1
+
+    # 7. --snapshot-file resolves relative to cwd
+    cwd_dir = tmp_path / "cwd"
+    cwd_dir.mkdir()
+    rel_snap = cwd_dir / "custom.json"
+    rel_snap.write_text(json.dumps(valid_payload), encoding="utf-8")
+    monkeypatch.chdir(cwd_dir)
+    assert cli.main(["push-web", "--snapshot-file", "custom.json"]) == cli.EXIT_OK
+    out = capsys.readouterr().out
+    assert f"Web ingest: pushed {rel_snap} -> http://127.0.0.1:8787/api/ingest" in out
+    assert len(pushed) == 2
+
+    # 8. WebIngestError on push returns EXIT_FAILED
+    fail_push["fail"] = True
+    assert cli.main(["push-web", "--file", str(snap_path)]) == cli.EXIT_FAILED
+    assert "error: HTTP 401: Unauthorized" in capsys.readouterr().err
+
+    # 9. Invalid JSON syntax in snapshot file -> error
+    broken_path = cwd_dir / "broken.json"
+    broken_path.write_text("{not-json", encoding="utf-8")
+    assert cli.main(["push-web", "--file", "broken.json"]) == cli.EXIT_FAILED
+    assert "error: invalid JSON in snapshot file" in capsys.readouterr().err
+
+    # 10. Relative --file with --dry-run succeeds when valid and fails when token missing
+    sub_dir = cwd_dir / "nested"
+    sub_dir.mkdir()
+    nested_snap = sub_dir / "snap.json"
+    nested_snap.write_text(json.dumps(valid_payload), encoding="utf-8")
+    assert cli.main(["push-web", "--file", "nested/snap.json", "--dry-run"]) == cli.EXIT_OK
+    assert f"Web ingest: {nested_snap}" in capsys.readouterr().out
+
+    del workspace["env"]["WEB_INGEST_TOKEN"]
+    assert cli.main(["push-web", "--file", "nested/snap.json", "--dry-run"]) == cli.EXIT_FAILED
+    assert "error: WEB_INGEST_TOKEN is not set." in capsys.readouterr().err

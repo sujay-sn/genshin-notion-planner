@@ -95,6 +95,12 @@ from gplanner.planner.needs import cost_request
 from gplanner.planner.recommend import RecommendationPlan
 from gplanner.planner.recommend import recommend as build_recommendations
 from gplanner.planner.snapshot import build_snapshot
+from gplanner.web import (
+    WebIngestError,
+    load_snapshot_file,
+    push_snapshot,
+    resolve_ingest_url,
+)
 
 EXIT_OK = 0
 EXIT_FAILED = 1
@@ -659,6 +665,8 @@ class DailyRun:
     cookies_expired: bool
     snapshot_path: Path | None = None
     snapshot_written: bool = False
+    ingest_status: str | None = None
+    ingest_snapshot_id: str | None = None
 
 
 async def _daily(
@@ -668,6 +676,7 @@ async def _daily(
     run_warnings: Sequence[str] = (),
     cookies_expired: bool = False,
     snapshot_path: Path | None = None,
+    no_ingest: bool = False,
     roster_characters: Sequence[CharacterSnapshot] = (),
     recommendation_plan: RecommendationPlan | None = None,
     meta_data: MetaData | None = None,
@@ -762,6 +771,8 @@ async def _daily(
 
         warnings = [*page.warnings, *plan.warnings]
         snapshot_written = False
+        ingest_status: str | None = None
+        ingest_snapshot_id: str | None = None
         if snapshot_path is not None:
             snapshot_payload = build_snapshot(
                 clock,
@@ -778,9 +789,30 @@ async def _daily(
                 meta=meta_data,
                 warnings=warnings,
             )
-            if not dry_run:
+            if dry_run:
+                if settings.web_ingest_url is not None and not no_ingest:
+                    ingest_status = "dry_run"
+            else:
                 _write_snapshot(snapshot_path, snapshot_payload)
                 snapshot_written = True
+                if settings.web_ingest_url is not None:
+                    if no_ingest:
+                        ingest_status = "skipped"
+                    elif not settings.web_ingest_token or not settings.web_ingest_token.strip():
+                        warnings.append("Web ingest skipped: WEB_INGEST_TOKEN is not set.")
+                        ingest_status = "failed"
+                    else:
+                        try:
+                            ingest_result = await push_snapshot(settings, snapshot_payload)
+                        except WebIngestError as exc:
+                            warnings.append(f"Web ingest failed: {exc}")
+                            ingest_status = "failed"
+                        else:
+                            ingest_status = "pushed"
+                            ingest_snapshot_id = ingest_result.snapshot_id
+                            warnings.extend(
+                                f"Web ingest: {item}" for item in ingest_result.warnings
+                            )
 
         return DailyRun(
             page=page,
@@ -790,6 +822,8 @@ async def _daily(
             cookies_expired=cookies_expired,
             snapshot_path=snapshot_path,
             snapshot_written=snapshot_written,
+            ingest_status=ingest_status,
+            ingest_snapshot_id=ingest_snapshot_id,
         )
     finally:
         await notion.aclose()
@@ -844,6 +878,13 @@ def format_daily_run(run: DailyRun, *, dry_run: bool) -> str:
             lines.append(f"Snapshot: {run.snapshot_path} (dry run, not written).")
         else:
             lines.append(f"Snapshot: {run.snapshot_path}.")
+    if run.ingest_status == "dry_run":
+        lines.append("Web ingest: dry run, not pushed.")
+    elif run.ingest_status == "pushed":
+        if run.ingest_snapshot_id:
+            lines.append(f"Web ingest: pushed (snapshot {run.ingest_snapshot_id}).")
+        else:
+            lines.append("Web ingest: pushed.")
     return "\n".join(line for line in lines if line)
 
 
@@ -853,7 +894,14 @@ def cmd_daily(args: argparse.Namespace) -> int:
         snapshot_path = _resolve_snapshot_path(
             settings, snapshot_file=args.snapshot_file, no_snapshot=args.no_snapshot
         )
-        run = asyncio.run(_daily(settings, dry_run=args.dry_run, snapshot_path=snapshot_path))
+        run = asyncio.run(
+            _daily(
+                settings,
+                dry_run=args.dry_run,
+                snapshot_path=snapshot_path,
+                no_ingest=args.no_ingest,
+            )
+        )
     except (ConfigError, NotionError, classify.DataFileError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_FAILED
@@ -863,6 +911,56 @@ def cmd_daily(args: argparse.Namespace) -> int:
         print("Dry run: nothing was written to Notion.")
     _report(run.warnings, "warning")
     return EXIT_FAILED if run.cookies_expired else EXIT_OK
+
+
+# push-web
+
+
+async def _push_web(
+    settings: Settings,
+    *,
+    snapshot_path: Path,
+    dry_run: bool,
+) -> tuple[str, tuple[str, ...]]:
+    if settings.web_ingest_url is None:
+        raise WebIngestError("WEB_INGEST_URL is not set.")
+    resolved_url = resolve_ingest_url(settings.web_ingest_url)
+    if not settings.web_ingest_token or not settings.web_ingest_token.strip():
+        raise WebIngestError("WEB_INGEST_TOKEN is not set.")
+    payload = load_snapshot_file(snapshot_path)
+    if dry_run:
+        return (
+            f"Web ingest: {snapshot_path} -> {resolved_url} "
+            f"(server day {payload['server_day']}, dry run, not pushed).",
+            (),
+        )
+    result = await push_snapshot(settings, payload)
+    if result.snapshot_id:
+        summary = (
+            f"Web ingest: pushed {snapshot_path} -> {resolved_url} "
+            f"(snapshot {result.snapshot_id}, {result.server_day})."
+        )
+    else:
+        summary = f"Web ingest: pushed {snapshot_path} -> {resolved_url} ({result.server_day})."
+    return summary, result.warnings
+
+
+def cmd_push_web(args: argparse.Namespace) -> int:
+    try:
+        settings = Settings.load()
+        snapshot_path = _resolve_snapshot_path(settings, snapshot_file=args.file, no_snapshot=False)
+        assert snapshot_path is not None
+        line, warnings = asyncio.run(
+            _push_web(settings, snapshot_path=snapshot_path, dry_run=args.dry_run)
+        )
+    except (ConfigError, WebIngestError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_FAILED
+    print(line)
+    if args.dry_run:
+        print("Dry run: nothing was pushed.")
+    _report(warnings, "warning")
+    return EXIT_OK
 
 
 # refresh-map
@@ -1177,6 +1275,7 @@ async def _run(
     *,
     dry_run: bool,
     snapshot_path: Path | None = None,
+    no_ingest: bool = False,
 ) -> RunResult:
     """refresh-map, sync-roster, recommend, sync-needs, then daily (DESIGN.md sections 8 and 11).
 
@@ -1291,6 +1390,7 @@ async def _run(
         run_warnings=[*result.failures, *meta_warnings],
         cookies_expired=result.cookies_expired,
         snapshot_path=snapshot_path,
+        no_ingest=no_ingest,
         roster_characters=roster_run.roster.characters if roster_run is not None else (),
         recommendation_plan=rec_run.plan if rec_run is not None else None,
         meta_data=rec_run.meta.data if rec_run is not None else None,
@@ -1318,7 +1418,14 @@ def cmd_run(args: argparse.Namespace) -> int:
                 f"({now.isoformat(timespec='minutes')}), "
                 f"server day {day_title(clock.server_day(now))}{mode}"
             )
-            result = asyncio.run(_run(settings, dry_run=args.dry_run, snapshot_path=snapshot_path))
+            result = asyncio.run(
+                _run(
+                    settings,
+                    dry_run=args.dry_run,
+                    snapshot_path=snapshot_path,
+                    no_ingest=args.no_ingest,
+                )
+            )
         except (ConfigError, NotionError, classify.DataFileError) as exc:
             print(f"error: {exc}", file=sys.stderr)
             print("== run failed: the daily page was not written.")
@@ -1394,7 +1501,34 @@ def build_parser() -> argparse.ArgumentParser:
     daily_snapshot.add_argument(
         "--no-snapshot", action="store_true", help="Skip writing snapshot.json."
     )
+    daily.add_argument(
+        "--no-ingest",
+        action="store_true",
+        help="Skip pushing snapshot.json to WEB_INGEST_URL.",
+    )
     daily.set_defaults(func=cmd_daily)
+
+    push_web = commands.add_parser(
+        "push-web",
+        help="Push snapshot.json to WEB_INGEST_URL.",
+    )
+    push_web.add_argument(
+        "--file",
+        "--snapshot-file",
+        type=Path,
+        dest="file",
+        default=None,
+        help=(
+            "Path to snapshot JSON. Default: SNAPSHOT_FILE or out/snapshot.json "
+            "in the project folder."
+        ),
+    )
+    push_web.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Validate snapshot.json, WEB_INGEST_URL, and WEB_INGEST_TOKEN without pushing.",
+    )
+    push_web.set_defaults(func=cmd_push_web)
 
     refresh = commands.add_parser(
         "refresh-map", help="Fetch the interactive map's data if its version changed."
@@ -1473,6 +1607,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     run_snapshot.add_argument(
         "--no-snapshot", action="store_true", help="Skip writing snapshot.json."
+    )
+    run.add_argument(
+        "--no-ingest",
+        action="store_true",
+        help="Skip pushing snapshot.json to WEB_INGEST_URL.",
     )
     run.set_defaults(func=cmd_run)
     return parser

@@ -72,7 +72,7 @@ flowchart LR
     notion -.->|daily page embeds| embed["Official map"]
 ```
 
-Nine pieces, each with one job:
+Ten pieces, each with one job:
 
 | Component | Job | Talks to |
 |---|---|---|
@@ -83,10 +83,11 @@ Nine pieces, each with one job:
 | `clock.py` | Server day, next reset, local display times | Nothing |
 | `planner/` | Pure logic: meta-to-roster matching, needs, classification, resin budgeting, daily & build-card content, structured `snapshot.json` | Nothing |
 | `notion/` | Sink 1: schema setup, upserts, visual icons/covers, build cards, daily page diffing | Notion |
+| `src/gplanner/web/` *(M11a)* | Sink 2 Python client: validates and pushes `snapshot.json` (`POST /api/ingest`) with Bearer auth (`WEB_INGEST_URL` / `WEB_INGEST_TOKEN`) & retries | `web/` Worker API |
 | `meta-n8n/` *(M8)* | Local Docker Compose (dev) + Cloudflare Container config (prod) for self-hosted n8n + exportable weekly workflow JSON | Local Postgres / Neon / R2 |
-| `web/` *(M11)* | Sink 2: React + Vite + TypeScript (Cloudflare Vite plugin on Workers + Hono API) backed by D1 & R2 (`cf dev` locally, `genshin.<yourdomain>` in prod) | D1 / R2 / Cloudflare Access |
+| `web/` *(M11)* | Sink 2: React + Vite + TypeScript (Cloudflare Vite plugin on Workers + Hono API) backed by D1 & R2 (`wrangler`/`vite` locally, `genshin.<yourdomain>` in prod) | D1 / R2 / Cloudflare Access |
 
-Only `hoyolab/`, `ambr/`, `meta/`, and `notion/` make network calls inside Python. `planner/` and `clock.py` work on the project's own models in `models.py` and make no network calls, which keeps them easy to test. One pure planning engine powers both **Notion** (personal interactive checklist & notes) and the **Web App** (interactive resin simulator, live countdowns, visual Genshin cards, Sync Now / health logs, and a public portfolio demo mode).
+Only `hoyolab/`, `ambr/`, `meta/`, `notion/`, and `web/` make network calls inside Python. `planner/` and `clock.py` work on the project's own models in `models.py` and make no network calls, which keeps them easy to test. One pure planning engine powers both **Notion** (personal interactive checklist & notes) and the **Web App** (interactive resin simulator, live countdowns, visual Genshin cards, Sync Now / health logs, and a public portfolio demo mode).
 
 ### Local-first development & deployment strategy
 
@@ -95,7 +96,7 @@ Every milestone is built and verified **100% locally on your PC first**, using t
 1. **Local build & verification (M6–M11a):**
    - `gplanner` runs in `.venv` with offline `pytest` + live `--dry-run` / Notion checks.
    - `meta-n8n/` runs locally via Docker Compose (n8n + Postgres), writing `meta.json` to a local path (`META_FILE`).
-   - `web/` runs locally via `cf dev` (Miniflare simulating Workers, D1, and R2 on `localhost`), receiving snapshots from local `gplanner`.
+   - `web/` runs locally via `wrangler dev` / `vite dev` (or `cf dev`), simulating Workers, D1, and R2 on `localhost`, and receives snapshots from local `gplanner`.
 2. **Staged Cloudflare deployment (M11b):**
    - **Stage 1 (Web App & Storage):** Provision D1 + R2, deploy `web/` with `cf deploy`, verify on the preview URL, then bind `genshin.<yourdomain>` (public read-only showcase/demo mode + Cloudflare Access for personal controls).
    - **Stage 2 (n8n Container):** Deploy `meta-n8n/` to Cloudflare Containers + Neon Postgres + Cloudflare Access on `n8n.<yourdomain>`, import the tested workflow JSON, and point `META_URL` at R2/Worker.
@@ -449,14 +450,17 @@ genshin-notion-planner/
 │   │   ├── repo.py
 │   │   ├── needs.py
 │   │   └── daily.py
-│   └── planner/
-│       ├── build_card.py
-│       ├── needs.py
-│       ├── classify.py
-│       ├── daily.py
-│       ├── recommend.py
-│       ├── resin.py
-│       └── snapshot.py
+│   ├── planner/
+│   │   ├── build_card.py
+│   │   ├── needs.py
+│   │   ├── classify.py
+│   │   ├── daily.py
+│   │   ├── recommend.py
+│   │   ├── resin.py
+│   │   └── snapshot.py
+│   └── web/
+│       ├── __init__.py
+│       └── client.py
 ├── data/
 │   ├── artifact_domains.yaml
 │   ├── domain_schedule.yaml
@@ -464,6 +468,7 @@ genshin-notion-planner/
 ├── tools/
 │   ├── har_summary.py
 │   └── schedule_windows.ps1
+├── web/                        # M11a React + Vite + Hono Workers app (D1, R2, migrations)
 ├── docs/
 │   ├── DESIGN.md
 │   └── endpoints.md
@@ -491,6 +496,7 @@ genshin-notion-planner/
 │   ├── test_recommend.py
 │   ├── test_resin.py
 │   ├── test_snapshot.py
+│   ├── test_web_ingest.py
 │   └── fake_notion.py
 ├── .github/workflows/
 │   └── ci.yml
@@ -521,7 +527,7 @@ META_URL=
 META_TOKEN=
 META_FILE=
 SNAPSHOT_FILE=
-WEB_API_URL=
+WEB_INGEST_URL=
 WEB_INGEST_TOKEN=
 LOCAL_TZ=America/New_York
 SERVER_UTC_OFFSET=8
@@ -534,6 +540,8 @@ SPECIALTY_RESPAWN_HOURS=48
 `META_URL` and `META_TOKEN` (M8) point to the authenticated Cloudflare Worker / endpoint serving `meta.json` from R2 (`Authorization: Bearer <META_TOKEN>`, with `meta_token` excluded from `repr` and redacted from errors). `META_FILE` is an optional local path override for offline development or manual snapshots; when set in `.env`, relative paths resolve against the project root, while `gplanner sync-meta --file PATH` resolves relative to the current working directory. Validated snapshots are cached atomically under `.cache/meta/<version>/meta.json`. Local Compose credentials for the n8n pipeline live separately in `meta-n8n/.env` (uncommitted).
 
 `SNAPSHOT_FILE` (M10) is an optional local path for the structured `snapshot.json` export produced by `gplanner daily` and `gplanner run`, defaulting to `out/snapshot.json` in the project folder. When set in `.env`, relative paths resolve against the project root, while `--snapshot-file PATH` resolves relative to the current working directory (`--no-snapshot` skips writing it). The file never contains cookies, tokens, or `GENSHIN_UID`.
+
+`WEB_INGEST_URL` and `WEB_INGEST_TOKEN` (M11a) configure Sink 2 (`src/gplanner/web/`). When `WEB_INGEST_URL` is set (bare origin or explicit `/api/ingest` path), `gplanner daily` and `gplanner run` automatically push `snapshot.json` to `POST /api/ingest` after writing it locally (skipping on `--no-ingest`, `--no-snapshot`, or `--dry-run`, and emitting a non-fatal warning if the sink fails). `gplanner push-web [--file PATH | --snapshot-file PATH] [--dry-run]` pushes a local snapshot standalone. `WEB_INGEST_TOKEN` is sent as `Authorization: Bearer <WEB_INGEST_TOKEN>`, excluded from `Settings.__repr__`, and redacted from error messages and logs.
 
 `NOTION_MAP_BLOCK_ID` is optional. It's the ID of a synced block you made that holds the sized map embed (section 6.3). Share its page with the integration.
 
@@ -642,7 +650,7 @@ GitHub Actions is worth trying once the local run is reliable (`cron: "10 20 * *
 | M8 | Done | **Local-first n8n meta pipeline (`meta-n8n/`):** Docker Compose (n8n + Postgres) + exportable weekly workflow JSON fetching live v7.2 sources (`genshin.gg` tier-list/teams/builds + `genshin-builds.com/en/teams`) → `meta.json` + strict schema + `gplanner sync-meta` loader/cache *(live Docker/n8n & `sync-meta` verified)* | Local n8n workflow produces a valid `meta.json` with current meta DPS/supports, teams, and build stop-points; `gplanner` validates and caches it cleanly |
 | M9 | Done *(offline verified)* | Pure `planner/recommend.py` matching `meta.json` against owned roster (constellations, weapons, artifacts); `Teams` database; progressive auto-pilot (2 Abyss teams → 3rd Stygian Onslaught/Theater team once Ready) setting Lv 90 char/weapon & resin-efficient talent targets in `Characters` while honoring `Manual override`; `gplanner recommend` & `gplanner run` pipeline integration *(verified offline via `pytest`, `FakeNotion`, cached `meta.json`/`ambr` regression tests, and `--dry-run` CLI checks)* | System ranks your top buildable meta teams, auto-populates build priorities and stop-points, and never overwrites `Manual override` rows |
 | M10 | Done *(offline verified)* | Pure `planner/resin.py` dynamic daily resin budgeter (`current + regen before reset`, Condensed equivalents; Monday weekly bosses only when drops are lacked → day-locked weapon/talent domains → bosses/ley lines → shared artifact domains + 0-resin overworld routes) rendered on `Daily Log` (`Today's Resin Plan` & `0-Resin Overworld Tasks`) + pure `planner/snapshot.py` structured `snapshot.json` export wired into `daily` & `run` *(verified offline via `pytest`, `FakeNotion`, and `--dry-run` CLI checks)* | Daily Log shows a complete dynamic-resin run-by-run action plan (with Condensed counts & domain banners) + 0-resin map routes matching today's server day and live shortages |
-| M11a | Planned | **Local Web App & API (`web/`):** React + Vite + TypeScript (Cloudflare Vite plugin on Workers) + Hono API + D1 + R2 running locally via `cf dev`; visual Genshin build cards, meta teams, live reset/resin countdowns, interactive resin budgeter, sync logs, public demo mode, and `POST /api/ingest` sink from `gplanner` | Full end-to-end build (`gplanner` + local n8n + Notion + local `cf dev` web app) runs and passes locally with zero cloud deploy yet |
+| M11a | Planned | **Local Web App, Hono API & `gplanner` Ingest Sink (`web/`, `src/gplanner/web/`):** React + Vite + TypeScript (Cloudflare Vite plugin on Workers) + Hono API + D1 + R2 running locally (`wrangler`/`vite` dev); visual Genshin build cards, meta teams, live reset/resin countdowns, interactive resin budgeter, sync logs, public demo mode, `WEB_INGEST_URL` / `WEB_INGEST_TOKEN` config, `POST /api/ingest` sink from `gplanner daily`/`run` (`--no-ingest`), and `gplanner push-web` | Full end-to-end build (`gplanner` + local n8n + Notion + local `web/` app) runs and passes locally with zero cloud deploy yet |
 | M11b | Planned | **Staged Cloudflare Deployment:** Deploy `web/` to `genshin.<yourdomain>` (D1 + R2 + Access), deploy `meta-n8n/` to `n8n.<yourdomain>` (Cloudflare Containers + Neon Postgres + Access), and run the HoYoLAB cloud-IP check to either promote `gplanner` to a Cloudflare Container Cron or keep it as a lightweight local ingest collector | Both custom subdomains live over HTTPS, weekly n8n updates R2, daily sync updates D1 + Notion cleanly, and public showcase mode works for portfolio viewing |
 
 ## 17. Later
