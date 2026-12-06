@@ -1,2 +1,8 @@
 # Local Wrangler Worker secrets (copy to web/.dev.vars; never commit .dev.vars)
 WEB_INGEST_TOKEN=replace-with-local-dev-token
+# Optional dedicated token for n8n meta uploads (POST/PUT /api/meta and /api/meta/upload).
+# When unset, falls back to WEB_INGEST_TOKEN.
+# META_R2_UPLOAD_TOKEN=
+# Optional Bearer token protecting raw GET /api/meta.json (gplanner META_TOKEN).
+# When unset, GET /api/meta.json is readable without a Bearer token.
+# META_TOKEN=

@@ -732,4 +732,147 @@ describe("Worker API, D1 & R2 integration", () => {
     expect(latest.snapshot.title).toBe("1.6MB R2 Snapshot");
     expect(latest.snapshot.warnings[0].length).toBe(1_600_000);
   });
+
+  it("supports PUT /api/meta/upload and PUT /api/meta and serves raw MetaDataV1 on GET /api/meta.json", async () => {
+    const missingRaw = await SELF.fetch("http://localhost/api/meta.json");
+    expect(missingRaw.status).toBe(404);
+    expect(await missingRaw.json()).toEqual({
+      error: "No meta.json uploaded to R2",
+    });
+
+    const unauthPut = await SELF.fetch("http://localhost/api/meta/upload", {
+      method: "PUT",
+      headers: authHeaders("wrong-token"),
+      body: JSON.stringify(makeValidMeta()),
+    });
+    expect(unauthPut.status).toBe(401);
+    expect(unauthPut.headers.get("WWW-Authenticate")).toBe("Bearer");
+
+    const invalidPut = await SELF.fetch("http://localhost/api/meta/upload", {
+      method: "PUT",
+      headers: authHeaders(),
+      body: JSON.stringify({ ...makeValidMeta(), characters: [] }),
+    });
+    expect(invalidPut.status).toBe(400);
+
+    const metaV1 = makeValidMeta();
+    const putUpload = await SELF.fetch("http://localhost/api/meta/upload", {
+      method: "PUT",
+      headers: authHeaders(),
+      body: JSON.stringify(metaV1),
+    });
+    expect(putUpload.status).toBe(201);
+    const putUploadBody = (await putUpload.json()) as MetaIngestResponse;
+    expect(putUploadBody.ok).toBe(true);
+    expect(putUploadBody.r2_key).toBe("meta/latest.json");
+    expect(putUploadBody.version).toBe("2026.12.06-test");
+
+    const rawRes = await SELF.fetch("http://localhost/api/meta.json");
+    expect(rawRes.status).toBe(200);
+    const rawMeta = (await rawRes.json()) as MetaDataV1;
+    expect(rawMeta.schema_version).toBe(1);
+    expect(rawMeta.version).toBe("2026.12.06-test");
+    expect(rawMeta.characters).toHaveLength(1);
+    expect(rawMeta.teams).toHaveLength(1);
+    expect("source" in rawMeta).toBe(false);
+    expect("meta" in rawMeta).toBe(false);
+
+    const updatedMeta: MetaDataV1 = { ...metaV1, version: "2026.12.06-put" };
+    const putMeta = await SELF.fetch("http://localhost/api/meta", {
+      method: "PUT",
+      headers: authHeaders(),
+      body: JSON.stringify(updatedMeta),
+    });
+    expect(putMeta.status).toBe(201);
+
+    const rawUpdated = (await (
+      await SELF.fetch("http://localhost/api/meta.json")
+    ).json()) as MetaDataV1;
+    expect(rawUpdated.version).toBe("2026.12.06-put");
+
+    const logsRes = await SELF.fetch("http://localhost/api/sync-logs?limit=5");
+    expect(logsRes.status).toBe(200);
+    const logsBody = (await logsRes.json()) as SyncLogsResponse;
+    expect(logsBody.logs).toHaveLength(2);
+    expect(logsBody.logs[0].source).toBe("api-meta");
+    expect(logsBody.logs[1].source).toBe("api-meta");
+  });
+
+  it("enforces META_R2_UPLOAD_TOKEN and optional META_TOKEN on meta endpoints", async () => {
+    const noTokensCtx = createExecutionContext();
+    const noTokensReq = new Request("http://localhost/api/meta/upload", {
+      method: "PUT",
+      headers: authHeaders("anything"),
+      body: JSON.stringify(makeValidMeta()),
+    });
+    const noTokensRes = await worker.fetch(
+      noTokensReq,
+      { ...testEnv, WEB_INGEST_TOKEN: "", META_R2_UPLOAD_TOKEN: "" },
+      noTokensCtx,
+    );
+    await waitOnExecutionContext(noTokensCtx);
+    expect(noTokensRes.status).toBe(503);
+    expect(await noTokensRes.json()).toEqual({
+      error: "Server meta upload token is not configured",
+    });
+
+    const uploadSecret = "dedicated-meta-upload-secret";
+    const readSecret = "dedicated-meta-read-secret";
+    const customEnv = {
+      ...testEnv,
+      META_R2_UPLOAD_TOKEN: uploadSecret,
+      META_TOKEN: readSecret,
+    };
+
+    const rejectIngestTokenCtx = createExecutionContext();
+    const rejectIngestTokenReq = new Request("http://localhost/api/meta/upload", {
+      method: "PUT",
+      headers: authHeaders(VALID_TOKEN),
+      body: JSON.stringify(makeValidMeta()),
+    });
+    const rejectIngestTokenRes = await worker.fetch(
+      rejectIngestTokenReq,
+      customEnv,
+      rejectIngestTokenCtx,
+    );
+    await waitOnExecutionContext(rejectIngestTokenCtx);
+    expect(rejectIngestTokenRes.status).toBe(401);
+
+    const acceptUploadTokenCtx = createExecutionContext();
+    const acceptUploadTokenReq = new Request("http://localhost/api/meta/upload", {
+      method: "PUT",
+      headers: authHeaders(uploadSecret),
+      body: JSON.stringify(makeValidMeta()),
+    });
+    const acceptUploadTokenRes = await worker.fetch(
+      acceptUploadTokenReq,
+      customEnv,
+      acceptUploadTokenCtx,
+    );
+    await waitOnExecutionContext(acceptUploadTokenCtx);
+    expect(acceptUploadTokenRes.status).toBe(201);
+
+    for (const authHeader of [undefined, `Bearer wrong`, `Bearer ${VALID_TOKEN}`]) {
+      const readCtx = createExecutionContext();
+      const headers: Record<string, string> = {};
+      if (authHeader) {
+        headers.Authorization = authHeader;
+      }
+      const readReq = new Request("http://localhost/api/meta.json", { headers });
+      const readRes = await worker.fetch(readReq, customEnv, readCtx);
+      await waitOnExecutionContext(readCtx);
+      expect(readRes.status).toBe(401);
+      expect(readRes.headers.get("WWW-Authenticate")).toBe("Bearer");
+    }
+
+    const validReadCtx = createExecutionContext();
+    const validReadReq = new Request("http://localhost/api/meta.json", {
+      headers: { Authorization: `Bearer ${readSecret}` },
+    });
+    const validReadRes = await worker.fetch(validReadReq, customEnv, validReadCtx);
+    await waitOnExecutionContext(validReadCtx);
+    expect(validReadRes.status).toBe(200);
+    const validReadBody = (await validReadRes.json()) as MetaDataV1;
+    expect(validReadBody.version).toBe("2026.12.06-test");
+  });
 });

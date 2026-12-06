@@ -40,6 +40,7 @@ meta-n8n/output/*.json
 meta-n8n/data/
 
 # M11 web app (Cloudflare Workers + Vite + React)
+.wrangler/
 web/node_modules/
 web/dist/
 web/.wrangler/

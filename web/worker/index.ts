@@ -1,4 +1,4 @@
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import type {
   DashboardMode,
   DashboardResponse,
@@ -10,7 +10,12 @@ import type {
   MetaResponse,
   SnapshotV1,
 } from "../src/types/snapshot.ts";
-import { requireBearerAuth, type WorkerEnv } from "./auth.ts";
+import {
+  optionalMetaReadAuth,
+  requireBearerAuth,
+  requireMetaUploadAuth,
+  type WorkerEnv,
+} from "./auth.ts";
 import {
   getHealthDbState,
   getLatestSnapshotRow,
@@ -214,7 +219,7 @@ app.post("/api/ingest", requireBearerAuth, async (c) => {
   }
 });
 
-app.post("/api/meta", requireBearerAuth, async (c) => {
+async function handleMetaIngest(c: Context<{ Bindings: WorkerEnv }>) {
   const rawBody = await readBoundedJsonBody(c.req.raw);
   const meta = validateMetaV1(rawBody);
 
@@ -268,7 +273,12 @@ app.post("/api/meta", requireBearerAuth, async (c) => {
     });
     return c.json({ error: "Failed to persist meta" }, 500);
   }
-});
+}
+
+app.post("/api/meta", requireMetaUploadAuth, handleMetaIngest);
+app.put("/api/meta", requireMetaUploadAuth, handleMetaIngest);
+app.post("/api/meta/upload", requireMetaUploadAuth, handleMetaIngest);
+app.put("/api/meta/upload", requireMetaUploadAuth, handleMetaIngest);
 
 app.get("/api/dashboard", async (c) => {
   const mode = parseMode(c.req.query("mode"));
@@ -363,6 +373,17 @@ app.get("/api/snapshot/latest", async (c) => {
     snapshot,
   };
   return c.json(body, 200);
+});
+
+app.get("/api/meta.json", optionalMetaReadAuth, async (c) => {
+  const metaFromR2 = await getJsonObject<MetaDataV1>(
+    c.env.BUCKET,
+    META_LATEST_KEY,
+  );
+  if (metaFromR2 === null) {
+    return c.json({ error: "No meta.json uploaded to R2" }, 404);
+  }
+  return c.json(metaFromR2, 200);
 });
 
 app.get("/api/meta", async (c) => {
