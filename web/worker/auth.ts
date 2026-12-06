@@ -1,0 +1,104 @@
+import type { Context } from "hono";
+import { createMiddleware } from "hono/factory";
+
+export type WorkerEnv = Env & {
+  readonly WEB_INGEST_TOKEN?: string;
+  readonly META_R2_UPLOAD_TOKEN?: string;
+  readonly META_TOKEN?: string;
+};
+
+export async function verifyBearerToken(
+  provided: string,
+  expected: string,
+): Promise<boolean> {
+  const encoder = new TextEncoder();
+  const [providedHash, expectedHash] = await Promise.all([
+    crypto.subtle.digest("SHA-256", encoder.encode(provided)),
+    crypto.subtle.digest("SHA-256", encoder.encode(expected)),
+  ]);
+  return crypto.subtle.timingSafeEqual(providedHash, expectedHash);
+}
+
+async function checkBearerHeader(
+  c: Context<{ Bindings: WorkerEnv }>,
+  expectedToken: string,
+): Promise<Response | null> {
+  const authHeader = c.req.header("Authorization")?.trim() ?? "";
+  const match = /^Bearer\s+(\S+)$/i.exec(authHeader);
+  if (!match) {
+    return c.json(
+      { error: "Unauthorized" },
+      401,
+      { "WWW-Authenticate": "Bearer" },
+    );
+  }
+
+  const valid = await verifyBearerToken(match[1], expectedToken);
+  if (!valid) {
+    return c.json(
+      { error: "Unauthorized" },
+      401,
+      { "WWW-Authenticate": "Bearer" },
+    );
+  }
+
+  return null;
+}
+
+export const requireBearerAuth = createMiddleware<{ Bindings: WorkerEnv }>(
+  async (c, next) => {
+    const expectedToken = c.env.WEB_INGEST_TOKEN?.trim() ?? "";
+    if (!expectedToken) {
+      return c.json(
+        { error: "Server ingest token is not configured" },
+        503,
+      );
+    }
+
+    const denied = await checkBearerHeader(c, expectedToken);
+    if (denied) {
+      return denied;
+    }
+
+    await next();
+  },
+);
+
+export const requireMetaUploadAuth = createMiddleware<{ Bindings: WorkerEnv }>(
+  async (c, next) => {
+    const expectedToken =
+      c.env.META_R2_UPLOAD_TOKEN?.trim() ||
+      c.env.WEB_INGEST_TOKEN?.trim() ||
+      "";
+    if (!expectedToken) {
+      return c.json(
+        { error: "Server meta upload token is not configured" },
+        503,
+      );
+    }
+
+    const denied = await checkBearerHeader(c, expectedToken);
+    if (denied) {
+      return denied;
+    }
+
+    await next();
+  },
+);
+
+export const optionalMetaReadAuth = createMiddleware<{ Bindings: WorkerEnv }>(
+  async (c, next) => {
+    const expectedToken = c.env.META_TOKEN?.trim() ?? "";
+    if (!expectedToken) {
+      await next();
+      return;
+    }
+
+    const denied = await checkBearerHeader(c, expectedToken);
+    if (denied) {
+      return denied;
+    }
+
+    await next();
+  },
+);

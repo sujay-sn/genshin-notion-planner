@@ -79,6 +79,10 @@ class Settings:
     # Snapshot export (M10: DESIGN.md section 10)
     snapshot_file: str | None = None
 
+    # M11 web app ingest sink (DESIGN.md section 10)
+    web_ingest_url: str | None = None
+    web_ingest_token: str | None = field(default=None, repr=False)
+
     def __post_init__(self) -> None:
         try:
             ZoneInfo(self.local_tz)
@@ -99,6 +103,13 @@ class Settings:
             if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
                 raise ConfigError(
                     f"META_URL must be a valid http:// or https:// URL, got {self.meta_url!r}"
+                )
+        if self.web_ingest_url is not None:
+            parsed = urlsplit(self.web_ingest_url.strip())
+            if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+                raise ConfigError(
+                    f"WEB_INGEST_URL must be a valid http:// or https:// URL, "
+                    f"got {self.web_ingest_url!r}"
                 )
 
     @classmethod
@@ -151,6 +162,8 @@ class Settings:
             meta_token=text("META_TOKEN"),
             meta_file=text("META_FILE"),
             snapshot_file=text("SNAPSHOT_FILE"),
+            web_ingest_url=text("WEB_INGEST_URL"),
+            web_ingest_token=text("WEB_INGEST_TOKEN"),
         )
 
 
