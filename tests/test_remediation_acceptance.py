@@ -450,7 +450,10 @@ def _validate_snapshot_in_typescript(snapshot: dict[str, Any]) -> None:
     assert proc.returncode == 0, f"validateSnapshotV1 failed:\n{proc.stderr}\n{proc.stdout}"
 
 
-@pytest.mark.skipif(not AMBR_72F1_DIR.is_dir(), reason="Ambr 72f1 cache not present")
+@pytest.mark.skipif(
+    not AMBR_72F1_DIR.is_dir() or not META_JSON_PATH.is_file(),
+    reason="Ambr 72f1 cache or local meta-n8n/output/meta.json not present",
+)
 def test_real_meta_ambr_and_artifact_domains_integrity() -> None:
     meta = load_meta_file(META_JSON_PATH)
     ambr_data = _read_cached(AMBR_72F1_DIR)
@@ -497,15 +500,23 @@ def test_default_local_meta_fallback_without_env_edits(
     assert settings.meta_file is None
     assert settings.meta_url is None
 
-    monkeypatch.setenv("GPLANNER_HOME", str(ROOT))
-    result = _run(meta_client.load_meta_from_settings(settings, tmp_path))
+    fake_home = tmp_path / "repo"
+    local_meta = fake_home / "meta-n8n" / "output" / "meta.json"
+    local_meta.parent.mkdir(parents=True)
+    shutil.copyfile(ROOT / "tests" / "fixtures" / "meta" / "meta_valid.json", local_meta)
+
+    monkeypatch.setenv("GPLANNER_HOME", str(fake_home))
+    result = _run(meta_client.load_meta_from_settings(settings, tmp_path / "cache"))
     assert result.source == "file"
     assert result.warnings == ()
     assert result.data is not None
-    assert result.data.game_version == "7.2"
+    assert result.data.version == "5.3-2026w49"
 
 
-@pytest.mark.skipif(not AMBR_72F1_DIR.is_dir(), reason="Ambr 72f1 cache not present")
+@pytest.mark.skipif(
+    not AMBR_72F1_DIR.is_dir() or not META_JSON_PATH.is_file(),
+    reason="Ambr 72f1 cache or local meta-n8n/output/meta.json not present",
+)
 def test_integrated_end_to_end_remediation_flow() -> None:
     meta = load_meta_file(META_JSON_PATH)
     ambr_data = _read_cached(AMBR_72F1_DIR)

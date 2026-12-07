@@ -354,6 +354,10 @@ def test_docker_compose_defines_postgres_and_n8n_services() -> None:
         )
 
 
+@pytest.mark.skipif(
+    not OUTPUT_META_PATH.is_file(),
+    reason="Local gitignored meta-n8n/output/meta.json not present",
+)
 def test_checked_in_output_meta_json_passes_schema_and_ambr_semantics() -> None:
     assert OUTPUT_META_PATH.is_file()
     raw = json.loads(OUTPUT_META_PATH.read_text(encoding="utf-8"))

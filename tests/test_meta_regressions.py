@@ -280,9 +280,12 @@ def test_workflow_validate_js_semantic_checks(tmp_path: Path) -> None:
         "A Thousand Floating Dreams"
     )
 
-    # 5. Real checked-in meta-n8n/output/meta.json passes Validate & Normalize cleanly.
-    output_meta = json.loads(
-        (ROOT / "meta-n8n" / "output" / "meta.json").read_text(encoding="utf-8")
+    # 5. Local meta-n8n/output/meta.json (gitignored) passes Validate & Normalize when present.
+    output_meta_path = ROOT / "meta-n8n" / "output" / "meta.json"
+    output_meta = (
+        json.loads(output_meta_path.read_text(encoding="utf-8"))
+        if output_meta_path.is_file()
+        else None
     )
 
     runner_js = """
@@ -315,6 +318,16 @@ for (const [name, payload] of Object.entries(input.cases)) {
 }
 process.stdout.write(JSON.stringify(out));
 """
+    cases: dict[str, Any] = {
+        "missing_req": missing_req,
+        "full_valid": full_base,
+        "full_missing_flex": full_missing_flex,
+        "degenerate_ranks": degenerate_ranks,
+        "weapon_as_set": weapon_as_set,
+    }
+    if output_meta is not None:
+        cases["output_meta"] = output_meta
+
     runner_file = tmp_path / "sem_runner.js"
     data_file = tmp_path / "sem_data.json"
     runner_file.write_text(runner_js, encoding="utf-8")
@@ -323,14 +336,7 @@ process.stdout.write(JSON.stringify(out));
             {
                 "jsCode": validate_js,
                 "promptSources": base["sources"],
-                "cases": {
-                    "missing_req": missing_req,
-                    "full_valid": full_base,
-                    "full_missing_flex": full_missing_flex,
-                    "degenerate_ranks": degenerate_ranks,
-                    "weapon_as_set": weapon_as_set,
-                    "output_meta": output_meta,
-                },
+                "cases": cases,
             }
         ),
         encoding="utf-8",
@@ -349,4 +355,5 @@ process.stdout.write(JSON.stringify(out));
     assert "distinct rank" in results["degenerate_ranks"]["error"]
     assert results["weapon_as_set"]["ok"] is False
     assert "weapon name" in results["weapon_as_set"]["error"]
-    assert results["output_meta"]["ok"] is True, results["output_meta"]
+    if output_meta is not None:
+        assert results["output_meta"]["ok"] is True, results["output_meta"]
