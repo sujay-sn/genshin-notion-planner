@@ -271,6 +271,24 @@ async function handleMetaIngest(c: Context<{ Bindings: WorkerEnv }>) {
       version: meta.version,
       error: errMsg,
     });
+    try {
+      await insertSyncLog(c.env.DB, {
+        snapshot_id: null,
+        status: "error",
+        source: "api-meta",
+        server_day: null,
+        schema_version: meta.schema_version,
+        characters_count: meta.characters.length,
+        teams_count: meta.teams.length,
+        materials_count: 0,
+        warnings_count: 0,
+        r2_key: META_LATEST_KEY,
+        message: errMsg.slice(0, 240),
+        created_at: ingestedAt,
+      });
+    } catch {
+      // Best-effort error sync_log write
+    }
     return c.json({ error: "Failed to persist meta" }, 500);
   }
 }
@@ -403,16 +421,18 @@ app.get("/api/meta", async (c) => {
       c.env.BUCKET,
       false,
     );
+    const meta = activeSnapshot?.meta ?? null;
     const body: MetaResponse = {
-      source: "snapshot",
-      meta: activeSnapshot?.meta ?? null,
+      source: meta ? "snapshot" : "none",
+      meta,
     };
     return c.json(body, 200);
   }
 
+  const demoMeta = DEMO_SNAPSHOT.meta ?? null;
   const body: MetaResponse = {
-    source: "snapshot",
-    meta: DEMO_SNAPSHOT.meta,
+    source: demoMeta ? "snapshot" : "none",
+    meta: demoMeta,
   };
   return c.json(body, 200);
 });

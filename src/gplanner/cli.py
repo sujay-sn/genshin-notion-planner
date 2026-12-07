@@ -25,7 +25,7 @@ from gplanner.hoyolab.client import HoyolabAuthError, HoyolabClient, HoyolabErro
 from gplanner.hoyolab.map import MapApi, MapError, MapResult, load_map
 from gplanner.meta import client as meta_client
 from gplanner.meta.client import MetaError, MetaResult, load_meta_from_settings
-from gplanner.meta.schema import MetaData
+from gplanner.meta.schema import MetaData, validate_meta_semantics
 from gplanner.models import (
     AmbrData,
     BatchCostResult,
@@ -92,7 +92,7 @@ from gplanner.planner.daily import (
     build_daily,
 )
 from gplanner.planner.needs import cost_request
-from gplanner.planner.recommend import RecommendationPlan
+from gplanner.planner.recommend import RecommendationPlan, _resolve_meta_character
 from gplanner.planner.recommend import recommend as build_recommendations
 from gplanner.planner.snapshot import build_snapshot
 from gplanner.web import (
@@ -182,6 +182,7 @@ class RosterRun:
     cards: tuple[CardPlan, ...] = ()
     warnings: tuple[str, ...] = ()
     ambr_data: AmbrData | None = None
+    ambr_warnings: tuple[str, ...] = ()
 
 
 def _whole_int(value: Any) -> int | None:
@@ -199,7 +200,116 @@ def format_cards_summary(cards: Sequence[CardPlan], *, dry_run: bool) -> str | N
     return f"Build cards: {changed} {verb}, {unchanged} unchanged."
 
 
-async def _sync_roster(settings: Settings, *, dry_run: bool, all_cards: bool = False) -> RosterRun:
+def _load_artifact_domains_best_effort() -> classify.ArtifactDomainMap:
+    path = classify.default_data_dir() / "artifact_domains.yaml"
+    if path.is_file():
+        return classify.load_artifact_domains(path)
+    return classify.ArtifactDomainMap(())
+
+
+async def _plan_build_cards(
+    notion: Any,
+    pages: Sequence[dict[str, Any]],
+    roster_characters: Sequence[CharacterSnapshot],
+    *,
+    all_cards: bool = False,
+    meta_data: MetaData | None = None,
+    recommendation_plan: RecommendationPlan | None = None,
+    ambr_data: AmbrData | None = None,
+    artifact_domains: classify.ArtifactDomainMap | None = None,
+) -> tuple[CardPlan, ...]:
+    by_hoyo: dict[int, list[dict[str, Any]]] = {}
+    for page in pages:
+        hid = _whole_int(page_values(page, ["HoYo ID"]).get("HoYo ID"))
+        if hid is not None:
+            by_hoyo.setdefault(hid, []).append(page)
+
+    eval_by_id = (
+        {ev.hoyo_id: ev for ev in recommendation_plan.characters}
+        if recommendation_plan is not None
+        else {}
+    )
+
+    card_plans: list[CardPlan] = []
+    for character in roster_characters:
+        matches = by_hoyo.get(character.hoyo_id, [])
+        if len(matches) != 1:
+            continue
+        page = matches[0]
+        v = page_values(
+            page,
+            ["Building", "Target level", "Target Normal", "Target Skill", "Target Burst"],
+        )
+        if not (all_cards or v.get("Building")):
+            continue
+        ev = eval_by_id.get(character.hoyo_id)
+        meta_char = (
+            _resolve_meta_character(character, meta_data.characters)
+            if meta_data is not None
+            else None
+        )
+        desired_blocks = build_character_card(
+            character,
+            target_level=_whole_int(v.get("Target level")),
+            target_talents=TalentTargets(
+                normal=_whole_int(v.get("Target Normal")),
+                skill=_whole_int(v.get("Target Skill")),
+                burst=_whole_int(v.get("Target Burst")),
+            ),
+            meta_char=meta_char,
+            valid_weapons=ev.valid_weapons if ev is not None else (),
+            build_check=ev.build_check if ev is not None else "",
+            ambr_data=ambr_data,
+            artifact_domains=artifact_domains,
+        )
+        existing_blocks = await fetch_blocks(notion, page["id"])
+        card_plans.append(
+            plan_build_card(character.name, page["id"], desired_blocks, existing_blocks)
+        )
+    return tuple(card_plans)
+
+
+async def _sync_build_cards(
+    settings: Settings,
+    *,
+    dry_run: bool,
+    roster_characters: Sequence[CharacterSnapshot],
+    meta_data: MetaData | None = None,
+    recommendation_plan: RecommendationPlan | None = None,
+    ambr_data: AmbrData | None = None,
+) -> tuple[tuple[CardPlan, ...], tuple[str, ...]]:
+    artifact_domains = classify.load_artifact_domains(
+        classify.default_data_dir() / "artifact_domains.yaml"
+    )
+    notion = make_client(settings)
+    try:
+        ds_id = await require_schema(notion, CHARACTERS, settings.notion_ds_characters)
+        pages = await fetch_pages(notion, ds_id)
+        card_plans = await _plan_build_cards(
+            notion,
+            pages,
+            roster_characters,
+            all_cards=False,
+            meta_data=meta_data,
+            recommendation_plan=recommendation_plan,
+            ambr_data=ambr_data,
+            artifact_domains=artifact_domains,
+        )
+        if not dry_run and card_plans:
+            await apply_build_cards(notion, card_plans, sleep=pace_writes)
+        warnings = tuple(c.body.warning for c in card_plans if c.body.warning)
+        return card_plans, warnings
+    finally:
+        await notion.aclose()
+
+
+async def _sync_roster(
+    settings: Settings,
+    *,
+    dry_run: bool,
+    all_cards: bool = False,
+    write_cards: bool = True,
+) -> RosterRun:
     notion = make_client(settings)
     try:
         # Check Notion first: it's cheap, and a broken schema should stop the run
@@ -212,54 +322,66 @@ async def _sync_roster(settings: Settings, *, dry_run: bool, all_cards: bool = F
         synced_at = Clock(settings).now_utc().isoformat(timespec="seconds")
         plan = plan_roster(roster.characters, pages, synced_at, ambr_data=ambr_result.data)
 
-        by_hoyo: dict[int, list[dict[str, Any]]] = {}
-        for page in pages:
-            hid = _whole_int(page_values(page, ["HoYo ID"]).get("HoYo ID"))
-            if hid is not None:
-                by_hoyo.setdefault(hid, []).append(page)
-
-        card_plans: list[CardPlan] = []
-        for character in roster.characters:
-            matches = by_hoyo.get(character.hoyo_id, [])
-            if len(matches) != 1:
-                continue
-            page = matches[0]
-            v = page_values(
-                page,
-                ["Building", "Target level", "Target Normal", "Target Skill", "Target Burst"],
+        card_plans: tuple[CardPlan, ...] = ()
+        extra_warnings: list[str] = []
+        if write_cards:
+            by_hoyo: dict[int, list[dict[str, Any]]] = {}
+            for page in pages:
+                hid = _whole_int(page_values(page, ["HoYo ID"]).get("HoYo ID"))
+                if hid is not None:
+                    by_hoyo.setdefault(hid, []).append(page)
+            has_card_targets = any(
+                len(by_hoyo.get(c.hoyo_id, [])) == 1
+                and (all_cards or page_values(by_hoyo[c.hoyo_id][0], ["Building"]).get("Building"))
+                for c in roster.characters
             )
-            if not (all_cards or v.get("Building")):
-                continue
-            desired_blocks = build_character_card(
-                character,
-                target_level=_whole_int(v.get("Target level")),
-                target_talents=TalentTargets(
-                    normal=_whole_int(v.get("Target Normal")),
-                    skill=_whole_int(v.get("Target Skill")),
-                    burst=_whole_int(v.get("Target Burst")),
-                ),
-            )
-            existing_blocks = await fetch_blocks(notion, page["id"])
-            card_plans.append(
-                plan_build_card(character.name, page["id"], desired_blocks, existing_blocks)
+            meta_data: MetaData | None = None
+            rec_plan: RecommendationPlan | None = None
+            artifact_domains: classify.ArtifactDomainMap | None = None
+            if has_card_targets:
+                artifact_domains = _load_artifact_domains_best_effort()
+                meta_result = await load_meta_from_settings(
+                    settings, meta_client.default_cache_dir(), dry_run=dry_run
+                )
+                meta_data = meta_result.data
+                if (
+                    settings.meta_file is not None or settings.meta_url is not None
+                ) and meta_result.warnings:
+                    extra_warnings.extend(meta_result.warnings)
+                if meta_data is not None:
+                    rec_plan = build_recommendations(
+                        roster.characters, meta_data, ambr_data=ambr_result.data
+                    )
+            card_plans = await _plan_build_cards(
+                notion,
+                pages,
+                roster.characters,
+                all_cards=all_cards,
+                meta_data=meta_data,
+                recommendation_plan=rec_plan,
+                ambr_data=ambr_result.data,
+                artifact_domains=artifact_domains,
             )
 
         if not dry_run:
             await apply_plan(notion, ds_id, plan, sleep=pace_writes)
-            await apply_build_cards(notion, card_plans, sleep=pace_writes)
+            if card_plans:
+                await apply_build_cards(notion, card_plans, sleep=pace_writes)
 
         warnings = (
             *ambr_result.warnings,
             *roster.warnings,
             *plan.warnings,
+            *extra_warnings,
             *(c.body.warning for c in card_plans if c.body.warning),
         )
         return RosterRun(
             roster=roster,
             plan=plan,
-            cards=tuple(card_plans),
+            cards=card_plans,
             warnings=warnings,
             ambr_data=ambr_result.data,
+            ambr_warnings=ambr_result.warnings,
         )
     finally:
         await notion.aclose()
@@ -269,7 +391,7 @@ def cmd_sync_roster(args: argparse.Namespace) -> int:
     try:
         settings = Settings.load()
         result = asyncio.run(_sync_roster(settings, dry_run=args.dry_run, all_cards=args.all_cards))
-    except (ConfigError, HoyolabError, NotionError) as exc:
+    except (ConfigError, HoyolabError, NotionError, classify.DataFileError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_FAILED
 
@@ -335,6 +457,7 @@ class NeedsRun:
     notes: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     ambr_data: AmbrData | None = None
+    ambr_warnings: list[str] = field(default_factory=list)
 
 
 async def _costs(
@@ -356,6 +479,7 @@ async def _costs(
     for target in targets:
         plan = cost_request(target)
         run.warnings.extend(plan.warnings)
+        run.notes.extend(plan.notes)
         request = plan.request
         if request.is_empty:
             at_target += 1
@@ -409,6 +533,7 @@ async def _resolve_costs(
     for target in targets:
         plan = cost_request(target)
         warnings.extend(plan.warnings)
+        notes.extend(plan.notes)
         if plan.request.is_empty:
             at_target += 1
             costs[target.page_id] = ()
@@ -507,6 +632,7 @@ async def _sync_needs(
     *,
     dry_run: bool,
     ambr_data: AmbrData | None = None,
+    roster_characters: Sequence[CharacterSnapshot] = (),
 ) -> NeedsRun:
     run = NeedsRun()
     # Bad data files stop the run before any request.
@@ -519,8 +645,19 @@ async def _sync_needs(
         materials_ds = await require_schema(notion, MATERIALS, settings.notion_ds_materials)
         needs_ds = await require_schema(notion, NEEDS, settings.notion_ds_needs)
 
+        if ambr_data is None:
+            async with AmbrApi() as fetch:
+                ambr_result = await load_ambr(fetch, ambr_client.default_cache_dir())
+            run.ambr_line = _ambr_line(ambr_result)
+            run.warnings.extend(ambr_result.warnings)
+            run.ambr_warnings.extend(ambr_result.warnings)
+            ambr_data = ambr_result.data
+        else:
+            run.ambr_line = f"Ambr: version {ambr_data.version} (cached)."
+        run.ambr_data = ambr_data
+
         pages = await fetch_all(notion, characters_ds, "Characters")
-        targets, warnings = read_build_targets(pages)
+        targets, warnings = read_build_targets(pages, ambr_data=ambr_data, roster=roster_characters)
         run.warnings.extend(warnings)
         costs, failed, batch_sources, owned_by_item = await _resolve_costs(settings, targets, run)
 
@@ -528,16 +665,6 @@ async def _sync_needs(
             map_result = await load_map(fetch, hoyomap.default_cache_dir())
         run.map_line = _map_line(map_result)
         run.warnings.extend(map_result.warnings)
-
-        if ambr_data is None:
-            async with AmbrApi() as fetch:
-                ambr_result = await load_ambr(fetch, ambr_client.default_cache_dir())
-            run.ambr_line = _ambr_line(ambr_result)
-            run.warnings.extend(ambr_result.warnings)
-            ambr_data = ambr_result.data
-        else:
-            run.ambr_line = f"Ambr: version {ambr_data.version} (cached)."
-        run.ambr_data = ambr_data
 
         all_costs = [cost for page_costs in costs.values() for cost in page_costs]
         materials = classify.classify_all(
@@ -730,9 +857,13 @@ async def _daily(
                     ambr_result = await load_ambr(fetch, ambr_client.default_cache_dir())
                 ambr_data = ambr_result.data
                 if ambr_result.source not in ("fetched", "cached"):
-                    page_warnings.extend(ambr_result.warnings)
+                    for warning in ambr_result.warnings:
+                        if warning not in page_warnings:
+                            page_warnings.append(warning)
             except AmbrError as exc:
-                page_warnings.append(f"Ambr: {exc}")
+                msg = f"Ambr: {exc}"
+                if msg not in page_warnings:
+                    page_warnings.append(msg)
 
         characters, materials, needs = read_farm(
             await fetch_all(notion, characters_ds, "Characters"),
@@ -1037,14 +1168,37 @@ def _meta_line(result: MetaResult) -> str:
     )
 
 
+async def _load_ambr_for_strict(*, dry_run: bool) -> tuple[AmbrData | None, list[str]]:
+    cache_dir = ambr_client.default_cache_dir()
+    for folder in ambr_client.cached_versions(cache_dir):
+        try:
+            return ambr_client._read_cached(folder), []
+        except AmbrError:
+            continue
+    if dry_run:
+        return None, [
+            "Ambr: no cached Project Amber data available for --dry-run --strict; "
+            "skipping AmbrData cross-checks."
+        ]
+    async with AmbrApi() as fetch:
+        ambr_result = await load_ambr(fetch, cache_dir)
+    return ambr_result.data, list(ambr_result.warnings)
+
+
 async def _sync_meta(
-    settings: Settings, *, dry_run: bool, file_override: Path | None = None
+    settings: Settings,
+    *,
+    dry_run: bool,
+    file_override: Path | None = None,
+    strict: bool = False,
 ) -> tuple[list[str], list[str], bool]:
     cache_dir = meta_client.default_cache_dir()
     result = await load_meta_from_settings(
         settings, cache_dir, file_override=file_override, dry_run=dry_run
     )
     lines = [_meta_line(result)]
+    warnings = list(result.warnings)
+    ok = result.data is not None
     if result.data is not None:
         lines.append(
             f"{len(result.data.characters)} characters, {len(result.data.teams)} teams, "
@@ -1057,14 +1211,26 @@ async def _sync_meta(
                 else "would be cached"
             )
             lines.append(f"Meta cache: {state}.")
-    return lines, list(result.warnings), result.data is not None
+        if strict:
+            ambr_data, ambr_warnings = await _load_ambr_for_strict(dry_run=dry_run)
+            warnings.extend(ambr_warnings)
+            issues = validate_meta_semantics(result.data, ambr_data)
+            if issues:
+                warnings.extend(issues)
+                ok = False
+    return lines, warnings, ok
 
 
 def cmd_sync_meta(args: argparse.Namespace) -> int:
     try:
         settings = Settings.load()
-        lines, warnings, has_data = asyncio.run(
-            _sync_meta(settings, dry_run=args.dry_run, file_override=args.file)
+        lines, warnings, ok = asyncio.run(
+            _sync_meta(
+                settings,
+                dry_run=args.dry_run,
+                file_override=args.file,
+                strict=args.strict,
+            )
         )
     except ConfigError as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -1073,7 +1239,7 @@ def cmd_sync_meta(args: argparse.Namespace) -> int:
     if args.dry_run:
         print("Dry run: nothing was cached.")
     _report(warnings, "warning")
-    return EXIT_OK if has_data else EXIT_FAILED
+    return EXIT_OK if ok else EXIT_FAILED
 
 
 # recommend
@@ -1087,6 +1253,7 @@ class RecommendRun:
     teams: TeamsPlan = field(default_factory=TeamsPlan)
     warnings: list[str] = field(default_factory=list)
     ambr_data: AmbrData | None = None
+    ambr_warnings: tuple[str, ...] = ()
 
 
 async def _recommend(
@@ -1163,6 +1330,7 @@ async def _recommend(
             teams=teams_plan,
             warnings=warnings,
             ambr_data=ambr_data,
+            ambr_warnings=ambr_warnings,
         )
     finally:
         await notion.aclose()
@@ -1287,7 +1455,13 @@ async def _run(
     roster_run: RosterRun | None = None
     rec_run: RecommendRun | None = None
     ambr_data: AmbrData | None = None
+    ambr_warnings: list[str] = []
     meta_warnings: list[str] = []
+
+    def _collect_ambr_warnings(items: Sequence[str]) -> None:
+        for item in items:
+            if item not in ambr_warnings:
+                ambr_warnings.append(item)
 
     _section("refresh-map")
     try:
@@ -1300,7 +1474,7 @@ async def _run(
 
     _section("sync-roster")
     try:
-        roster_run = await _sync_roster(settings, dry_run=dry_run)
+        roster_run = await _sync_roster(settings, dry_run=dry_run, write_cards=False)
     except NotionSchemaError:
         raise
     except HoyolabAuthError as exc:
@@ -1312,6 +1486,7 @@ async def _run(
         print(f"Failed: {exc}")
     else:
         ambr_data = roster_run.ambr_data
+        _collect_ambr_warnings(roster_run.ambr_warnings)
         print(format_plan(roster_run.plan, dry_run=dry_run))
         if summary := format_cards_summary(roster_run.cards, dry_run=dry_run):
             print(summary)
@@ -1340,8 +1515,13 @@ async def _run(
         else:
             if ambr_data is None and rec_run.ambr_data is not None:
                 ambr_data = rec_run.ambr_data
+            _collect_ambr_warnings(rec_run.ambr_warnings)
             if rec_run.meta.data is None:
-                if settings.meta_file is None and settings.meta_url is None:
+                if (
+                    settings.meta_file is None
+                    and settings.meta_url is None
+                    and not (project_root() / meta_client.DEFAULT_LOCAL_META_REL).is_file()
+                ):
                     print("Skipped: no meta data configured.")
                 else:
                     detail = (
@@ -1360,12 +1540,37 @@ async def _run(
                 if rec_run.meta.source == "old cache" or rec_run.meta.warnings:
                     meta_warnings.extend(rec_run.meta.warnings)
 
+    if roster_run is not None and not result.cookies_expired:
+        try:
+            card_plans, card_warnings = await _sync_build_cards(
+                settings,
+                dry_run=dry_run,
+                roster_characters=roster_run.roster.characters,
+                meta_data=rec_run.meta.data if rec_run is not None else None,
+                recommendation_plan=rec_run.plan if rec_run is not None else None,
+                ambr_data=ambr_data,
+            )
+        except (NotionSchemaError, classify.DataFileError):
+            raise
+        except NotionError as exc:
+            result.failures.append(f"Build cards not synced: {exc}")
+            print(f"Build cards failed: {exc}")
+        else:
+            if summary := format_cards_summary(card_plans, dry_run=dry_run):
+                print(summary)
+            _report(card_warnings, "warning")
+
     _section("sync-needs")
     if result.cookies_expired:
         print("Skipped: the cookies were rejected.")
     else:
         try:
-            needs = await _sync_needs(settings, dry_run=dry_run, ambr_data=ambr_data)
+            needs = await _sync_needs(
+                settings,
+                dry_run=dry_run,
+                ambr_data=ambr_data,
+                roster_characters=roster_run.roster.characters if roster_run is not None else (),
+            )
         except NotionSchemaError:
             raise
         except HoyolabAuthError as exc:
@@ -1378,6 +1583,7 @@ async def _run(
         else:
             if ambr_data is None and needs.ambr_data is not None:
                 ambr_data = needs.ambr_data
+            _collect_ambr_warnings(needs.ambr_warnings)
             print(format_needs_run(needs, dry_run=dry_run))
             for note in needs.notes:
                 print(f"note: {note}")
@@ -1387,7 +1593,7 @@ async def _run(
     result.daily = await _daily(
         settings,
         dry_run=dry_run,
-        run_warnings=[*result.failures, *meta_warnings],
+        run_warnings=[*result.failures, *ambr_warnings, *meta_warnings],
         cookies_expired=result.cookies_expired,
         snapshot_path=snapshot_path,
         no_ingest=no_ingest,
@@ -1559,6 +1765,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--file",
         type=Path,
         help="Read meta.json from a local file instead of META_FILE / META_URL.",
+    )
+    sync_meta.add_argument(
+        "--strict",
+        action="store_true",
+        help="Run semantic and Project Amber cross-checks on meta.json.",
     )
     sync_meta.set_defaults(func=cmd_sync_meta)
 

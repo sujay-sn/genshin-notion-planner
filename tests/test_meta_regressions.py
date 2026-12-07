@@ -229,3 +229,131 @@ process.stdout.write(JSON.stringify(out));
     assert t0.slots[1].role == "Sub-DPS"
 
     assert results["bad_cons"]["ok"] is False, "JS must still reject constellation > 6"
+
+
+def test_workflow_validate_js_semantic_checks(tmp_path: Path) -> None:
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node executable not available")
+
+    workflow = json.loads(WORKFLOW_PATH.read_text(encoding="utf-8"))
+    validate_node = next(n for n in workflow["nodes"] if n["name"] == "Validate & Normalize")
+    validate_js = validate_node["parameters"]["jsCode"]
+
+    base = _valid_raw()
+
+    # 1. Required slot missing from characters[] must fail even on small payloads.
+    missing_req = copy.deepcopy(base)
+    missing_req["teams"][0]["slots"][0]["character"] = "Zhongli"
+
+    # 2. Full snapshot (>= 10 chars) must reject missing flex slots too,
+    #    while resolving Traveler variants and aliases cleanly.
+    full_base = copy.deepcopy(base)
+    for idx in range(5):
+        extra = copy.deepcopy(base["characters"][0])
+        extra["name"] = f"Extra Char {idx}"
+        extra["hoyo_id"] = None
+        full_base["characters"].append(extra)
+    kazuha = copy.deepcopy(base["characters"][1])
+    kazuha["name"] = "Kaedehara Kazuha"
+    kazuha["hoyo_id"] = 10000047
+    trav = copy.deepcopy(base["characters"][1])
+    trav["name"] = "Traveler (Cryo)"
+    trav["hoyo_id"] = None
+    full_base["characters"].extend([kazuha, trav])
+    full_base["teams"][1]["slots"][2]["character"] = "Kazuha"
+    full_base["teams"][1]["slots"][3]["character"] = "Pyro Traveler"
+
+    full_missing_flex = copy.deepcopy(full_base)
+    full_missing_flex["teams"][1]["slots"][3]["character"] = "Baizhu"
+
+    # 3. >= 3 teams with identical rank must fail.
+    degenerate_ranks = copy.deepcopy(full_base)
+    degenerate_ranks["teams"][1]["rank"] = 1
+    degenerate_ranks["teams"].append(
+        {**copy.deepcopy(full_base["teams"][0]), "key": "t3", "rank": 1}
+    )
+
+    # 4. Weapon name inside recommended_sets must fail.
+    weapon_as_set = copy.deepcopy(base)
+    weapon_as_set["characters"][0]["recommended_sets"][0]["pieces"][0]["set_name"] = (
+        "A Thousand Floating Dreams"
+    )
+
+    # 5. Local meta-n8n/output/meta.json (gitignored) passes Validate & Normalize when present.
+    output_meta_path = ROOT / "meta-n8n" / "output" / "meta.json"
+    output_meta = (
+        json.loads(output_meta_path.read_text(encoding="utf-8"))
+        if output_meta_path.is_file()
+        else None
+    )
+
+    runner_js = """
+const fs = require('fs');
+const input = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+const fn = new Function('$input', '$env', '$', 'URL', input.jsCode);
+const cfg = {
+  defaultVersion: '7.2-2026w49',
+  gameVersion: '7.2',
+  outputPath: '/data/meta/meta.json',
+  publishMode: 'local',
+};
+const out = {};
+for (const [name, payload] of Object.entries(input.cases)) {
+  const msg = { content: JSON.stringify(payload) };
+  const $input = { first: () => ({ json: { choices: [{ message: msg }] } }) };
+  const $ = (n) => {
+    if (n === 'Config / Context') return { first: () => ({ json: cfg }) };
+    if (n === 'Build LLM Prompt') {
+      return { first: () => ({ json: { sources: input.promptSources } }) };
+    }
+    throw new Error('Unexpected node: ' + n);
+  };
+  try {
+    const res = fn($input, { META_PUBLISH_MODE: 'local' }, $, undefined);
+    out[name] = { ok: true, meta: res[0].json.meta };
+  } catch (err) {
+    out[name] = { ok: false, error: String(err && err.message ? err.message : err) };
+  }
+}
+process.stdout.write(JSON.stringify(out));
+"""
+    cases: dict[str, Any] = {
+        "missing_req": missing_req,
+        "full_valid": full_base,
+        "full_missing_flex": full_missing_flex,
+        "degenerate_ranks": degenerate_ranks,
+        "weapon_as_set": weapon_as_set,
+    }
+    if output_meta is not None:
+        cases["output_meta"] = output_meta
+
+    runner_file = tmp_path / "sem_runner.js"
+    data_file = tmp_path / "sem_data.json"
+    runner_file.write_text(runner_js, encoding="utf-8")
+    data_file.write_text(
+        json.dumps(
+            {
+                "jsCode": validate_js,
+                "promptSources": base["sources"],
+                "cases": cases,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    proc = subprocess.run([node, str(runner_file), str(data_file)], capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+    results = json.loads(proc.stdout)
+
+    assert results["missing_req"]["ok"] is False
+    assert "Zhongli" in results["missing_req"]["error"]
+    assert results["full_valid"]["ok"] is True, results["full_valid"]
+    assert results["full_missing_flex"]["ok"] is False
+    assert "Baizhu" in results["full_missing_flex"]["error"]
+    assert results["degenerate_ranks"]["ok"] is False
+    assert "distinct rank" in results["degenerate_ranks"]["error"]
+    assert results["weapon_as_set"]["ok"] is False
+    assert "weapon name" in results["weapon_as_set"]["error"]
+    if output_meta is not None:
+        assert results["output_meta"]["ok"] is True, results["output_meta"]

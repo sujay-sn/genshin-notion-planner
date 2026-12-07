@@ -1,4 +1,4 @@
-# Verified pre-mid-2026 5-star artifact domains (DESIGN.md section 4.3).
+# Verified 5-star artifact domains (DESIGN.md section 4.3).
 #
 # Maps each 5-star artifact set name to its farming domain and region for M10
 # shared artifact domain budgeting. Strongbox/boss-only sets (Gladiator's
@@ -72,4 +72,20 @@ domains:
     region: Natlan
     sets: ["Long Night's Oath", Finale of the Deep Galleries]
 
-  # TODO(ask): Nod-Krai and Snezhnaya artifact domains (post-mid-2026 regions not guessed).
+  # Nod-Krai
+  - domain: Frostladen Machinery
+    region: Nod-Krai
+    sets: ["Night of the Sky's Unveiling", "Silken Moon's Serenade"]
+  - domain: "Moonchild's Treasures"
+    region: Nod-Krai
+    sets: [Aubade of Morningstar and Moon, A Day Carved From Rising Winds]
+
+  # Mondstadt (post-Natlan)
+  - domain: Thorny Crown of the Mountain Wind
+    region: Mondstadt
+    sets: [Celestial Gift, Disenchantment in Deep Shadow]
+
+  # Snezhnaya
+  - domain: Inverted Glacier
+    region: Snezhnaya
+    sets: [Scarlet Proof, Heart of the Furnace]

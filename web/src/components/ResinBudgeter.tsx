@@ -14,7 +14,28 @@ import {
   toggleBudgeterStep,
   type ResinBudgeterState,
 } from "../lib/resinBudgeter.ts";
+import { sanitizeHttpUrl } from "../lib/elements.ts";
 import { formatInTimeZone } from "../lib/time.ts";
+
+function StepOrTaskIcon({ src }: { src: string | null }) {
+  const [broken, setBroken] = useState(false);
+  const safeUrl = sanitizeHttpUrl(src);
+  if (!safeUrl || broken) {
+    return null;
+  }
+  return (
+    <div className="avatar-frame is-small" aria-hidden="true">
+      <img
+        src={safeUrl}
+        alt=""
+        className="avatar-img"
+        loading="lazy"
+        referrerPolicy="no-referrer"
+        onError={() => setBroken(true)}
+      />
+    </div>
+  );
+}
 
 export interface ResinBudgeterProps {
   resinPlan: ResinPlanSnapshot;
@@ -188,6 +209,15 @@ export function ResinBudgeter({
         </ul>
       ) : null}
 
+      {resinPlan.deferred_weekly_bosses.length > 0 ? (
+        <div className="banner banner-warn" role="status">
+          <strong>Deferred Weekly Bosses</strong>
+          <p className="hint-text">
+            {resinPlan.deferred_weekly_bosses.join(", ")}
+          </p>
+        </div>
+      ) : null}
+
       <div>
         <h3>Planned Resin Steps</h3>
         {summary.allocatedSteps.length === 0 ? (
@@ -208,6 +238,7 @@ export function ResinBudgeter({
                       setState((prev) => toggleBudgeterStep(prev, step.key))
                     }
                   />
+                  <StepOrTaskIcon key={step.icon ?? ""} src={step.icon} />
                   <div>
                     <strong>{step.key}</strong>
                     <div className="pill-row">
@@ -236,6 +267,9 @@ export function ResinBudgeter({
                       <div className="hint-text">
                         Drops: {step.materials.join(", ")}
                       </div>
+                    ) : null}
+                    {step.notes ? (
+                      <div className="hint-text">{step.notes}</div>
                     ) : null}
                     <div className="hint-text">
                       {step.condensedEligible && step.resinPerRun === 20
@@ -292,6 +326,10 @@ export function ResinBudgeter({
             {overworldTasks.map((task) => (
               <li key={task.pageId || task.name} className="step-row">
                 <div className="step-info">
+                  <StepOrTaskIcon
+                    key={task.safeIcon ?? ""}
+                    src={task.safeIcon}
+                  />
                   <div>
                     <strong>{task.name}</strong>
                     <div className="pill-row">

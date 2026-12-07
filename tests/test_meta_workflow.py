@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
+import subprocess
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
 
+from gplanner.ambr.client import _read_cached
 from gplanner.meta.schema import (
     SCHEMA_VERSION,
     TEAM_KEY_RE,
@@ -19,12 +23,15 @@ from gplanner.meta.schema import (
     VALID_TIERS,
     VERSION_RE,
     parse_meta,
+    validate_meta_semantics,
 )
 
 ROOT = Path(__file__).parent.parent
 META_N8N = ROOT / "meta-n8n"
 SCHEMA_PATH = META_N8N / "schema" / "meta.schema.json"
 WORKFLOW_PATH = META_N8N / "workflows" / "weekly-meta.json"
+OUTPUT_META_PATH = META_N8N / "output" / "meta.json"
+AMBR_72F1_DIR = ROOT / ".cache" / "ambr" / "72f1"
 COMPOSE_PATH = META_N8N / "docker-compose.yml"
 VALID_FIXTURE = Path(__file__).parent / "fixtures" / "meta" / "meta_valid.json"
 
@@ -281,6 +288,10 @@ def test_weekly_workflow_structure_wiring_and_secret_hygiene() -> None:
     assert "META_R2_UPLOAD_TOKEN" in text
     assert "META_LLM_BASE_URL" in text
     assert "META_LLM_API_KEY" in text
+    assert "META_GAME8_TEAMS_SOURCE_URL" in text
+    assert "META_PRYDWEN_CHARS_SOURCE_URL" in text
+    http_nodes = [n for n in nodes if n.get("type") == "n8n-nodes-base.httpRequest"]
+    assert len(http_nodes) >= 7  # 6 source fetches + LLM + optional R2 PUT
     assert any("PUT" == node.get("parameters", {}).get("method") for node in nodes)
     assert not re.search(r"sk-[A-Za-z0-9]{16,}", text)
     assert not re.search(r"Bearer\s+[A-Za-z0-9._-]{16,}", text)
@@ -341,3 +352,164 @@ def test_docker_compose_defines_postgres_and_n8n_services() -> None:
             and str(item).endswith(":-true}")
             for item in env
         )
+
+
+@pytest.mark.skipif(
+    not OUTPUT_META_PATH.is_file(),
+    reason="Local gitignored meta-n8n/output/meta.json not present",
+)
+def test_checked_in_output_meta_json_passes_schema_and_ambr_semantics() -> None:
+    assert OUTPUT_META_PATH.is_file()
+    raw = json.loads(OUTPUT_META_PATH.read_text(encoding="utf-8"))
+    schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+
+    _validate_against_schema(raw, schema, schema)
+    meta = parse_meta(raw)
+
+    assert len(meta.characters) >= 30
+    assert len(meta.teams) >= 15
+    assert len({t.rank for t in meta.teams}) >= 10
+    assert {t.mode for t in meta.teams} >= {"abyss", "stygian", "theater"}
+    assert {c.tier for c in meta.characters} == set(VALID_TIERS)
+
+    if AMBR_72F1_DIR.is_dir():
+        ambr = _read_cached(AMBR_72F1_DIR)
+        assert validate_meta_semantics(meta, ambr) == ()
+    else:
+        assert validate_meta_semantics(meta) == ()
+
+
+def test_workflow_build_llm_prompt_js_extracts_next_data_and_fails_on_empty_sources(
+    tmp_path: Path,
+) -> None:
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node executable not available")
+
+    workflow = json.loads(WORKFLOW_PATH.read_text(encoding="utf-8"))
+    prompt_node = next(n for n in workflow["nodes"] if n["name"] == "Build LLM Prompt")
+    prompt_js = prompt_node["parameters"]["jsCode"]
+
+    next_data_payload = {
+        "props": {
+            "pageProps": {
+                "tierList": [
+                    {"name": "Mavuika", "tier": "S+", "role": "On-Field DPS", "notes": "Melt"},
+                    {"name": "Skirk", "tier": "S+", "role": "On-Field DPS", "notes": "Freeze"},
+                    {"name": "Escoffier", "tier": "S+", "role": "Sub-DPS", "notes": "Cryo shred"},
+                ]
+                * 3
+            }
+        }
+    }
+    html_next_data = (
+        '<html><head><script id="__NEXT_DATA__" type="application/json">'
+        + json.dumps(next_data_payload)
+        + "</script></head><body><main>Fallback text</main></body></html>"
+    )
+    flight_blob = '1:[{"team":"Flins Ineffa Columbina Sucrose","mode":"abyss","usage":39.4}]' * 4
+    html_flight = (
+        "<html><body><script>self.__next_f.push([1,"
+        + json.dumps(flight_blob)
+        + "])</script></body></html>"
+    )
+
+    runner_js = """
+const fs = require('fs');
+const input = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+const fn = new Function('$input', '$', 'require', input.jsCode);
+const cfg = {
+  defaultVersion: '7.2-2026w49',
+  gameVersion: '7.2',
+  outputPath: '/data/meta/meta.json',
+  publishMode: 'local',
+  llmModel: 'gpt-4o-mini',
+  abyssUrl: 'https://genshin.gg/tier-list/',
+  theaterUrl: 'https://genshin.gg/teams/',
+  kqmUrl: 'https://genshin.gg/builds/',
+  helperUrl: 'https://genshin-builds.com/en/teams',
+};
+const fakeRequire = (mod) => {
+  if (mod === 'fs') return { readFileSync: () => '{}' };
+  throw new Error('Unexpected require: ' + mod);
+};
+
+const results = {};
+for (const [caseName, nodes] of Object.entries(input.cases)) {
+  const $input = { all: () => [{ json: { ok: true } }] };
+  const $ = (name) => {
+    if (name === 'Config / Context') return { first: () => ({ json: cfg }) };
+    if (nodes[name]) return { all: () => [{ json: nodes[name] }] };
+    return { all: () => [{ json: { statusCode: 404, data: '' } }] };
+  };
+  try {
+    const out = fn($input, $, fakeRequire);
+    const body = out[0].json.llmRequestBody;
+    results[caseName] = {
+      ok: true,
+      validSourceCount: out[0].json.validSourceCount,
+      systemPrompt: body.messages[0].content,
+      userPrompt: JSON.parse(body.messages[1].content),
+    };
+  } catch (err) {
+    results[caseName] = { ok: false, error: String(err && err.message ? err.message : err) };
+  }
+}
+process.stdout.write(JSON.stringify(results));
+"""
+    runner_file = tmp_path / "prompt_runner.js"
+    data_file = tmp_path / "prompt_data.json"
+    runner_file.write_text(runner_js, encoding="utf-8")
+    data_file.write_text(
+        json.dumps(
+            {
+                "jsCode": prompt_js,
+                "cases": {
+                    "structured": {
+                        "Fetch Spiral Abyss Usage": {"statusCode": 200, "data": html_next_data},
+                        "Fetch Imaginarium Theater Usage": {"statusCode": 200, "data": html_flight},
+                        "Fetch KeqingMains Guides": {
+                            "statusCode": 500,
+                            "data": "Server Error" * 40,
+                        },
+                        "Fetch Helper Team Guides": {"statusCode": 200, "data": "short"},
+                    },
+                    "all_failed": {
+                        "Fetch Spiral Abyss Usage": {
+                            "statusCode": 503,
+                            "data": "Service Unavailable",
+                        },
+                        "Fetch Imaginarium Theater Usage": {"error": "ETIMEDOUT"},
+                        "Fetch KeqingMains Guides": {"statusCode": 200, "data": "<html></html>"},
+                        "Fetch Helper Team Guides": {"statusCode": 404, "data": ""},
+                    },
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    proc = subprocess.run([node, str(runner_file), str(data_file)], capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+    results = json.loads(proc.stdout)
+
+    ok_res = results["structured"]
+    assert ok_res["ok"] is True
+    assert ok_res["validSourceCount"] == 2
+    assert "Finale of the Deep Galleries" in ok_res["systemPrompt"]
+    assert "The Widsith" in ok_res["systemPrompt"]
+
+    excerpts = {e["name"]: e for e in ok_res["userPrompt"]["fetched_excerpts"]}
+    assert "[NEXT_DATA]" in excerpts["Prydwen Tier List"]["excerpt"]
+    assert "Mavuika" in excerpts["Prydwen Tier List"]["excerpt"]
+    assert "[NEXT_FLIGHT]" in excerpts["Genshin.gg Meta Teams"]["excerpt"]
+    assert "Flins Ineffa" in excerpts["Genshin.gg Meta Teams"]["excerpt"]
+    assert excerpts["KeqingMains Quick Guides"]["error"] == "HTTP 500"
+    assert excerpts["KeqingMains Quick Guides"]["excerpt"] == ""
+    assert "Excerpt too short" in excerpts["GenshinBuilds Meta Teams"]["error"]
+    assert "Game8 Best Teams" in excerpts
+    assert "Prydwen Character Builds" in excerpts
+
+    fail_res = results["all_failed"]
+    assert fail_res["ok"] is False
+    assert "All meta sources failed" in fail_res["error"]

@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import type { DashboardMode, SnapshotV1 } from "../types/snapshot.ts";
 import { formatInTimeZone } from "../lib/time.ts";
 
@@ -26,6 +27,26 @@ export function TopBar({
 }: TopBarProps) {
   const isLive = activeMode === "live";
   const tz = snapshot.local_tz || "UTC";
+  const nextResetMs = Date.parse(snapshot.next_reset_utc);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    const current = Date.now();
+    setNowMs(current);
+    if (!isLive || !Number.isFinite(nextResetMs) || current > nextResetMs) {
+      return;
+    }
+    const delayMs = Math.min(nextResetMs - current + 50, 2_147_483_647);
+    const id = window.setTimeout(() => {
+      setNowMs(Date.now());
+    }, delayMs);
+    return () => {
+      window.clearTimeout(id);
+    };
+  }, [isLive, nextResetMs, snapshot.generated_at]);
+
+  const isStaleLive =
+    isLive && Number.isFinite(nextResetMs) && nowMs > nextResetMs;
 
   return (
     <header className="topbar">
@@ -45,6 +66,14 @@ export function TopBar({
                 {isLive ? "Live Sync · Read-Only" : "Public Demo · Read-Only"}
               </span>
             </span>
+            {isStaleLive ? (
+              <span
+                className="pill pill-warn"
+                data-testid="topbar-stale-pill"
+              >
+                Stale
+              </span>
+            ) : null}
           </div>
 
           <div className="topbar-meta">

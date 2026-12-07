@@ -51,8 +51,8 @@ meta-n8n/
 2. Click **Add workflow → Import from File...** and select `meta-n8n/workflows/weekly-meta.json` (mounted read-only inside the container at `/data/workflows/weekly-meta.json`). If importing via the n8n CLI after owner setup, pass `--separate --input=/data/workflows` (single-workflow object format).
 3. Leave the workflow **inactive** during initial testing, then click **Test workflow** (Manual Trigger) to execute:
    - **Config / Context** reads `$env.META_*` configuration and source URLs.
-   - Four parallel **HTTP Request** nodes fetch live v7.2 tier-list, teams, Helper Team builds, and team-comp guides (`genshin.gg` tier-list/teams/builds + `genshin-builds.com/en/teams`, all overridable via `META_*_SOURCE_URL`; `retryOnFail` + `continueRegularOutput`).
-   - **Merge** nodes join all four branches before **Build LLM Prompt** runs once.
+   - Six parallel **HTTP Request** nodes fetch live v7.2 tier-list, teams, theorycrafting guides, and character builds (`prydwen.gg/genshin-impact/tier-list`, `genshin.gg/teams/`, `keqingmains.com/`, `genshin-builds.com/en/teams`, `game8.co/games/Genshin-Impact/archives/301819`, and `prydwen.gg/genshin-impact/characters`, all overridable via `META_*_SOURCE_URL`; `retryOnFail` + `continueRegularOutput`).
+   - **Merge** nodes join all six branches before **Build LLM Prompt** runs once.
    - **Normalize Meta via LLM** calls `${META_LLM_BASE_URL}/chat/completions` with `response_format: { type: "json_object" }`.
    - **Validate & Normalize** strips any markdown fences and enforces every rule in `meta-n8n/schema/meta.schema.json` (throwing on any violation so invalid output never overwrites `meta.json`).
    - **Publish Routing** (`If Publish Local` / `If Publish R2`) routes based on `META_PUBLISH_MODE` (`local`, `r2_worker`, or `both`):

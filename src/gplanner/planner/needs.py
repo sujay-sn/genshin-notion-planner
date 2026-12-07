@@ -33,10 +33,12 @@ MAX_TALENT = 10
 class RequestPlan:
     request: CostRequest
     warnings: tuple[str, ...] = ()
+    notes: tuple[str, ...] = ()
 
 
 def cost_request(target: BuildTarget) -> RequestPlan:
     warnings: list[str] = []
+    notes: list[str] = []
     level = target.level
     if target.ascended_at_cap and level in ASCENSION_CAPS:
         level += 1
@@ -72,11 +74,38 @@ def cost_request(target: BuildTarget) -> RequestPlan:
         elif wanted > current:
             steps.append(TalentStep(slot=slot, current=current, target=wanted))
 
+    weapon_id: int | None = None
+    weapon_level_current: int | None = None
+    weapon_level_target: int | None = None
+    if (
+        target.weapon_id is not None
+        and target.weapon_level_current is not None
+        and target.weapon_level_target is not None
+    ):
+        if target.weapon_rarity is not None and target.weapon_rarity < 3:
+            notes.append(
+                f"{target.name}: equipped weapon {target.weapon_name or target.weapon_id} "
+                f"({target.weapon_rarity}★) is a placeholder; equip a 3★–5★ weapon to compute "
+                "weapon upgrade materials."
+            )
+        elif target.weapon_level_target < target.weapon_level_current:
+            warnings.append(
+                f"{target.name}: Target weapon level {target.weapon_level_target} is below "
+                f"{target.weapon_level_current}. Ignored."
+            )
+        elif target.weapon_level_target > target.weapon_level_current:
+            weapon_id = target.weapon_id
+            weapon_level_current = target.weapon_level_current
+            weapon_level_target = target.weapon_level_target
+
     request = CostRequest(
         hoyo_id=target.hoyo_id,
         element=target.element,
         level_current=level,
         level_target=level_target,
         talents=tuple(steps),
+        weapon_id=weapon_id,
+        weapon_level_current=weapon_level_current,
+        weapon_level_target=weapon_level_target,
     )
-    return RequestPlan(request, tuple(warnings))
+    return RequestPlan(request, tuple(warnings), tuple(notes))

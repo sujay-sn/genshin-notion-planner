@@ -74,6 +74,7 @@ def _meta_char(
     talent_priority: tuple[str, ...] = ("burst", "skill"),
     talent_targets: TalentTargets = DEFAULT_TALENT_TARGETS,
     er_target: float = 160.0,
+    target_level: int = 90,
     stat_benchmarks: tuple[StatBenchmark, ...] = (),
     recommended_sets: tuple[ArtifactSetOption, ...] | None = None,
     sands: tuple[str, ...] = ("Energy Recharge", "ATK%"),
@@ -88,7 +89,7 @@ def _meta_char(
         role=role,
         key_constellations=key_constellations,
         stop_points=MetaStopPoints(
-            target_level=90,
+            target_level=target_level,
             talent_priority=talent_priority,
             talent_targets=talent_targets,
             er_target=er_target,
@@ -175,6 +176,7 @@ def _snapshot(
     constellation: int = 0,
     talents: Talents | None = DEFAULT_TALENTS,
     weapon_level: int = 90,
+    weapon_rarity: int = 4,
     weapon_name: str = "Favonius Sword",
     artifacts: tuple[ArtifactSnapshot, ...] | None = None,
     stats: tuple[CharacterStat, ...] | None = None,
@@ -193,7 +195,7 @@ def _snapshot(
         weapon=WeaponSnapshot(
             hoyo_id=91000000 + (hoyo_id % 1000),
             name=weapon_name,
-            rarity=4,
+            rarity=weapon_rarity,
             level=weapon_level,
             ascension=6 if weapon_level >= 80 else 4,
             refinement=1,
@@ -408,6 +410,7 @@ def test_weapon_class_filtering_and_empty_after_filter() -> None:
     assert by_id[9002].valid_weapons == ()
     assert by_id[9002].weapon_target == ""
     assert any("Staff of Homa" in w for w in plan.warnings)
+    assert "Claymore User: ranked weapon 'Future Claymore' not found in AmbrData." in plan.warnings
 
 
 def test_missing_meta_character_in_team_and_off_meta_bench() -> None:
@@ -642,8 +645,9 @@ def test_artifact_stat_aliases_er_benchmarks_and_build_statuses() -> None:
     assert "ER 135%/160%" in by_id[9002].build_check
     assert "Elemental Mastery 650/800" in by_id[9002].build_check
 
-    assert by_id[9003].build_status == "Ready"
-    assert by_id[9003].build_check == "Set OK · Main stats OK"
+    assert by_id[9003].build_status == "Needs Artifacts"
+    assert by_id[9003].artifacts_ready is False
+    assert by_id[9003].build_check == "Set OK · Main stats OK · ER ?/180%"
 
     assert by_id[9004].build_status == "Building"
     assert by_id[9004].build_check == "No artifacts"
@@ -940,3 +944,477 @@ def test_cached_meta_and_ambr_regression() -> None:
     # Contiguous auto-pilot priorities starting at 1
     prios = sorted(c.priority for c in plan_a.characters if c.priority is not None)
     assert prios == list(range(1, len(prios) + 1))
+
+
+def test_d07_team_playability_ranking_and_missing_required_rejection() -> None:
+    roster = (
+        _snapshot(9601, "DpsA", level=90, weapon_level=90, talents=Talents(1, 9, 9)),
+        _snapshot(9602, "SubA", level=90, weapon_level=90, talents=Talents(1, 9, 9)),
+        _snapshot(9603, "SupA", level=90, weapon_level=90, talents=Talents(1, 9, 9)),
+        _snapshot(9604, "DpsB", level=90, weapon_level=90, talents=Talents(1, 9, 9)),
+        _snapshot(9605, "SubB", level=90, weapon_level=90, talents=Talents(1, 9, 9)),
+        _snapshot(9606, "HealB", level=90, weapon_level=90, talents=Talents(1, 9, 9)),
+    )
+    meta_chars = tuple(
+        _meta_char(n, hoyo_id=hid)
+        for hid, n in (
+            (9601, "DpsA"),
+            (9602, "SubA"),
+            (9603, "SupA"),
+            (9604, "DpsB"),
+            (9605, "SubB"),
+            (9606, "HealB"),
+        )
+    )
+    # t-broken-req: higher rank & usage, missing required=True HealA
+    t_broken_req = MetaTeam(
+        key="t-broken-req",
+        name="Broken Req",
+        archetype="Test",
+        rank=1,
+        usage_pct=50.0,
+        mode="abyss",
+        slots=(
+            MetaTeamSlot("DpsA", "On-Field DPS", required=True),
+            MetaTeamSlot("SubA", "Sub-DPS", required=True),
+            MetaTeamSlot("SupA", "Support", required=True),
+            MetaTeamSlot("MissingReq", "Sustain", required=True),
+        ),
+    )
+    # t-broken-dps: missing On-Field DPS even when required=False
+    t_broken_dps = MetaTeam(
+        key="t-broken-dps",
+        name="Broken DPS",
+        archetype="Test",
+        rank=2,
+        usage_pct=45.0,
+        mode="abyss",
+        slots=(
+            MetaTeamSlot("MissingDPS", "On-Field DPS", required=False),
+            MetaTeamSlot("SubA", "Sub-DPS", required=True),
+            MetaTeamSlot("SupA", "Support", required=True),
+            MetaTeamSlot("HealB", "Sustain", required=True),
+        ),
+    )
+    # t-playable-flex: lower rank, missing required=False non-DPS slot -> playable 3/4!
+    t_playable_flex = MetaTeam(
+        key="t-playable-flex",
+        name="Playable Flex",
+        archetype="Test",
+        rank=3,
+        usage_pct=10.0,
+        mode="abyss",
+        slots=(
+            MetaTeamSlot("DpsB", "On-Field DPS", required=True),
+            MetaTeamSlot("SubB", "Sub-DPS", required=True),
+            MetaTeamSlot("MissingFlex", "Support", required=False),
+            MetaTeamSlot("HealB", "Sustain", required=True),
+        ),
+    )
+    plan = recommend(roster, _meta(meta_chars, (t_broken_req, t_broken_dps, t_playable_flex)))
+
+    # Playable 3/4 ranks ahead of broken 3/4 teams, while broken teams remain visible in plan.teams
+    assert [t.key for t in plan.teams] == ["t-playable-flex", "t-broken-req", "t-broken-dps"]
+    assert plan.active_team_keys == ("t-playable-flex",)
+    broken_req_rec = next(t for t in plan.teams if t.key == "t-broken-req")
+    assert broken_req_rec.effective_owned == 3
+    assert "Missing: MissingReq" in broken_req_rec.notes
+    assert broken_req_rec.active is False
+
+    # Broken team can still be activated if explicitly pinned via forced_active_team_keys
+    pinned_plan = recommend(
+        roster,
+        _meta(meta_chars, (t_broken_req, t_playable_flex)),
+        forced_active_team_keys=frozenset({"t-broken-req"}),
+    )
+    assert "t-broken-req" in pinned_plan.active_team_keys
+
+
+def test_d14_missing_er_and_missing_stat_benchmarks() -> None:
+    # Base ER=100% with er_target=100.0 and no ER stat -> er_ok=True
+    char_base_er = _snapshot(
+        9701,
+        "BaseErCarry",
+        level=90,
+        weapon_level=90,
+        talents=Talents(1, 8, 9),
+        artifacts=_artifacts(),
+        stats=(CharacterStat("ATK", "2,100"),),
+    )
+    # Missing ER with er_target=160.0 -> er_ok=False, "ER ?/160%"
+    char_missing_er = _snapshot(
+        9702,
+        "NeedsEr",
+        level=90,
+        weapon_level=90,
+        talents=Talents(1, 8, 9),
+        artifacts=_artifacts(),
+        stats=(CharacterStat("ATK", "1,800"),),
+    )
+    # Missing stat benchmark (EM) -> benchmarks_ok=False, "EM ?/800"
+    char_missing_bench = _snapshot(
+        9703,
+        "NeedsEmBench",
+        level=90,
+        weapon_level=90,
+        talents=Talents(1, 8, 9),
+        artifacts=_artifacts(),
+        stats=(CharacterStat("Energy Recharge", "170.0%"),),
+    )
+    char_sup = _snapshot(9704, "SupReady", level=90, weapon_level=90, talents=Talents(1, 8, 9))
+
+    meta = _meta(
+        characters=(
+            _meta_char("BaseErCarry", hoyo_id=9701, er_target=100.0),
+            _meta_char("NeedsEr", hoyo_id=9702, er_target=160.0),
+            _meta_char(
+                "NeedsEmBench",
+                hoyo_id=9703,
+                er_target=160.0,
+                stat_benchmarks=(StatBenchmark("EM", 800.0),),
+            ),
+            _meta_char("SupReady", hoyo_id=9704, er_target=160.0),
+        ),
+        teams=(_team("t1", ("BaseErCarry", "NeedsEr", "NeedsEmBench", "SupReady")),),
+    )
+    plan = recommend((char_base_er, char_missing_er, char_missing_bench, char_sup), meta)
+    by_id = {c.hoyo_id: c for c in plan.characters}
+
+    assert by_id[9701].build_status == "Ready"
+    assert by_id[9701].artifacts_ready is True
+    assert by_id[9701].build_check == "Set OK · Main stats OK"
+
+    assert by_id[9702].build_status == "Needs Artifacts"
+    assert by_id[9702].artifacts_ready is False
+    assert "ER ?/160%" in by_id[9702].build_check
+
+    assert by_id[9703].build_status == "Needs Artifacts"
+    assert by_id[9703].artifacts_ready is False
+    assert "EM ?/800" in by_id[9703].build_check
+
+
+def test_d15_weapon_readiness_rarity_and_3star_whitelist() -> None:
+    char_1star = _snapshot(
+        9801,
+        "PlaceholderOneStar",
+        weapon_level=90,
+        weapon_rarity=1,
+        weapon_name="Dull Blade",
+    )
+    char_3star_unlisted = _snapshot(
+        9802,
+        "BadThreeStar",
+        weapon_level=90,
+        weapon_rarity=3,
+        weapon_name="Cool Steel",
+    )
+    char_3star_valid = _snapshot(
+        9803,
+        "GoodThreeStar",
+        weapon_level=90,
+        weapon_rarity=3,
+        weapon_name="Harbinger of Dawn",
+    )
+    char_3star_empty_valid = _snapshot(
+        9804,
+        "EmptyValidThreeStar",
+        weapon_type="Bow",
+        weapon_level=90,
+        weapon_rarity=3,
+        weapon_name="Slingshot",
+    )
+    meta = _meta(
+        characters=(
+            _meta_char("PlaceholderOneStar", hoyo_id=9801),
+            _meta_char(
+                "BadThreeStar",
+                hoyo_id=9802,
+                ranked_weapons=(MetaWeapon("Harbinger of Dawn", rarity=3, rank=1),),
+            ),
+            _meta_char(
+                "GoodThreeStar",
+                hoyo_id=9803,
+                ranked_weapons=(MetaWeapon("Harbinger of Dawn", rarity=3, rank=1),),
+            ),
+            _meta_char(
+                "EmptyValidThreeStar",
+                hoyo_id=9804,
+                ranked_weapons=(MetaWeapon("Staff of Homa", rarity=5, rank=1),),  # filtered out
+            ),
+        ),
+        teams=(
+            _team(
+                "t1",
+                ("PlaceholderOneStar", "BadThreeStar", "GoodThreeStar", "EmptyValidThreeStar"),
+            ),
+        ),
+    )
+    ambr = AmbrData(
+        version="test",
+        avatars={},
+        weapons={
+            13501: AmbrWeapon(13501, "Staff of Homa", "Polearm", 5, ""),
+            11401: AmbrWeapon(11401, "Favonius Sword", "Sword", 4, ""),
+            11302: AmbrWeapon(11302, "Harbinger of Dawn", "Sword", 3, ""),
+        },
+        artifact_sets={},
+        domains_by_item={},
+    )
+    plan = recommend(
+        (char_1star, char_3star_unlisted, char_3star_valid, char_3star_empty_valid),
+        meta,
+        ambr_data=ambr,
+    )
+    by_id = {c.hoyo_id: c for c in plan.characters}
+
+    assert by_id[9801].weapon_level_ready is False
+    assert by_id[9801].guaranteed_ready is False
+    assert by_id[9801].build_status == "Building"
+
+    assert by_id[9802].weapon_level_ready is False
+    assert by_id[9802].guaranteed_ready is False
+    assert by_id[9802].build_status == "Building"
+
+    assert by_id[9803].weapon_level_ready is True
+    assert by_id[9803].guaranteed_ready is True
+    assert by_id[9803].build_status == "Ready"
+
+    assert by_id[9804].valid_weapons == ()
+    assert by_id[9804].weapon_level_ready is True
+    assert by_id[9804].guaranteed_ready is True
+    assert plan.teams[0].is_ready is False
+
+
+def test_d16_autopilot_respects_meta_stop_point_target_level() -> None:
+    roster = (
+        _snapshot(9901, "Cap80Ready", level=80, weapon_level=90, talents=Talents(1, 8, 9)),
+        _snapshot(9902, "Cap80Above", level=85, weapon_level=90, talents=Talents(1, 8, 9)),
+        _snapshot(9903, "Cap80Below", level=70, weapon_level=90, talents=Talents(1, 8, 9)),
+        _snapshot(9904, "Cap90", level=80, weapon_level=90, talents=Talents(1, 8, 9)),
+    )
+    meta = _meta(
+        characters=(
+            _meta_char("Cap80Ready", hoyo_id=9901, target_level=80),
+            _meta_char("Cap80Above", hoyo_id=9902, target_level=80),
+            _meta_char("Cap80Below", hoyo_id=9903, target_level=80),
+            _meta_char("Cap90", hoyo_id=9904, target_level=90),
+        ),
+        teams=(_team("t1", ("Cap80Ready", "Cap80Above", "Cap80Below", "Cap90")),),
+    )
+    plan = recommend(roster, meta)
+    by_id = {c.hoyo_id: c for c in plan.characters}
+
+    assert by_id[9901].target_level == 80
+    assert by_id[9901].guaranteed_ready is True
+    assert by_id[9901].build_status == "Ready"
+
+    assert by_id[9902].target_level == 85
+    assert by_id[9902].guaranteed_ready is True
+
+    assert by_id[9903].target_level == 80
+    assert by_id[9903].guaranteed_ready is False
+    assert by_id[9903].build_status == "Building"
+
+    assert by_id[9904].target_level == 90
+    assert by_id[9904].guaranteed_ready is False
+
+
+def test_composite_scoring_prefers_strong_invested_team_over_weak_exact_team() -> None:
+    # Low-meta exact 4/4 team (rank 14, 21.8% usage, Lv 1 placeholder carry) vs
+    # high-meta, high-readiness team with 1 optional sub and C2R1 5* DPS.
+    roster = (
+        _snapshot(
+            10000087,
+            "Neuvillette",
+            element="Hydro",
+            weapon_type="Catalyst",
+            level=90,
+            constellation=2,
+            talents=Talents(10, 8, 9),
+            weapon_level=90,
+            weapon_rarity=5,
+            weapon_name="Tome of the Eternal Flow",
+            artifacts=_artifacts(
+                "Marechaussee Hunter",
+                sands=("HP%", "46.6%"),
+                goblet=("Hydro DMG Bonus", "46.6%"),
+                circlet=("CRIT DMG", "62.2%"),
+            ),
+            stats=(CharacterStat("Energy Recharge", "117.0%"),),
+        ),
+        _snapshot(10000041, "Mona", element="Hydro", weapon_type="Catalyst", level=80),
+        _snapshot(10000047, "Kaedehara Kazuha", element="Anemo", weapon_type="Sword", level=90),
+        _snapshot(10000030, "Zhongli", element="Geo", weapon_type="Polearm", level=90),
+        _snapshot(10000073, "Nahida", element="Dendro", weapon_type="Catalyst", level=80),
+        _snapshot(10000025, "Xingqiu", element="Hydro", weapon_type="Sword", level=80),
+        _snapshot(10000060, "Yelan", element="Hydro", weapon_type="Bow", level=80),
+        _snapshot(
+            10000065,
+            "Kuki Shinobu",
+            element="Electro",
+            weapon_type="Sword",
+            level=1,
+            weapon_level=1,
+            weapon_rarity=1,
+            weapon_name="Dull Blade",
+            talents=Talents(1, 1, 1),
+            artifacts=(),
+            stats=(),
+        ),
+    )
+    meta_chars = (
+        _meta_char(
+            "Neuvillette",
+            hoyo_id=10000087,
+            tier="S",
+            role="On-Field DPS",
+            er_target=120.0,
+            recommended_sets=(
+                ArtifactSetOption(pieces=(ArtifactSetPiece("Marechaussee Hunter", 4),)),
+            ),
+            sands=("HP%",),
+            goblet=("Hydro DMG Bonus",),
+            circlet=("CRIT DMG", "CRIT Rate"),
+            ranked_weapons=(MetaWeapon("Tome of the Eternal Flow", rarity=5, rank=1),),
+        ),
+        _meta_char("Furina", tier="S+", role="Sub-DPS"),
+        _meta_char("Mona", hoyo_id=10000041, tier="A", role="Support"),
+        _meta_char("Kaedehara Kazuha", hoyo_id=10000047, tier="S", role="Support"),
+        _meta_char("Xilonen", tier="S+", role="Sustain"),
+        _meta_char("Zhongli", hoyo_id=10000030, tier="S", role="Sustain"),
+        _meta_char("Nahida", hoyo_id=10000073, tier="S", role="On-Field DPS"),
+        _meta_char("Xingqiu", hoyo_id=10000025, tier="S", role="Sub-DPS"),
+        _meta_char("Yelan", hoyo_id=10000060, tier="S", role="Sub-DPS"),
+        _meta_char("Kuki Shinobu", hoyo_id=10000065, tier="A", role="Sustain"),
+    )
+    t_neuv = MetaTeam(
+        key="neuv-hyper",
+        name="Neuvillette Hypercarry",
+        archetype="Hypercarry",
+        rank=3,
+        usage_pct=34.2,
+        mode="abyss",
+        slots=(
+            MetaTeamSlot("Neuvillette", "On-Field DPS", required=True),
+            MetaTeamSlot("Furina", "Sub-DPS", required=False, substitutes=("Mona",)),
+            MetaTeamSlot("Kaedehara Kazuha", "Support", required=False),
+            MetaTeamSlot("Xilonen", "Sustain", required=False, substitutes=("Zhongli",)),
+        ),
+    )
+    t_nahida = MetaTeam(
+        key="nahida-hb",
+        name="Nahida Hyperbloom",
+        archetype="Hyperbloom",
+        rank=14,
+        usage_pct=21.8,
+        mode="abyss",
+        slots=(
+            MetaTeamSlot("Nahida", "On-Field DPS", required=True),
+            MetaTeamSlot("Xingqiu", "Sub-DPS", required=True),
+            MetaTeamSlot("Yelan", "Sub-DPS", required=False),
+            MetaTeamSlot("Kuki Shinobu", "Sustain", required=True),
+        ),
+    )
+
+    plan = recommend(roster, _meta(meta_chars, (t_nahida, t_neuv)))
+    assert plan.teams[0].key == "neuv-hyper"
+    assert plan.active_team_keys == ("neuv-hyper", "nahida-hb")
+
+    # Energy-refunding signature weapon (Tome of the Eternal Flow: -15% ER) makes 117% >= 105%
+    neuv = next(c for c in plan.characters if c.hoyo_id == 10000087)
+    assert neuv.artifacts_ready is True
+    assert neuv.build_check == "Set OK · Main stats OK · ER 117%/105%"
+    assert neuv.build_status == "Ready"
+
+
+def test_joint_pair_selection_reassigns_substitutes_and_protects_primary_dps() -> None:
+    # Arlecchino Vaporize claims Yelan; Skirk Permafrost should dynamically fall back
+    # to Mona instead of colliding on Yelan or falling back to a lower team.
+    # Also, a second Arlecchino team must NOT substitute a different On-Field DPS once
+    # Arlecchino is claimed by Team 1.
+    roster = (
+        _snapshot(9851, "Arlecchino", level=90, weapon_level=90, talents=Talents(10, 8, 6)),
+        _snapshot(9852, "Yelan", level=90, weapon_level=90, talents=Talents(1, 9, 10)),
+        _snapshot(9853, "Kaedehara Kazuha", level=90, weapon_level=90, talents=Talents(1, 9, 9)),
+        _snapshot(9854, "Bennett", level=90, weapon_level=90, talents=Talents(1, 6, 10)),
+        _snapshot(9855, "Skirk", level=80, weapon_level=80, talents=Talents(4, 6, 6)),
+        _snapshot(9856, "Escoffier", level=80, weapon_level=80, talents=Talents(1, 6, 6)),
+        _snapshot(9857, "Mona", level=80, weapon_level=80, talents=Talents(1, 6, 8)),
+        _snapshot(9858, "Rosaria", level=80, weapon_level=80, talents=Talents(1, 6, 8)),
+        _snapshot(9859, "Gaming", level=70, weapon_level=70, talents=Talents(6, 6, 6)),
+    )
+    meta_chars = tuple(
+        _meta_char(n, hoyo_id=hid, tier="S")
+        for hid, n in (
+            (9851, "Arlecchino"),
+            (9852, "Yelan"),
+            (9853, "Kaedehara Kazuha"),
+            (9854, "Bennett"),
+            (9855, "Skirk"),
+            (9856, "Escoffier"),
+            (9857, "Mona"),
+            (9858, "Rosaria"),
+            (9859, "Gaming"),
+        )
+    )
+    t_arle_vape = MetaTeam(
+        key="arle-vape",
+        name="Arlecchino Vaporize",
+        archetype="Vaporize",
+        rank=1,
+        usage_pct=35.0,
+        mode="abyss",
+        slots=(
+            MetaTeamSlot("Arlecchino", "On-Field DPS", required=True, substitutes=("Gaming",)),
+            MetaTeamSlot("Yelan", "Sub-DPS", required=True),
+            MetaTeamSlot("Kaedehara Kazuha", "Support", required=False),
+            MetaTeamSlot("Bennett", "Sustain", required=True),
+        ),
+    )
+    t_skirk = MetaTeam(
+        key="skirk-freeze",
+        name="Skirk Escoffier Permafrost",
+        archetype="Freeze",
+        rank=2,
+        usage_pct=42.0,
+        mode="abyss",
+        slots=(
+            MetaTeamSlot("Skirk", "On-Field DPS", required=True),
+            MetaTeamSlot("Escoffier", "Sub-DPS", required=True),
+            MetaTeamSlot("Furina", "Sub-DPS", required=False, substitutes=("Yelan", "Mona")),
+            MetaTeamSlot("Shenhe", "Support", required=False, substitutes=("Rosaria",)),
+        ),
+    )
+    t_arle_alt = MetaTeam(
+        key="arle-alt",
+        name="Arlecchino Alt",
+        archetype="Overload",
+        rank=3,
+        usage_pct=20.0,
+        mode="abyss",
+        slots=(
+            MetaTeamSlot("Arlecchino", "On-Field DPS", required=True, substitutes=("Gaming",)),
+            MetaTeamSlot("Escoffier", "Sub-DPS", required=False),
+            MetaTeamSlot("Mona", "Support", required=False),
+            MetaTeamSlot("Rosaria", "Sustain", required=False),
+        ),
+    )
+
+    plan_fwd = recommend(roster, _meta(meta_chars, (t_arle_vape, t_skirk, t_arle_alt)))
+    plan_rev = recommend(
+        tuple(reversed(roster)),
+        _meta(tuple(reversed(meta_chars)), (t_arle_alt, t_skirk, t_arle_vape)),
+    )
+    assert plan_fwd == plan_rev
+    assert set(plan_fwd.active_team_keys) == {"arle-vape", "skirk-freeze"}
+
+    skirk_rec = next(t for t in plan_fwd.teams if t.key == "skirk-freeze")
+    assert [s.assigned_character for s in skirk_rec.slots] == [
+        "Skirk",
+        "Escoffier",
+        "Mona",
+        "Rosaria",
+    ]
+    # Verify all 8 active team members are strictly disjoint
+    active_ids = [hid for t in plan_fwd.teams if t.active for hid in t.member_hoyo_ids]
+    assert len(active_ids) == len(set(active_ids)) == 8

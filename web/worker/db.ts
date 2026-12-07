@@ -6,7 +6,7 @@ import type {
   TeamSnapshot,
 } from "../src/types/snapshot.ts";
 
-export const D1_MAX_PAYLOAD_BYTES = 1_500_000;
+export const D1_MAX_PAYLOAD_BYTES = 900_000;
 
 export interface SnapshotRow {
   id: string;

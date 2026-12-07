@@ -406,3 +406,78 @@ def test_load_artifact_domains_missing_or_invalid_yaml_raises(tmp_path: Path) ->
     bad.write_text("domains: [unclosed", encoding="utf-8")
     with pytest.raises(DataFileError, match="artifact_domains.yaml"):
         load_artifact_domains(bad)
+
+
+def test_mt_monster_distinguishes_common_and_boss_drops_by_item_id() -> None:
+    # D-17: HoYoLAB attaches monster_icon to common/elite drops too; item ID prefix settles it.
+    sources = {
+        112007: BatchMaterialSource(
+            112007,
+            "MT_MONSTER",
+            monster_name="Hilichurls",
+            monster_icon="https://example.invalid/mitachurl.png",
+        ),
+        113040: BatchMaterialSource(
+            113040,
+            "MT_MONSTER",
+            monster_name="Dendro Hypostasis",
+            monster_icon="",
+        ),
+    }
+
+    mask = classify(
+        cost(112007, "Ominous Mask"), DomainSchedule(()), None, Overrides(), batch_sources=sources
+    )
+    assert (mask.type, mask.source, mask.resin_cost) == ("Common enemy drop", "Hilichurls", 0)
+
+    creeper = classify(
+        cost(113040, "Quelled Creeper"),
+        DomainSchedule(()),
+        None,
+        Overrides(),
+        batch_sources=sources,
+    )
+    assert (creeper.type, creeper.source, creeper.resin_cost) == (
+        "Boss drop",
+        "Dendro Hypostasis",
+        40,
+    )
+
+
+def test_mt_dungeon_prefers_ambr_days_over_inflated_batch_drop_days() -> None:
+    # D-18: HoYoLAB batch_compute can report all 7 days; Ambr dailyDungeon is canonical.
+    ambr = ambr_data()
+    sources = {
+        90200001: BatchMaterialSource(
+            90200001,
+            "MT_DUNGEON",
+            domain_name="Blazing Ruins",
+            drop_days=DAYS,
+        ),
+        90299999: BatchMaterialSource(
+            90299999,
+            "MT_DUNGEON",
+            domain_name="Unknown Domain",
+            drop_days=("Tue", "Fri"),
+        ),
+    }
+
+    canonical = classify(
+        cost(90200001, "Teachings of Contention"),
+        DomainSchedule(()),
+        None,
+        Overrides(),
+        batch_sources=sources,
+        ambr_data=ambr,
+    )
+    assert canonical.farm_days == ("Mon", "Thu", "Sun")
+
+    fallback = classify(
+        cost(90299999, "Teachings of Unknown"),
+        DomainSchedule(()),
+        None,
+        Overrides(),
+        batch_sources=sources,
+        ambr_data=ambr,
+    )
+    assert fallback.farm_days == ("Tue", "Fri", "Sun")

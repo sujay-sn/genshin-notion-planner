@@ -17,6 +17,7 @@ from gplanner.config import Settings, project_root
 from gplanner.meta.schema import VERSION_RE, MetaData, MetaSchemaError, parse_meta
 
 HEADERS = {"User-Agent": "gplanner/0.1", "Accept": "application/json"}
+DEFAULT_LOCAL_META_REL = Path("meta-n8n") / "output" / "meta.json"
 
 FetchMeta = Callable[[], Awaitable[Mapping[str, Any]]]
 
@@ -206,7 +207,7 @@ async def load_meta_from_settings(
     file_override: Path | None = None,
     dry_run: bool = False,
 ) -> MetaResult:
-    """Load ``meta.json`` using CLI override, ``META_FILE``, ``META_URL``, or cached fallback."""
+    """Load ``meta.json`` from CLI override, ``META_FILE``, ``META_URL``, or local default."""
     target_cache = default_cache_dir() if cache_dir is None else cache_dir
     if file_override is not None:
         resolved = file_override.expanduser().resolve()
@@ -218,4 +219,7 @@ async def load_meta_from_settings(
     if settings.meta_url is not None:
         async with MetaApi(settings.meta_url, token=settings.meta_token) as api:
             return await load_meta(target_cache, fetch=api, dry_run=dry_run)
+    default_meta = project_root() / DEFAULT_LOCAL_META_REL
+    if default_meta.is_file():
+        return await load_meta(target_cache, meta_file=default_meta, dry_run=dry_run)
     return await load_meta(target_cache, dry_run=dry_run)

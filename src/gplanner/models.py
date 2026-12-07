@@ -156,6 +156,11 @@ class BuildTarget:
     talents: Talents | None
     target_level: int | None
     target_talents: TalentTargets
+    weapon_name: str | None = None
+    weapon_id: int | None = None
+    weapon_rarity: int | None = None
+    weapon_level_current: int | None = None
+    weapon_level_target: int | None = None
 
 
 @dataclass(frozen=True)

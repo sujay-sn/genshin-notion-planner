@@ -22,6 +22,44 @@ export interface BuildCardGridProps {
   characters: CharacterEntrySnapshot[];
 }
 
+const BUILD_STATUS_ORDER: Record<string, number> = {
+  Building: 0,
+  "Needs Artifacts": 1,
+  Ready: 2,
+  Queued: 3,
+};
+
+function buildStatusRank(status: string | null): number {
+  if (status === null) return 4;
+  return BUILD_STATUS_ORDER[status] ?? 4;
+}
+
+export function sortCharacters(
+  characters: readonly CharacterEntrySnapshot[],
+): CharacterEntrySnapshot[] {
+  return [...characters].sort((a, b) => {
+    const aBuilding = a.building || a.build_status === "Building";
+    const bBuilding = b.building || b.build_status === "Building";
+    if (aBuilding !== bBuilding) {
+      return aBuilding ? -1 : 1;
+    }
+
+    const prioA = a.priority ?? Number.POSITIVE_INFINITY;
+    const prioB = b.priority ?? Number.POSITIVE_INFINITY;
+    if (prioA !== prioB) {
+      return prioA - prioB;
+    }
+
+    const rankA = buildStatusRank(a.build_status);
+    const rankB = buildStatusRank(b.build_status);
+    if (rankA !== rankB) {
+      return rankA - rankB;
+    }
+
+    return a.name.localeCompare(b.name);
+  });
+}
+
 export function matchesStatusFilter(
   character: CharacterEntrySnapshot,
   statusFilter: BuildStatusFilter,
@@ -48,7 +86,7 @@ export function BuildCardGrid({ characters }: BuildCardGridProps) {
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return characters.filter((char) => {
+    const matched = characters.filter((char) => {
       if (!matchesStatusFilter(char, statusFilter)) {
         return false;
       }
@@ -74,6 +112,7 @@ export function BuildCardGrid({ characters }: BuildCardGridProps) {
       }
       return true;
     });
+    return sortCharacters(matched);
   }, [characters, statusFilter, elementFilter, query]);
 
   return (

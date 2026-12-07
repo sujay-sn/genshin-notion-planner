@@ -9,7 +9,15 @@ from typing import Any
 
 from fake_notion import FakeNotion
 from gplanner.config import Settings
-from gplanner.models import Material, MaterialCost
+from gplanner.models import (
+    AmbrData,
+    AmbrWeapon,
+    CharacterSnapshot,
+    Material,
+    MaterialCost,
+    Talents,
+    WeaponSnapshot,
+)
 from gplanner.notion.needs import (
     NeedRow,
     apply_needs_plan,
@@ -262,3 +270,74 @@ def test_material_icon_is_synced_and_idempotent() -> None:
     assert (
         external_url(ws.pages(ws.materials)[0].get("icon")) == "https://example.invalid/mora2.png"
     )
+
+
+def test_read_build_targets_resolves_weapon_from_roster_and_ambr() -> None:
+    ws = Workspace()
+    ws.add_character("Roster Char", 90000001, Weapon="Some Old Sword Lv1 R1")
+    ws.add_character("Ambr Char", 90000002, Weapon="  Exaiphanes   Blade Lv70 R1 ")
+    ws.add_character("No Match", 90000003, Weapon="Unknown Blade Lv40 R1")
+    ws.add_character("Bad Format", 90000004, Weapon="Just a name")
+
+    roster = [
+        CharacterSnapshot(
+            hoyo_id=90000001,
+            name="Roster Char",
+            element="Pyro",
+            weapon_type="Sword",
+            rarity=5,
+            level=70,
+            ascension=4,
+            ascension_ambiguous=True,
+            constellation=0,
+            talents=Talents(1, 6, 6),
+            weapon=WeaponSnapshot(
+                hoyo_id=14511,
+                name="A Thousand Floating Dreams",
+                rarity=5,
+                level=60,
+                ascension=3,
+                refinement=1,
+            ),
+        )
+    ]
+    ambr = AmbrData(
+        version="72f1",
+        avatars={},
+        weapons={
+            390002: AmbrWeapon(
+                390002, "Exaiphanes Blade", "Sword", 4, "https://example.invalid/t1.png"
+            ),
+            11521: AmbrWeapon(
+                11521, "Exaiphanes Blade", "Sword", 5, "https://example.invalid/real.png"
+            ),
+            390003: AmbrWeapon(
+                390003, "Exaiphanes Blade", "Sword", 4, "https://example.invalid/t2.png"
+            ),
+        },
+        artifact_sets={},
+        domains_by_item={},
+    )
+
+    targets, warnings = read_build_targets(ws.pages(ws.characters), ambr_data=ambr, roster=roster)
+    assert warnings == []
+    by_name = {t.name: t for t in targets}
+
+    from_roster = by_name["Roster Char"]
+    assert from_roster.weapon_name == "A Thousand Floating Dreams"
+    assert from_roster.weapon_id == 14511
+    assert from_roster.weapon_rarity == 5
+    assert from_roster.weapon_level_current == 60
+    assert from_roster.weapon_level_target == 90
+
+    from_ambr = by_name["Ambr Char"]
+    assert from_ambr.weapon_name == "Exaiphanes Blade"
+    assert from_ambr.weapon_id == 11521
+    assert from_ambr.weapon_rarity == 5
+    assert from_ambr.weapon_level_current == 70
+    assert from_ambr.weapon_level_target == 90
+
+    for unresolved in ("No Match", "Bad Format"):
+        t = by_name[unresolved]
+        assert t.weapon_id is None
+        assert t.weapon_level_target is None

@@ -296,6 +296,15 @@ class HoyolabClient:
         calculator.set_character(
             request.hoyo_id, request.level_current, request.level_target, element=element
         )
+        if (
+            request.has_weapon
+            and request.weapon_id is not None
+            and request.weapon_level_current is not None
+            and request.weapon_level_target is not None
+        ):
+            calculator.set_weapon(
+                request.weapon_id, request.weapon_level_current, request.weapon_level_target
+            )
         if request.talents:
             slots = _talent_slots(await self._calculator_details(request.hoyo_id))
             for step in request.talents:
@@ -496,8 +505,14 @@ def parse_batch_result(raw: Mapping[str, Any], requests: Sequence[CostRequest]) 
             )
         )
 
+    raw_items = raw.get("items") or ()
+    if len(raw_items) != len(requests):
+        raise HoyolabError(
+            f"Batch calculator: expected {len(requests)} item(s), got {len(raw_items)}"
+        )
+
     per_character: dict[int, tuple[MaterialCost, ...]] = {}
-    for req, item in zip(requests, raw.get("items") or (), strict=False):
+    for req, item in zip(requests, raw_items, strict=True):
         consumables = [
             *(item.get("avatar_consume") or ()),
             *(item.get("weapon_consume") or ()),

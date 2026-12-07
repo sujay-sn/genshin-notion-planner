@@ -15,6 +15,7 @@ their rows as they are.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -22,7 +23,15 @@ from typing import Any
 from notion_client import AsyncClient
 from notion_client.helpers import async_collect_paginated_api
 
-from gplanner.models import BuildTarget, Material, Talents, TalentTargets
+from gplanner.models import (
+    AmbrData,
+    AmbrWeapon,
+    BuildTarget,
+    CharacterSnapshot,
+    Material,
+    Talents,
+    TalentTargets,
+)
 from gplanner.notion.client import call
 from gplanner.notion.props import (
     bare_id,
@@ -36,6 +45,8 @@ from gplanner.notion.repo import WRITE_INTERVAL_SECONDS
 from gplanner.notion.schema import MATERIALS, NEEDS
 
 MATERIAL_KEY = "HoYo item ID"
+TARGET_WEAPON_LEVEL = 90
+_WEAPON_LABEL_RE = re.compile(r"^(.+?)\s+Lv(\d+)\s+R\d+$")
 
 
 # Reading Characters
@@ -47,7 +58,37 @@ def _whole(value: Any) -> int | None:
     return None
 
 
-def read_build_targets(pages: Sequence[dict[str, Any]]) -> tuple[list[BuildTarget], list[str]]:
+def _normalize_weapon_name(name: str) -> str:
+    return " ".join(name.split()).casefold()
+
+
+def _index_ambr_weapons(ambr_data: AmbrData | None) -> dict[str, list[AmbrWeapon]]:
+    index: dict[str, list[AmbrWeapon]] = {}
+    if ambr_data is None:
+        return index
+    for weapon in ambr_data.weapons.values():
+        key = _normalize_weapon_name(weapon.name)
+        if key:
+            index.setdefault(key, []).append(weapon)
+    return index
+
+
+def _resolve_ambr_weapon(
+    name: str, weapons_by_name: Mapping[str, Sequence[AmbrWeapon]]
+) -> AmbrWeapon | None:
+    matches = weapons_by_name.get(_normalize_weapon_name(name))
+    if not matches:
+        return None
+    # Prefer playable weapon IDs (< 300_000) over trial/quest duplicates (e.g. Exaiphanes Blade).
+    return min(matches, key=lambda weapon: (0 if weapon.id < 300_000 else 1, weapon.id))
+
+
+def read_build_targets(
+    pages: Sequence[dict[str, Any]],
+    *,
+    ambr_data: AmbrData | None = None,
+    roster: Sequence[CharacterSnapshot] = (),
+) -> tuple[list[BuildTarget], list[str]]:
     """Characters with Building ticked, plus warnings for rows that can't be used."""
     names = [
         "Name",
@@ -57,6 +98,7 @@ def read_build_targets(pages: Sequence[dict[str, Any]]) -> tuple[list[BuildTarge
         "Normal",
         "Skill",
         "Burst",
+        "Weapon",
         "Building",
         "Priority",
         "Ascended at cap",
@@ -65,6 +107,8 @@ def read_build_targets(pages: Sequence[dict[str, Any]]) -> tuple[list[BuildTarge
         "Target Skill",
         "Target Burst",
     ]
+    roster_by_id = {char.hoyo_id: char for char in roster}
+    weapons_by_name = _index_ambr_weapons(ambr_data)
     targets: list[BuildTarget] = []
     warnings: list[str] = []
     seen: dict[int, str] = {}
@@ -92,6 +136,33 @@ def read_build_targets(pages: Sequence[dict[str, Any]]) -> tuple[list[BuildTarge
 
         current = [_whole(v.get(slot)) for slot in ("Normal", "Skill", "Burst")]
         talents = None if None in current else Talents(*current)  # type: ignore[arg-type]
+
+        weapon_name: str | None = None
+        weapon_id: int | None = None
+        weapon_rarity: int | None = None
+        weapon_level_current: int | None = None
+        weapon_level_target: int | None = None
+        snap = roster_by_id.get(hoyo_id)
+        if snap is not None:
+            weapon_name = snap.weapon.name
+            weapon_id = snap.weapon.hoyo_id
+            weapon_rarity = snap.weapon.rarity
+            weapon_level_current = snap.weapon.level
+            weapon_level_target = TARGET_WEAPON_LEVEL
+        else:
+            raw_weapon = (v.get("Weapon") or "").strip()
+            match = _WEAPON_LABEL_RE.match(raw_weapon) if raw_weapon else None
+            if match is not None:
+                parsed_name = match.group(1).strip()
+                parsed_level = int(match.group(2))
+                matched = _resolve_ambr_weapon(parsed_name, weapons_by_name)
+                if matched is not None:
+                    weapon_name = matched.name
+                    weapon_id = matched.id
+                    weapon_rarity = matched.rarity
+                    weapon_level_current = parsed_level
+                    weapon_level_target = TARGET_WEAPON_LEVEL
+
         targets.append(
             BuildTarget(
                 page_id=page["id"],
@@ -108,6 +179,11 @@ def read_build_targets(pages: Sequence[dict[str, Any]]) -> tuple[list[BuildTarge
                     skill=number("Target Skill"),
                     burst=number("Target Burst"),
                 ),
+                weapon_name=weapon_name,
+                weapon_id=weapon_id,
+                weapon_rarity=weapon_rarity,
+                weapon_level_current=weapon_level_current,
+                weapon_level_target=weapon_level_target,
             )
         )
     return targets, warnings
