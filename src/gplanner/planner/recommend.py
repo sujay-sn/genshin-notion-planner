@@ -90,6 +90,14 @@ _STAT_ALIASES: dict[str, str] = {
     "healing": "healing bonus",
 }
 
+_ENERGY_REFUND_WEAPONS: dict[str, float] = {
+    "tome of the eternal flow": 15.0,
+    "prototype amber": 15.0,
+    "amenoma kageuchi": 20.0,
+    "kitain cross spear": 15.0,
+    "rightful reward": 15.0,
+}
+
 
 @dataclass(frozen=True)
 class ArtifactCheckResult:
@@ -381,7 +389,11 @@ def _filter_weapons(
     expected_fold = char_weapon_type.casefold()
     for mw in ordered:
         ambr_weapon = _resolve_ambr_weapon(mw.name, exact_weapons, no_the_weapons)
-        if ambr_weapon is not None and ambr_weapon.weapon_type.casefold() != expected_fold:
+        if ambr_weapon is None:
+            warnings.append(f"{meta_char.name}: ranked weapon {mw.name!r} not found in AmbrData.")
+            valid.append(mw)
+            continue
+        if ambr_weapon.weapon_type.casefold() != expected_fold:
             reason = f"{ambr_weapon.weapon_type}, expected {char_weapon_type}"
             filtered.append((mw.name, reason))
             warnings.append(
@@ -399,7 +411,7 @@ def _autopilot_targets(
     slot_role: str | None,
 ) -> tuple[int | None, TalentTargets]:
     if meta_char is not None:
-        target_level = max(TARGET_CHARACTER_LEVEL, char.level)
+        target_level = max(meta_char.stop_points.target_level, char.level)
         prio = meta_char.stop_points.talent_priority
         raw_targets = meta_char.stop_points.talent_targets
         computed: dict[str, int] = {}
@@ -551,15 +563,21 @@ def _evaluate_artifacts(
     main_stats_ok = len(bad_slots) == 0
 
     stats_by_key = _stats_index(char.stats)
-    er_target = meta_char.stop_points.er_target
+    raw_er_target = meta_char.stop_points.er_target
+    er_refund = _ENERGY_REFUND_WEAPONS.get(_norm(char.weapon.name), 0.0)
+    er_target = max(100.0, raw_er_target - er_refund)
     er_current = stats_by_key.get("energy recharge")
-    er_ok = True if er_current is None else (er_current + 1e-6 >= er_target)
+    if er_current is None:
+        er_ok = er_target <= 100.0 + 1e-6
+    else:
+        er_ok = er_current + 1e-6 >= er_target
 
     failed_benchmarks: list[str] = []
     for bench in meta_char.stop_points.stat_benchmarks:
         bench_key = _normalize_benchmark_stat(bench.stat)
         actual_val = stats_by_key.get(bench_key)
         if actual_val is None:
+            failed_benchmarks.append(f"{bench.stat} ?/{_format_num(bench.min_value)}")
             continue
         if actual_val + 1e-6 < bench.min_value:
             failed_benchmarks.append(
@@ -577,6 +595,8 @@ def _evaluate_artifacts(
         ]
         if er_current is not None:
             parts.append(f"ER {round(er_current)}%/{round(er_target)}%")
+        elif er_target > 100.0 + 1e-6:
+            parts.append(f"ER ?/{round(er_target)}%")
         parts.extend(failed_benchmarks)
         summary = " · ".join(parts)
 
@@ -650,16 +670,32 @@ def _resolve_targets_with_override(
     )
 
 
+def _is_weapon_ready(
+    char: CharacterSnapshot,
+    valid_weapons: Sequence[MetaWeapon] = (),
+) -> bool:
+    if char.weapon.level < TARGET_WEAPON_LEVEL:
+        return False
+    if char.weapon.rarity < 3:
+        return False
+    if char.weapon.rarity == 3 and valid_weapons:
+        allowed_names = {_norm(w.name) for w in valid_weapons}
+        if _norm(char.weapon.name) not in allowed_names:
+            return False
+    return True
+
+
 def _is_guaranteed_ready(
     char: CharacterSnapshot,
     eval_target_level: int | None,
     eval_target_talents: TalentTargets,
+    valid_weapons: Sequence[MetaWeapon] = (),
 ) -> bool:
     if eval_target_level is None:
         return False
     if char.level < eval_target_level:
         return False
-    if char.weapon.level < TARGET_WEAPON_LEVEL:
+    if not _is_weapon_ready(char, valid_weapons):
         return False
     if char.talents is None:
         return False
@@ -697,9 +733,11 @@ class _CandidateTeam:
     member_hoyo_ids: tuple[int, ...]
     exact_owned: int
     effective_owned: int
+    missing_required: bool
     readiness_pct: int
     is_ready: bool
     meta_tier_sum: int
+    composite_score: float
     notes: str
     icon_url: str | None
 
@@ -713,19 +751,29 @@ def _build_candidate_team(
     ambr_data: AmbrData | None,
     manual_overrides: Mapping[int, ManualCharacterOverride],
     intrinsic_art_by_id: Mapping[int, ArtifactCheckResult],
+    filtered_weapons_by_id: Mapping[
+        int, tuple[tuple[MetaWeapon, ...], tuple[tuple[str, str], ...]]
+    ],
+    *,
+    excluded_hoyo_ids: AbstractSet[int] = frozenset(),
 ) -> _CandidateTeam | None:
     used_in_team: set[int] = set()
+    blocked_ids: set[int] = set(excluded_hoyo_ids)
     assigned_slots: list[TeamSlotAssignment] = []
     member_hoyo_ids: list[int] = []
     exact_owned = 0
     effective_owned = 0
+    optional_sub_count = 0
+    required_sub_count = 0
     sub_notes: list[str] = []
     missing_notes: list[str] = []
     traveler_notes: list[str] = []
     key_cons_notes: list[str] = []
 
     for idx, slot in enumerate(team.slots):
-        primary = _resolve_roster_character(slot.character, roster, excluded_ids=used_in_team)
+        primary = _resolve_roster_character(
+            slot.character, roster, excluded_ids=used_in_team | blocked_ids
+        )
         if primary is not None:
             used_in_team.add(primary.hoyo_id)
             member_hoyo_ids.append(primary.hoyo_id)
@@ -759,19 +807,34 @@ def _build_candidate_team(
                     )
             continue
 
+        # Never substitute away a primary On-Field DPS that is owned on the roster
+        # but already claimed by another selected team.
+        primary_locked = (
+            slot.role == "On-Field DPS"
+            and _resolve_roster_character(slot.character, roster, excluded_ids=used_in_team)
+            is not None
+        )
+
         sub_char: CharacterSnapshot | None = None
         sub_query = ""
-        for sub_name in slot.substitutes:
-            cand = _resolve_roster_character(sub_name, roster, excluded_ids=used_in_team)
-            if cand is not None:
-                sub_char = cand
-                sub_query = sub_name
-                break
+        if not primary_locked:
+            for sub_name in slot.substitutes:
+                cand = _resolve_roster_character(
+                    sub_name, roster, excluded_ids=used_in_team | blocked_ids
+                )
+                if cand is not None:
+                    sub_char = cand
+                    sub_query = sub_name
+                    break
 
         if sub_char is not None:
             used_in_team.add(sub_char.hoyo_id)
             member_hoyo_ids.append(sub_char.hoyo_id)
             effective_owned += 1
+            if slot.required:
+                required_sub_count += 1
+            else:
+                optional_sub_count += 1
             mc = meta_by_hoyo_id.get(sub_char.hoyo_id)
             in_meta = mc is not None
             assigned_slots.append(
@@ -827,6 +890,7 @@ def _build_candidate_team(
     slot_scores: list[float] = []
     slot_ready_flags: list[bool] = []
     meta_tier_sum = 0
+    carry_investment_bonus = 0.0
     for assigned in assigned_slots:
         hid = assigned.assigned_hoyo_id
         if hid is None:
@@ -850,10 +914,45 @@ def _build_candidate_team(
                 artifact_check=art,
             )
         )
-        slot_ready_flags.append(_is_guaranteed_ready(char, eval_lv, eval_tal) and art.is_ready)
+        valid_w = filtered_weapons_by_id[hid][0] if mc is not None else ()
+        slot_ready_flags.append(
+            _is_guaranteed_ready(char, eval_lv, eval_tal, valid_w) and art.is_ready
+        )
+        if assigned.role == "On-Field DPS":
+            const_bonus = 2.0 * min(char.constellation, 2) if char.rarity >= 5 else 0.0
+            sig_bonus = (
+                2.0
+                if valid_w
+                and valid_w[0].rarity >= 5
+                and _norm(char.weapon.name) == _norm(valid_w[0].name)
+                else 0.0
+            )
+            carry_investment_bonus = max(carry_investment_bonus, min(const_bonus + sig_bonus, 6.0))
 
     readiness_pct = round(100.0 * sum(slot_scores) / 4.0)
     is_ready = effective_owned == 4 and all(slot_ready_flags)
+    missing_required = any(
+        s.assigned_hoyo_id is None and (s.required or s.role == "On-Field DPS")
+        for s in assigned_slots
+    )
+
+    usage = team.usage_pct
+    if usage is not None:
+        usage_score = min(max(usage, 0.0), 50.0) / 50.0 * 25.0
+    else:
+        usage_score = max(0.0, 22.0 - 0.7 * max(team.rank - 1, 0))
+    rank_score = max(0.0, 12.0 - 0.35 * max(team.rank - 1, 0))
+    tier_score = (meta_tier_sum / 20.0) * 8.0
+    readiness_part = readiness_pct * 0.34
+    sub_penalty = 4.0 * optional_sub_count + 8.0 * required_sub_count
+    composite_score = (
+        usage_score
+        + rank_score
+        + tier_score
+        + readiness_part
+        + carry_investment_bonus
+        - sub_penalty
+    )
 
     note_parts = [
         *(n for n in (team.notes.strip(),) if n),
@@ -871,80 +970,43 @@ def _build_candidate_team(
         member_hoyo_ids=tuple(member_hoyo_ids),
         exact_owned=exact_owned,
         effective_owned=effective_owned,
+        missing_required=missing_required,
         readiness_pct=readiness_pct,
         is_ready=is_ready,
         meta_tier_sum=meta_tier_sum,
+        composite_score=composite_score,
         notes=notes,
         icon_url=icon_url,
     )
 
 
-def _rank_key(cand: _CandidateTeam) -> tuple[int, int, float, int, int, int, str]:
+def _rank_key(cand: _CandidateTeam) -> tuple[int, int, float, float, int, int, str]:
     usage = cand.team.usage_pct
     return (
+        1 if cand.missing_required else 0,
         -cand.effective_owned,
-        -cand.exact_owned,
+        -round(cand.composite_score, 4),
         -(usage if usage is not None else -1.0),
         cand.team.rank,
         -cand.readiness_pct,
-        -cand.meta_tier_sum,
         cand.team.key,
     )
 
 
-def _pick_phase1_team(
-    candidates: Sequence[_CandidateTeam],
-    *,
-    effective_owned: int,
-    selected_keys: AbstractSet[str],
-    used_hoyo_ids: AbstractSet[int],
-    forced_inactive_keys: AbstractSet[str],
-) -> _CandidateTeam | None:
-    def mode_bucket(mode: str) -> int:
-        if mode == "abyss":
-            return 0
-        if mode == "general":
-            return 1
-        return 2
-
-    for bucket in (0, 1, 2):
-        for cand in candidates:
-            if (
-                cand.effective_owned == effective_owned
-                and mode_bucket(cand.team.mode) == bucket
-                and cand.team.key not in selected_keys
-                and cand.team.key not in forced_inactive_keys
-                and used_hoyo_ids.isdisjoint(cand.member_hoyo_ids)
-            ):
-                return cand
-    return None
+def _mode_bucket_phase1(mode: str) -> int:
+    if mode == "abyss":
+        return 0
+    if mode == "general":
+        return 1
+    return 2
 
 
-def _pick_phase2_team(
-    candidates: Sequence[_CandidateTeam],
-    *,
-    selected_keys: AbstractSet[str],
-    used_hoyo_ids: AbstractSet[int],
-    forced_inactive_keys: AbstractSet[str],
-) -> _CandidateTeam | None:
-    def mode_bucket(mode: str) -> int:
-        if mode in ("stygian", "theater"):
-            return 0
-        if mode == "general":
-            return 1
-        return 2
-
-    for bucket in (0, 1, 2):
-        for cand in candidates:
-            if (
-                cand.effective_owned == 4
-                and mode_bucket(cand.team.mode) == bucket
-                and cand.team.key not in selected_keys
-                and cand.team.key not in forced_inactive_keys
-                and used_hoyo_ids.isdisjoint(cand.member_hoyo_ids)
-            ):
-                return cand
-    return None
+def _mode_bucket_phase2(mode: str) -> int:
+    if mode in ("stygian", "theater"):
+        return 0
+    if mode == "general":
+        return 1
+    return 2
 
 
 def recommend(
@@ -984,10 +1046,13 @@ def recommend(
 
         intrinsic_art_by_id[char.hoyo_id] = _evaluate_artifacts(char, mc, in_team=mc is not None)
 
-    candidates: list[_CandidateTeam] = []
-    for team in meta.teams:
-        cand = _build_candidate_team(
-            team,
+    def _build_team(
+        team_obj: MetaTeam,
+        *,
+        excluded_ids: AbstractSet[int] = frozenset(),
+    ) -> _CandidateTeam | None:
+        return _build_candidate_team(
+            team_obj,
             ordered_roster,
             roster_by_id,
             meta_by_hoyo_id,
@@ -995,7 +1060,13 @@ def recommend(
             ambr_data,
             manual_overrides,
             intrinsic_art_by_id,
+            filtered_weapons_by_id,
+            excluded_hoyo_ids=excluded_ids,
         )
+
+    candidates: list[_CandidateTeam] = []
+    for team in meta.teams:
+        cand = _build_team(team)
         if cand is not None:
             candidates.append(cand)
 
@@ -1012,46 +1083,100 @@ def recommend(
             selected_keys.add(cand.team.key)
             used_hoyo_ids.update(cand.member_hoyo_ids)
 
-    while len(initial_selected) < ABYSS_TEAM_SLOTS:
-        picked = _pick_phase1_team(
-            candidates,
-            effective_owned=4,
-            selected_keys=selected_keys,
-            used_hoyo_ids=used_hoyo_ids,
-            forced_inactive_keys=forced_inactive_team_keys,
-        )
-        if picked is None:
-            break
-        initial_selected.append(picked)
-        selected_keys.add(picked.team.key)
-        used_hoyo_ids.update(picked.member_hoyo_ids)
+    # When picking both Abyss teams without forced pins, optimize the pair jointly
+    # while allowing dynamic substitute fallback on shared flex supports.
+    if len(initial_selected) == 0:
+        eligible_full = [
+            cand
+            for cand in candidates
+            if cand.effective_owned == 4
+            and not cand.missing_required
+            and cand.team.key not in forced_inactive_team_keys
+        ]
+        best_pair_key: tuple[int, int, float, str, str, str, str] | None = None
+        best_pair: tuple[_CandidateTeam, _CandidateTeam] | None = None
+        for cand_a in eligible_full:
+            excluded_a = frozenset(cand_a.member_hoyo_ids)
+            for cand_b_base in eligible_full:
+                if cand_b_base.team.key == cand_a.team.key:
+                    continue
+                cand_b = _build_team(cand_b_base.team, excluded_ids=excluded_a)
+                if (
+                    cand_b is None
+                    or cand_b.effective_owned != 4
+                    or cand_b.missing_required
+                    or not excluded_a.isdisjoint(cand_b.member_hoyo_ids)
+                ):
+                    continue
+                bucket_a = _mode_bucket_phase1(cand_a.team.mode)
+                bucket_b = _mode_bucket_phase1(cand_b.team.mode)
+                pair_key = (
+                    bucket_a + bucket_b,
+                    max(bucket_a, bucket_b),
+                    -round(cand_a.composite_score + cand_b.composite_score, 4),
+                    min(cand_a.team.key, cand_b.team.key),
+                    max(cand_a.team.key, cand_b.team.key),
+                    cand_a.team.key,
+                    cand_b.team.key,
+                )
+                if best_pair_key is None or pair_key < best_pair_key:
+                    best_pair_key = pair_key
+                    best_pair = (cand_a, cand_b)
+        if best_pair is not None:
+            ordered_pair = sorted(best_pair, key=_rank_key)
+            for picked in ordered_pair:
+                initial_selected.append(picked)
+                selected_keys.add(picked.team.key)
+                used_hoyo_ids.update(picked.member_hoyo_ids)
 
-    while len(initial_selected) < ABYSS_TEAM_SLOTS:
-        picked = _pick_phase1_team(
-            candidates,
-            effective_owned=3,
-            selected_keys=selected_keys,
-            used_hoyo_ids=used_hoyo_ids,
-            forced_inactive_keys=forced_inactive_team_keys,
-        )
-        if picked is None:
-            break
-        initial_selected.append(picked)
-        selected_keys.add(picked.team.key)
-        used_hoyo_ids.update(picked.member_hoyo_ids)
+    for target_owned in (4, 3):
+        while len(initial_selected) < ABYSS_TEAM_SLOTS:
+            rebuilt_pool: list[_CandidateTeam] = []
+            for base_cand in candidates:
+                if (
+                    base_cand.team.key in selected_keys
+                    or base_cand.team.key in forced_inactive_team_keys
+                ):
+                    continue
+                rebuilt = _build_team(base_cand.team, excluded_ids=used_hoyo_ids)
+                if (
+                    rebuilt is not None
+                    and rebuilt.effective_owned == target_owned
+                    and not rebuilt.missing_required
+                    and used_hoyo_ids.isdisjoint(rebuilt.member_hoyo_ids)
+                ):
+                    rebuilt_pool.append(rebuilt)
+            if not rebuilt_pool:
+                break
+            rebuilt_pool.sort(key=lambda c: (_mode_bucket_phase1(c.team.mode), _rank_key(c)))
+            picked = rebuilt_pool[0]
+            initial_selected.append(picked)
+            selected_keys.add(picked.team.key)
+            used_hoyo_ids.update(picked.member_hoyo_ids)
 
     final_selected = list(initial_selected)
     expanded_to_three = False
     plan_notes: list[str] = []
 
     if len(initial_selected) == ABYSS_TEAM_SLOTS and all(t.is_ready for t in initial_selected):
-        third = _pick_phase2_team(
-            candidates,
-            selected_keys=selected_keys,
-            used_hoyo_ids=used_hoyo_ids,
-            forced_inactive_keys=forced_inactive_team_keys,
-        )
-        if third is not None:
+        phase2_pool: list[_CandidateTeam] = []
+        for base_cand in candidates:
+            if (
+                base_cand.team.key in selected_keys
+                or base_cand.team.key in forced_inactive_team_keys
+            ):
+                continue
+            rebuilt = _build_team(base_cand.team, excluded_ids=used_hoyo_ids)
+            if (
+                rebuilt is not None
+                and rebuilt.effective_owned == 4
+                and not rebuilt.missing_required
+                and used_hoyo_ids.isdisjoint(rebuilt.member_hoyo_ids)
+            ):
+                phase2_pool.append(rebuilt)
+        if phase2_pool:
+            phase2_pool.sort(key=lambda c: (_mode_bucket_phase2(c.team.mode), _rank_key(c)))
+            third = phase2_pool[0]
             final_selected.append(third)
             selected_keys.add(third.team.key)
             used_hoyo_ids.update(third.member_hoyo_ids)
@@ -1060,6 +1185,9 @@ def recommend(
                 f"Expanded auto-pilot to 3rd team ({third.team.name}) "
                 "as both initial teams are Ready."
             )
+
+    final_by_key = {c.team.key: c for c in final_selected}
+    candidates = sorted((final_by_key.get(c.team.key, c) for c in candidates), key=_rank_key)
 
     if len(final_selected) < ABYSS_TEAM_SLOTS and candidates:
         plan_notes.append(
@@ -1101,7 +1229,8 @@ def recommend(
             eval_lv, eval_tal = _resolve_targets_with_override(
                 char, mc, preferred_slot_role.get(hid), manual_overrides.get(hid)
             )
-            guaranteed = _is_guaranteed_ready(char, eval_lv, eval_tal)
+            valid_w = filtered_weapons_by_id[hid][0] if mc is not None else ()
+            guaranteed = _is_guaranteed_ready(char, eval_lv, eval_tal, valid_w)
             if hid not in manual_overrides and not guaranteed:
                 active_priority[hid] = next_priority
                 next_priority += 1
@@ -1116,10 +1245,24 @@ def recommend(
         override = manual_overrides.get(hid)
         is_manual = override is not None
 
+        if mc is not None:
+            valid_w, filtered_w = filtered_weapons_by_id[hid]
+            weapon_target = " / ".join(w.name for w in valid_w[:2]) + " (Lv 90)" if valid_w else ""
+            recommended_set = _format_set_option(mc)
+            meta_role: str | None = mc.role
+            meta_tier: str | None = mc.tier
+        else:
+            valid_w = ()
+            filtered_w = ()
+            weapon_target = ""
+            recommended_set = ""
+            meta_role = None
+            meta_tier = None
+
         eval_lv, eval_tal = _resolve_targets_with_override(char, mc, slot_role, override)
         art = _evaluate_artifacts(char, mc, in_team=in_team)
-        weapon_ready = char.weapon.level >= TARGET_WEAPON_LEVEL
-        guaranteed = _is_guaranteed_ready(char, eval_lv, eval_tal)
+        weapon_ready = _is_weapon_ready(char, valid_w)
+        guaranteed = _is_guaranteed_ready(char, eval_lv, eval_tal, valid_w)
         artifacts_ready = art.is_ready
 
         if guaranteed and artifacts_ready:
@@ -1141,20 +1284,6 @@ def recommend(
         else:
             building = False
             priority = None
-
-        if mc is not None:
-            valid_w, filtered_w = filtered_weapons_by_id[hid]
-            weapon_target = " / ".join(w.name for w in valid_w[:2]) + " (Lv 90)" if valid_w else ""
-            recommended_set = _format_set_option(mc)
-            meta_role: str | None = mc.role
-            meta_tier: str | None = mc.tier
-        else:
-            valid_w = ()
-            filtered_w = ()
-            weapon_target = ""
-            recommended_set = ""
-            meta_role = None
-            meta_tier = None
 
         readiness_score = _compute_readiness_score(
             char,

@@ -115,3 +115,77 @@ def test_unreadable_cache_file_is_a_miss(tmp_path: Path) -> None:
     cache.put(request, (MaterialCost(202, "Mora", 1),))
     (next(tmp_path.iterdir())).write_text("{", encoding="utf-8")
     assert cache.get(request) is None
+
+
+def test_weapon_upgrade_populates_request_even_when_character_is_at_target() -> None:
+    plan = cost_request(
+        target(
+            level=90,
+            target_level=90,
+            target_talents=TalentTargets(),
+            weapon_name="Exaiphanes Blade",
+            weapon_id=11521,
+            weapon_rarity=5,
+            weapon_level_current=70,
+            weapon_level_target=90,
+        )
+    )
+    assert plan.warnings == ()
+    assert plan.notes == ()
+    assert plan.request.has_weapon
+    assert not plan.request.is_empty
+    assert (
+        plan.request.weapon_id,
+        plan.request.weapon_level_current,
+        plan.request.weapon_level_target,
+    ) == (11521, 70, 90)
+
+
+def test_placeholder_low_rarity_weapon_is_skipped_with_note() -> None:
+    plan = cost_request(
+        target(
+            weapon_name="Dull Blade",
+            weapon_id=11101,
+            weapon_rarity=1,
+            weapon_level_current=1,
+            weapon_level_target=90,
+        )
+    )
+    assert plan.warnings == ()
+    assert len(plan.notes) == 1
+    assert "Dull Blade (1★) is a placeholder" in plan.notes[0]
+    assert not plan.request.has_weapon
+    assert plan.request.weapon_id is None
+
+
+def test_weapon_target_below_current_warns_and_is_ignored() -> None:
+    plan = cost_request(
+        target(
+            weapon_name="Exaiphanes Blade",
+            weapon_id=11521,
+            weapon_rarity=5,
+            weapon_level_current=90,
+            weapon_level_target=80,
+        )
+    )
+    assert len(plan.warnings) == 1
+    assert "Target weapon level 80 is below 90" in plan.warnings[0]
+    assert plan.notes == ()
+    assert not plan.request.has_weapon
+    assert plan.request.weapon_id is None
+
+
+def test_weapon_already_at_target_leaves_weapon_fields_unset() -> None:
+    plan = cost_request(
+        target(
+            weapon_name="Exaiphanes Blade",
+            weapon_id=11521,
+            weapon_rarity=5,
+            weapon_level_current=90,
+            weapon_level_target=90,
+        )
+    )
+    assert plan.warnings == ()
+    assert plan.notes == ()
+    assert not plan.request.has_weapon
+    assert plan.request.weapon_id is None

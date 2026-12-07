@@ -11,6 +11,7 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime
+from typing import Any
 
 from gplanner.clock import Clock, weekday_short
 from gplanner.models import (
@@ -40,6 +41,7 @@ WEEKLY_BOSS_DISCOUNT_RESIN = 30  # First 3 weekly bosses per server week
 WEEKLY_BOSS_FULL_RESIN = 60  # 4th+ weekly boss (deferred on Monday)
 MAX_WEEKLY_DISCOUNTS = 3
 DEFAULT_ESTIMATED_DAILY_RESIN = 180
+FAIR_PASS1_CHAR_RESIN_CAP = 80  # 2 boss runs or 4 domain/ley-line runs (2 Condensed)
 
 NON_DOMAIN_ARTIFACT_SETS: frozenset[str] = frozenset({"gladiator's finale", "wanderer's troupe"})
 
@@ -113,6 +115,25 @@ class OverworldTask:
     material: FarmMaterial
     characters: tuple[FarmCharacter, ...]
     back_at: datetime | None  # aware UTC/local instant only while > clock.now_utc(now)
+
+
+@dataclass(frozen=True)
+class _ResinCandidate:
+    priority_key: tuple[int, int, str]
+    sub_tier_order: int
+    intra_tie_breaker: tuple[Any, ...]
+    tier: int
+    category: str
+    key: str
+    source: str
+    region: str | None
+    runs_needed: int
+    resin_per_run: int
+    condensed_eligible: bool
+    materials: tuple[str, ...]
+    short_by_total: int | None
+    chars: tuple[FarmCharacter, ...]
+    icon: str | None
 
 
 @dataclass(frozen=True)
@@ -462,7 +483,10 @@ def plan_resin_budget(
             else:
                 deferred_weekly_bosses.append(boss)
 
-    # Step 3: Priority Tier 2 — Day-Locked Guaranteed Upgrades Open Today
+    # Step 3 & Step 4: Unified Priority Tiers 2-3 (Day-Locked Domains, Bosses, Gems, Ley Lines)
+    unified_candidates: list[_ResinCandidate] = []
+
+    # Tier 2: Day-Locked Guaranteed Upgrades Open Today
     tier2_groups: dict[
         tuple[str, str, tuple[str, ...]],
         tuple[str, str, tuple[str, ...], list[FarmMaterial]],
@@ -492,20 +516,6 @@ def plan_resin_budget(
             tier2_groups[group_id] = (domain_name, mat.type, label_parts, [])
         tier2_groups[group_id][3].append(mat)
 
-    ranked_tier2: list[
-        tuple[
-            tuple[int, int, str],
-            int,
-            str,
-            tuple[str, ...],
-            str,
-            tuple[str, ...],
-            list[FarmMaterial],
-            tuple[FarmCharacter, ...],
-            int,
-            int,
-        ]
-    ] = []
     for (
         _,
         _,
@@ -524,6 +534,7 @@ def plan_resin_budget(
             runs_needed = max(1, math.ceil(weighted_sum / 10))
             step_key = f"{domain_name} — {label_parts[0]}" if label_parts else domain_name
             category = "talent_book"
+            sub_tier_order = 1
         else:
             ambr_resolved = False
             if ambr_data is not None and all(
@@ -549,62 +560,29 @@ def plan_resin_budget(
                 else f"{domain_name} — Weapon"
             )
             category = "weapon_material"
+            sub_tier_order = 0
 
-        ranked_tier2.append(
-            (
-                _best_char_priority_key(chars),
-                0 if mat_type == WEAPON_MATERIAL else 1,
-                domain_name,
-                family_sort_key,
-                category,
-                (step_key,),
-                sorted_mats,
-                chars,
-                sum_short,
-                runs_needed,
-            )
-        )
-
-    ranked_tier2.sort(key=lambda item: (item[0], item[1], item[2], item[3]))
-    for (
-        _,
-        _,
-        domain_name,
-        _,
-        category,
-        (step_key,),
-        sorted_mats,
-        chars,
-        sum_short,
-        runs_needed,
-    ) in ranked_tier2:
-        if remaining_resin < DOMAIN_RESIN:
-            break
-        runs = min(runs_needed, remaining_resin // DOMAIN_RESIN)
-        spent = runs * DOMAIN_RESIN
-        steps.append(
-            ResinStep(
+        unified_candidates.append(
+            _ResinCandidate(
+                priority_key=_best_char_priority_key(chars),
+                sub_tier_order=sub_tier_order,
+                intra_tie_breaker=(domain_name, family_sort_key),
                 tier=2,
                 category=category,
                 key=step_key,
                 source=domain_name,
                 region=_first_region(sorted_mats),
-                runs=runs,
+                runs_needed=runs_needed,
                 resin_per_run=DOMAIN_RESIN,
-                total_resin=spent,
-                condensed_runs=runs // 2,
-                single_runs=runs % 2,
                 condensed_eligible=True,
                 materials=_dedup_names(sorted_mats),
                 short_by_total=sum_short,
-                characters=tuple(c.name for c in chars),
+                chars=chars,
                 icon=_first_icon(sorted_mats),
             )
         )
-        remaining_resin -= spent
 
-    # Step 4: Priority Tier 3 — Anytime Guaranteed Upgrades
-    # 3a. Normal Bosses (Boss drop / Ascension gem, 40 resin/run)
+    # Tier 3a: Normal Bosses (Boss drop / Ascension gem, 40 resin/run)
     boss_groups: dict[str, tuple[str, list[FarmMaterial]]] = {}
     chars_with_boss_need: set[str] = set()
     any_boss_drop_short = False
@@ -621,48 +599,31 @@ def plan_resin_budget(
             boss_groups[boss_key] = (boss, [])
         boss_groups[boss_key][1].append(mat)
 
-    ranked_bosses: list[
-        tuple[tuple[int, int, str], int, str, list[FarmMaterial], tuple[FarmCharacter, ...], int]
-    ] = []
     for boss, mats in boss_groups.values():
         sorted_mats = sorted(mats, key=lambda m: (m.name, m.page_id))
         chars = _merge_characters(sorted_mats, users_by_material)
         sum_short = sum(m.short_by for m in sorted_mats if m.short_by is not None)
-        ranked_bosses.append(
-            (_best_char_priority_key(chars), -sum_short, boss, sorted_mats, chars, sum_short)
-        )
-    ranked_bosses.sort(key=lambda item: (item[0], item[1], item[2]))
-
-    for _, _, boss, sorted_mats, chars, sum_short in ranked_bosses:
-        if remaining_resin < WORLD_BOSS_RESIN:
-            break
         runs_needed = max(1, math.ceil(sum_short / 2.5))
-        runs = min(runs_needed, remaining_resin // WORLD_BOSS_RESIN)
-        spent = runs * WORLD_BOSS_RESIN
-        steps.append(
-            ResinStep(
+        unified_candidates.append(
+            _ResinCandidate(
+                priority_key=_best_char_priority_key(chars),
+                sub_tier_order=2,
+                intra_tie_breaker=(-sum_short, boss),
                 tier=3,
                 category="boss",
                 key=f"Boss — {boss}",
                 source=boss,
                 region=_first_region(sorted_mats),
-                runs=runs,
+                runs_needed=runs_needed,
                 resin_per_run=WORLD_BOSS_RESIN,
-                total_resin=spent,
-                condensed_runs=0,
-                single_runs=runs,
                 condensed_eligible=False,
                 materials=_dedup_names(sorted_mats),
                 short_by_total=sum_short,
-                characters=tuple(c.name for c in chars),
+                chars=chars,
                 icon=_first_icon(sorted_mats),
             )
         )
-        remaining_resin -= spent
 
-    ranked_gems: list[
-        tuple[tuple[int, int, str], int, str, FarmMaterial, tuple[FarmCharacter, ...]]
-    ] = []
     for mat in materials:
         if mat.type != _ASCENSION_GEM or not is_eligible_standard(mat):
             continue
@@ -673,91 +634,117 @@ def plan_resin_budget(
         elif any_boss_drop_short:
             continue
         assert mat.short_by is not None
-        ranked_gems.append(
-            (_best_char_priority_key(mat_users), -mat.short_by, mat.name, mat, mat_users)
-        )
-    ranked_gems.sort(key=lambda item: (item[0], item[1], item[2]))
-
-    for _, _, _, mat, mat_users in ranked_gems:
-        if remaining_resin < WORLD_BOSS_RESIN:
-            break
-        assert mat.short_by is not None
         source = mat.source.strip() or mat.name
         runs_needed = max(1, math.ceil(mat.short_by / 2))
-        runs = min(runs_needed, remaining_resin // WORLD_BOSS_RESIN)
-        spent = runs * WORLD_BOSS_RESIN
-        steps.append(
-            ResinStep(
+        unified_candidates.append(
+            _ResinCandidate(
+                priority_key=_best_char_priority_key(mat_users),
+                sub_tier_order=3,
+                intra_tie_breaker=(-mat.short_by, mat.name),
                 tier=3,
                 category="ascension_gem",
                 key=f"Gems — {source}",
                 source=source,
                 region=mat.region,
-                runs=runs,
+                runs_needed=runs_needed,
                 resin_per_run=WORLD_BOSS_RESIN,
-                total_resin=spent,
-                condensed_runs=0,
-                single_runs=runs,
                 condensed_eligible=False,
                 materials=(mat.name,),
                 short_by_total=mat.short_by,
-                characters=tuple(c.name for c in mat_users),
+                chars=mat_users,
                 icon=mat.icon or None,
             )
         )
-        remaining_resin -= spent
 
-    # 3b. Ley Lines (Character EXP, Mora, 20 resin/run, Condensed-eligible)
-    ranked_ley_lines: list[
-        tuple[tuple[int, int, str], int, str, FarmMaterial, tuple[FarmCharacter, ...]]
-    ] = []
+    # Tier 3b: Ley Lines (Character EXP, Mora, 20 resin/run, Condensed-eligible)
     for mat in materials:
         if mat.type not in {_CHARACTER_EXP, _MORA} or not is_eligible_standard(mat):
             continue
-        mat_users = users_by_material.get(mat.page_id, ())
-        ranked_ley_lines.append(
-            (
-                _best_char_priority_key(mat_users),
-                0 if mat.type == _CHARACTER_EXP else 1,
-                mat.name,
-                mat,
-                mat_users,
-            )
-        )
-    ranked_ley_lines.sort(key=lambda item: (item[0], item[1], item[2]))
-
-    for _, _, _, mat, mat_users in ranked_ley_lines:
-        if remaining_resin < DOMAIN_RESIN:
-            break
         assert mat.short_by is not None
+        mat_users = users_by_material.get(mat.page_id, ())
         if mat.type == _MORA:
             runs_needed = max(1, math.ceil(mat.short_by / 60_000))
+            sub_tier_order = 5
         else:
             exp_per_run = _EXP_PER_RUN.get(_norm(mat.name), 6)
             runs_needed = max(1, math.ceil(mat.short_by / exp_per_run))
-        runs = min(runs_needed, remaining_resin // DOMAIN_RESIN)
-        spent = runs * DOMAIN_RESIN
+            sub_tier_order = 4
         source = mat.source.strip() or mat.name
-        steps.append(
-            ResinStep(
+        unified_candidates.append(
+            _ResinCandidate(
+                priority_key=_best_char_priority_key(mat_users),
+                sub_tier_order=sub_tier_order,
+                intra_tie_breaker=(mat.name,),
                 tier=3,
                 category="ley_line",
                 key=f"Ley Line — {mat.name}",
                 source=source,
                 region=mat.region,
-                runs=runs,
+                runs_needed=runs_needed,
                 resin_per_run=DOMAIN_RESIN,
-                total_resin=spent,
-                condensed_runs=runs // 2,
-                single_runs=runs % 2,
                 condensed_eligible=True,
                 materials=(mat.name,),
                 short_by_total=mat.short_by,
-                characters=tuple(c.name for c in mat_users),
+                chars=mat_users,
                 icon=mat.icon or None,
             )
         )
-        remaining_resin -= spent
+
+    unified_candidates.sort(key=lambda c: (c.priority_key, c.sub_tier_order, c.intra_tie_breaker))
+    allocated_runs = [0] * len(unified_candidates)
+    pass1_spent_by_lead_char: dict[str | tuple[str, int], int] = {}
+
+    # Pass 1: Bounded fairness pass (cap per lead character at FAIR_PASS1_CHAR_RESIN_CAP)
+    for idx, cand in enumerate(unified_candidates):
+        if remaining_resin < DOMAIN_RESIN:
+            break
+        lead_key: str | tuple[str, int] = cand.chars[0].page_id if cand.chars else ("__anon__", idx)
+        spent_by_lead = pass1_spent_by_lead_char.get(lead_key, 0)
+        cap_runs = max(0, FAIR_PASS1_CHAR_RESIN_CAP - spent_by_lead) // cand.resin_per_run
+        runs = min(cand.runs_needed, remaining_resin // cand.resin_per_run, cap_runs)
+        if runs > 0:
+            allocated_runs[idx] = runs
+            spent = runs * cand.resin_per_run
+            pass1_spent_by_lead_char[lead_key] = spent_by_lead + spent
+            remaining_resin -= spent
+
+    # Pass 2: Top-up pass in exact priority order
+    for idx, cand in enumerate(unified_candidates):
+        if remaining_resin < DOMAIN_RESIN:
+            break
+        needed_left = cand.runs_needed - allocated_runs[idx]
+        if needed_left <= 0:
+            continue
+        add_runs = min(needed_left, remaining_resin // cand.resin_per_run)
+        if add_runs > 0:
+            allocated_runs[idx] += add_runs
+            remaining_resin -= add_runs * cand.resin_per_run
+
+    for cand, runs in zip(unified_candidates, allocated_runs, strict=True):
+        if runs <= 0:
+            continue
+        spent = runs * cand.resin_per_run
+        condensed_runs = runs // 2 if cand.condensed_eligible else 0
+        single_runs = runs % 2 if cand.condensed_eligible else runs
+        steps.append(
+            ResinStep(
+                tier=cand.tier,
+                category=cand.category,
+                key=cand.key,
+                source=cand.source,
+                region=cand.region,
+                runs=runs,
+                resin_per_run=cand.resin_per_run,
+                total_resin=spent,
+                condensed_runs=condensed_runs,
+                single_runs=single_runs,
+                condensed_eligible=cand.condensed_eligible,
+                materials=cand.materials,
+                short_by_total=cand.short_by_total,
+                characters=tuple(c.name for c in cand.chars),
+                icon=cand.icon,
+            )
+        )
 
     # Step 5: Priority Tier 4 — Artifact Domains (Remaining Resin, 20 resin/run)
     if remaining_resin >= DOMAIN_RESIN:
@@ -809,17 +796,15 @@ def plan_resin_budget(
             remaining_sets = _parse_recommended_sets(char.recommended_set)
             if not remaining_sets:
                 continue
-            matched_domains: list[tuple[ArtifactDomain, str]] = []
             for set_name in remaining_sets:
                 dom = _find_artifact_domain(artifact_domains, set_name)
                 if dom is not None:
-                    matched_domains.append((dom, set_name))
-            if matched_domains:
-                for dom, set_name in matched_domains:
                     _register_art_domain(dom.domain, dom.region, dom, char, set_name)
-            else:
-                first_set = remaining_sets[0]
-                _register_art_domain(f"{first_set} Domain", None, None, char, first_set)
+                else:
+                    plan_notes.append(
+                        f"Unmapped artifact set '{set_name}' for {char.name} "
+                        "(add to data/artifact_domains.yaml); skipped in domain budgeting."
+                    )
 
         if art_candidates:
             ranked_art: list[

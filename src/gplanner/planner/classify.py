@@ -342,15 +342,18 @@ def _classify_base(
                     else WEAPON_MATERIAL
                 )
             )
+            raw_days = (
+                ambr_domain.days
+                if (ambr_domain is not None and ambr_domain.days)
+                else batch.drop_days
+            )
             return Material(
                 item_id=cost.item_id,
                 name=cost.name,
                 type=kind,
                 source=batch.domain_name or (ambr_domain.name if ambr_domain else ""),
                 region=ambr_domain.region if ambr_domain else None,
-                farm_days=_with_sunday(
-                    batch.drop_days or (ambr_domain.days if ambr_domain else ())
-                ),
+                farm_days=_with_sunday(raw_days),
                 resin_cost=DOMAIN_RESIN,
             )
         if batch.material_source == "MT_WEEKLY_DUNGEON":
@@ -363,7 +366,12 @@ def _classify_base(
                 resin_cost=60,
             )
         if batch.material_source == "MT_MONSTER":
-            is_boss = bool(batch.monster_icon)
+            if 112_000 <= cost.item_id < 113_000:
+                is_boss = False
+            elif 113_000 <= cost.item_id < 114_000:
+                is_boss = True
+            else:
+                is_boss = bool(batch.monster_icon)
             return Material(
                 item_id=cost.item_id,
                 name=cost.name,

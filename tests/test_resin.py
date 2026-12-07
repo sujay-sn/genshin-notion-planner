@@ -26,6 +26,7 @@ from gplanner.models import (
 from gplanner.planner.classify import ArtifactDomainMap, load_artifact_domains
 from gplanner.planner.resin import (
     DEFAULT_ESTIMATED_DAILY_RESIN,
+    FAIR_PASS1_CHAR_RESIN_CAP,
     NON_DOMAIN_ARTIFACT_SETS,
     RESIN_REGEN_SECONDS,
     compute_resin_budget,
@@ -792,7 +793,7 @@ def test_tier4_unmapped_set_fallback_and_no_active_teams_fallback(clock: Clock) 
             recommended_set="2pc Future Moon Set / 2pc Wanderer's Troupe",
         ),
     )
-    # Empty artifact_domains & no active teams -> considers all chars, groups unmapped set
+    # Empty artifact_domains & no active teams -> no fake domain synthesized; warns in plan_notes
     plan = plan_resin_budget(
         clock,
         THU_20H_BEFORE_RESET,
@@ -803,12 +804,16 @@ def test_tier4_unmapped_set_fallback_and_no_active_teams_fallback(clock: Clock) 
         teams=(),
         artifact_domains=ArtifactDomainMap(()),
     )
-    assert len(plan.steps) == 1
-    step = plan.steps[0]
-    assert step.key == "Artifact — Future Moon Set Domain"
-    assert step.region is None
-    assert step.runs == 5
-    assert step.characters == ("NodKraiA", "NodKraiB")
+    assert plan.steps == ()
+    assert plan.allocated_resin == 0
+    assert (
+        "Unmapped artifact set 'Future Moon Set' for NodKraiA "
+        "(add to data/artifact_domains.yaml); skipped in domain budgeting."
+    ) in plan.notes
+    assert (
+        "Unmapped artifact set 'Future Moon Set' for NodKraiB "
+        "(add to data/artifact_domains.yaml); skipped in domain budgeting."
+    ) in plan.notes
 
     # Mapping[str, ArtifactDomain] input works too
     mapping = {
@@ -825,6 +830,34 @@ def test_tier4_unmapped_set_fallback_and_no_active_teams_fallback(clock: Clock) 
     )
     assert plan_mapped.steps[0].key == "Artifact — Lunar Sanctum"
     assert plan_mapped.steps[0].region == "Nod-Krai"
+    assert not any("Unmapped artifact set" in n for n in plan_mapped.notes)
+
+    # Mixed 2pc Mapped + 2pc Unmapped: schedules Mapped domain and warns for Unmapped set
+    mixed_chars = (
+        FarmCharacter(
+            "c3",
+            "MixedUser",
+            priority=1,
+            building=False,
+            build_status="Needs Artifacts",
+            recommended_set="2pc Future Moon Set / 2pc Unknown Mystery Set",
+        ),
+    )
+    plan_mixed = plan_resin_budget(
+        clock,
+        THU_20H_BEFORE_RESET,
+        notes=_notes(current_resin=80, max_resin=200, resin_full_in_seconds=0),
+        materials=(),
+        characters=mixed_chars,
+        needs=(),
+        artifact_domains=mapping,
+    )
+    assert [s.key for s in plan_mixed.steps] == ["Artifact — Lunar Sanctum"]
+    assert plan_mixed.steps[0].materials == ("Future Moon Set",)
+    assert (
+        "Unmapped artifact set 'Unknown Mystery Set' for MixedUser "
+        "(add to data/artifact_domains.yaml); skipped in domain budgeting."
+    ) in plan_mixed.notes
 
 
 def test_tier4_active_team_with_no_needing_members_does_not_leak_to_benched(clock: Clock) -> None:
@@ -1168,3 +1201,200 @@ def test_step_keys_sanitize_colons_and_avoid_static_daily_todo_keys(clock: Clock
     assert "Weekly boss — Lord of Arcane - Wisdom" in step_keys
     assert "Domain - Mastery — A - B" in step_keys
     assert "Boss — Hypostasis - Dendro" in step_keys
+
+
+def test_d19_fair_two_pass_allocator_prevents_starvation_and_respects_priority(
+    clock: Clock,
+) -> None:
+    assert FAIR_PASS1_CHAR_RESIN_CAP == 80
+
+    # Case 1: Prio 1 needs 5 boss runs (200 resin), Prio 2 needs 2 boss runs (80 resin).
+    # With 200 resin: Pass 1 caps Prio 1 at 80 resin (2 runs), gives Prio 2 80 resin (2 runs),
+    # Pass 2 tops up Prio 1 with remaining 40 resin (1 run -> 3 runs total).
+    chars = (
+        FarmCharacter("c1", "Carry", priority=1, building=True),
+        FarmCharacter("c2", "SubDps", priority=2, building=True),
+    )
+    mats = (
+        FarmMaterial(
+            "b1",
+            "Carry Boss Drop",
+            "Boss drop",
+            source="Alpha Boss",
+            farm_days=EVERY_DAY,
+            short_by=12,  # ceil(12/2.5) = 5 runs
+        ),
+        FarmMaterial(
+            "b2",
+            "Sub Boss Drop",
+            "Boss drop",
+            source="Beta Boss",
+            farm_days=EVERY_DAY,
+            short_by=5,  # ceil(5/2.5) = 2 runs
+        ),
+    )
+    needs = (FarmNeed("c1", "b1", 12), FarmNeed("c2", "b2", 5))
+    plan = plan_resin_budget(
+        clock,
+        THU_20H_BEFORE_RESET,
+        notes=_notes(current_resin=200, max_resin=200, resin_full_in_seconds=0),
+        materials=mats,
+        characters=chars,
+        needs=needs,
+    )
+    assert [(s.key, s.runs, s.total_resin) for s in plan.steps] == [
+        ("Boss — Alpha Boss", 3, 120),
+        ("Boss — Beta Boss", 2, 80),
+    ]
+    assert plan.allocated_resin == 200
+
+    # Case 2: Prio 1 boss precedes Prio 5 day-locked talent book!
+    # Also test intra-char cap across multiple categories:
+    # Prio 1 has talent_book (40 resin) + boss (3 runs = 120 resin);
+    # Prio 5 has talent_book (40 resin).
+    # With 180 resin:
+    # Pass 1: Prio 1 talent_book (40) + Prio 1 boss (1 run = 40, hits 80 cap) + Prio 5 book (40).
+    # Pass 2 (60 left): Prio 1 boss gets 1 run (40), leaving 20 resin unallocated (boss needs 40).
+    chars_cross = (
+        FarmCharacter("c1", "Carry", priority=1, building=True),
+        FarmCharacter("c5", "Fifth", priority=5, building=True),
+    )
+    mats_cross = (
+        FarmMaterial(
+            "tb5",
+            "Philosophies of Freedom",
+            "Talent book",
+            source="Forsaken Rift",
+            farm_days=("Mon", "Thu", "Sun"),
+            short_by=2,  # 2*9=18 -> 2 runs (40 resin)
+        ),
+        FarmMaterial(
+            "tb1",
+            "Teachings of Resistance",
+            "Talent book",
+            source="Forsaken Rift",
+            farm_days=("Tue", "Fri", "Sun"),
+            short_by=15,  # 2 runs (40 resin)
+        ),
+        FarmMaterial(
+            "b1",
+            "Carry Boss Drop",
+            "Boss drop",
+            source="Alpha Boss",
+            farm_days=EVERY_DAY,
+            short_by=7,  # ceil(7/2.5)=3 runs (120 resin)
+        ),
+    )
+    needs_cross = (
+        FarmNeed("c5", "tb5", 2),
+        FarmNeed("c1", "tb1", 15),
+        FarmNeed("c1", "b1", 7),
+    )
+    plan_cross = plan_resin_budget(
+        clock,
+        SUN_MORNING,
+        notes=_notes(current_resin=180, max_resin=200, resin_full_in_seconds=0),
+        materials=mats_cross,
+        characters=chars_cross,
+        needs=needs_cross,
+    )
+    assert [(s.key, s.tier, s.runs) for s in plan_cross.steps] == [
+        ("Forsaken Rift — Resistance", 2, 2),
+        ("Boss — Alpha Boss", 3, 2),
+        ("Forsaken Rift — Freedom", 2, 2),
+    ]
+    assert plan_cross.allocated_resin == 160
+    assert plan_cross.unallocated_resin == 20
+
+
+def test_d19_zero_resin_and_20_resin_leftover_uses_domain_over_boss(clock: Clock) -> None:
+    chars = (
+        FarmCharacter("c1", "Carry", priority=1, building=True),
+        FarmCharacter("c2", "SubDps", priority=2, building=True),
+    )
+    mats = (
+        FarmMaterial(
+            "b1",
+            "Boss Drop",
+            "Boss drop",
+            source="Alpha Boss",
+            farm_days=EVERY_DAY,
+            short_by=8,  # 4 runs (160 resin)
+        ),
+        FarmMaterial(
+            "mora",
+            "Mora",
+            "Mora",
+            source="Blossom of Wealth",
+            farm_days=EVERY_DAY,
+            short_by=120_000,  # 2 runs (40 resin)
+        ),
+    )
+    needs = (FarmNeed("c1", "b1", 8), FarmNeed("c2", "mora", 120_000))
+
+    # Zero resin -> no steps allocated
+    plan_zero = plan_resin_budget(
+        clock,
+        THU_20H_BEFORE_RESET,
+        notes=_notes(current_resin=0, max_resin=200, resin_full_in_seconds=0),
+        materials=mats,
+        characters=chars,
+        needs=needs,
+    )
+    assert plan_zero.steps == ()
+    assert plan_zero.allocated_resin == 0
+    assert plan_zero.unallocated_resin == 0
+
+    # 100 resin -> Pass 1: boss 2 runs (80), ley line 1 run (20); Pass 2: 0 left -> 100 allocated!
+    plan_100 = plan_resin_budget(
+        clock,
+        THU_20H_BEFORE_RESET,
+        notes=_notes(current_resin=100, max_resin=200, resin_full_in_seconds=0),
+        materials=mats,
+        characters=chars,
+        needs=needs,
+    )
+    assert [(s.key, s.runs, s.total_resin) for s in plan_100.steps] == [
+        ("Boss — Alpha Boss", 2, 80),
+        ("Ley Line — Mora", 1, 20),
+    ]
+    assert plan_100.allocated_resin == 100
+    assert plan_100.unallocated_resin == 0
+
+    # 140 resin -> Pass 1: boss 2 (80), ley line 2 (40); 20 left -> Pass 2 skips 40-resin boss
+    # Wait: here Pass 1 already satisfied Mora (2 runs), leaving 20 unallocated since boss needs 40.
+    # If c2 also has a 20-resin talent book, Pass 2 spends that leftover 20 resin on it!
+    mats_with_book = (
+        *mats,
+        FarmMaterial(
+            "tb2",
+            "Teachings of Freedom",
+            "Talent book",
+            source="Forsaken Rift",
+            farm_days=("Mon", "Thu", "Sun"),
+            short_by=20,  # 2 runs (40 resin)
+        ),
+    )
+    needs_with_book = (*needs, FarmNeed("c2", "tb2", 20))
+    # 140 resin:
+    # Pass 1: c1 boss (2 runs = 80), c2 book (2 runs = 40), c2 mora (1 run = 20, hits c2 80 cap?
+    # Wait: c2 spent 40 + 20 = 60 <= 80, total spent = 80 + 40 + 20 = 140 -> 0 left).
+    # With 180 resin:
+    # Pass 1: c1 boss (2 = 80), c2 book (2 = 40), c2 mora (2 = 40) -> 160 spent, 20 left.
+    # Pass 2: 20 left < 40 -> boss skipped, all c2 needs already full -> 20 unallocated.
+    # With 140 resin and c2 book needing 4 runs (80):
+    # Pass 1: c1 boss (2 = 80), c2 book (2 = 40 -> remaining 20), c2 mora (1 = 20) -> 140 spent.
+    plan_140 = plan_resin_budget(
+        clock,
+        THU_20H_BEFORE_RESET,
+        notes=_notes(current_resin=140, max_resin=200, resin_full_in_seconds=0),
+        materials=mats_with_book,
+        characters=chars,
+        needs=needs_with_book,
+    )
+    assert plan_140.allocated_resin == 140
+    assert [(s.key, s.runs) for s in plan_140.steps] == [
+        ("Boss — Alpha Boss", 2),
+        ("Forsaken Rift — Freedom", 2),
+        ("Ley Line — Mora", 1),
+    ]

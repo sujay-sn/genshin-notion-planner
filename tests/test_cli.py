@@ -27,6 +27,7 @@ from gplanner.models import (
     Talents,
     WeaponSnapshot,
 )
+from gplanner.notion.client import NotionError, NotionSchemaError
 from gplanner.notion.props import external_url
 from gplanner.notion.repo import plan_roster
 from gplanner.web import IngestResult, WebIngestError
@@ -92,6 +93,7 @@ def test_format_roster_orders_and_marks_ambiguous_ascension() -> None:
 # sync-roster
 
 
+ROOT = Path(__file__).parent.parent
 AMBR_FIXTURES = Path(__file__).parent / "fixtures" / "ambr"
 
 
@@ -136,6 +138,7 @@ def workspace(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, Any]
     }
 
     real_load = Settings.load
+    monkeypatch.setenv("GPLANNER_HOME", str(tmp_path))
     monkeypatch.setattr(cli.Settings, "load", classmethod(lambda cls: real_load(dict(env))))
     monkeypatch.setattr(cli, "make_client", lambda settings: fake)
     monkeypatch.setattr(cli, "save_env_values", lambda values: env.update(values))
@@ -144,6 +147,7 @@ def workspace(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, Any]
     monkeypatch.setattr(cli, "default_snapshot_file", lambda: snapshot_file)
     FakeAmbrApi.calls = []
     FakeAmbrApi.fail = False
+    monkeypatch.setattr(cli.classify, "default_data_dir", lambda: ROOT / "data")
     monkeypatch.setattr(cli.ambr_client, "default_cache_dir", lambda: tmp_path / "ambr")
     monkeypatch.setattr(cli.meta_client, "default_cache_dir", lambda: tmp_path / "meta")
     monkeypatch.setattr(
@@ -262,7 +266,6 @@ def test_init_notion_dry_run_writes_nothing(
 
 # sync-needs and refresh-map
 
-ROOT = Path(__file__).parent.parent
 MAP_FIXTURES = Path(__file__).parent / "fixtures" / "map"
 
 
@@ -324,7 +327,6 @@ def needs_workspace(
     FakeMapApi.fail = False
     FakeAmbrApi.calls = []
     FakeAmbrApi.fail = False
-    monkeypatch.setattr(cli.classify, "default_data_dir", lambda: ROOT / "data")
     monkeypatch.setattr(cli.hoyomap, "default_cache_dir", lambda: tmp_path / "map")
     monkeypatch.setattr(cli.ambr_client, "default_cache_dir", lambda: tmp_path / "ambr")
     monkeypatch.setattr(cli.cost_cache, "default_cache_dir", lambda: tmp_path / "calculator")
@@ -1240,7 +1242,7 @@ def test_recommend_dry_run_then_apply_and_idempotent_repeat(
     assert "Active teams: Nahida Double Hydro Hyperbloom." in out
     assert "Characters (auto-pilot): 4 to update, 0 unchanged." in out
     assert "Dry run: nothing was written to Notion." in out
-    assert err == ""
+    assert err and all("not found in AmbrData." in line for line in err.splitlines())
     assert len(fake.writes()) == writes_before
     assert not cli.meta_client.default_cache_dir().exists()
 
@@ -1248,7 +1250,7 @@ def test_recommend_dry_run_then_apply_and_idempotent_repeat(
     out, err = capsys.readouterr()
     assert "Teams: 1 created, 0 updated, 0 unchanged." in out
     assert "Characters (auto-pilot): 4 updated, 0 unchanged." in out
-    assert err == ""
+    assert err and all("not found in AmbrData." in line for line in err.splitlines())
 
     team_pages = [
         p
@@ -1685,3 +1687,344 @@ def test_push_web_command_handles_validation_dry_run_push_and_errors(
     del workspace["env"]["WEB_INGEST_TOKEN"]
     assert cli.main(["push-web", "--file", "nested/snap.json", "--dry-run"]) == cli.EXIT_FAILED
     assert "error: WEB_INGEST_TOKEN is not set." in capsys.readouterr().err
+
+
+# W2d tests: sync-meta --strict, D-06 fallback, D-08 build cards,
+# D-10 weapon costing, D-22 ambr warnings
+
+
+def _write_local_meta(
+    root: Path,
+    payload: dict[str, Any] | str,
+) -> Path:
+    dest = root / "meta-n8n" / "output" / "meta.json"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if isinstance(payload, str):
+        dest.write_text(payload, encoding="utf-8")
+    else:
+        dest.write_text(json.dumps(payload), encoding="utf-8")
+    return dest
+
+
+def _block_texts(blocks: list[dict[str, Any]]) -> list[str]:
+    texts = []
+    for block in blocks:
+        body = block[block["type"]]
+        texts.append(
+            "".join(
+                part.get("plain_text") or part.get("text", {}).get("content", "")
+                for part in body.get("rich_text", ())
+            )
+        )
+    return texts
+
+
+def test_sync_meta_strict_checks_cache_dry_run_and_semantic_errors(
+    meta_workspace: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(cli, "AmbrApi", FakeAmbrApi)
+    FakeAmbrApi.calls = []
+    FakeAmbrApi.fail = False
+
+    # 1. Default sync-meta without --strict keeps err == "" on meta_valid.json.
+    assert cli.main(["sync-meta", "--dry-run", "--file", str(META_FIXTURE)]) == cli.EXIT_OK
+    _, err = capsys.readouterr()
+    assert err == ""
+    assert FakeAmbrApi.calls == []
+
+    # 2. --dry-run --strict without Ambr cache emits warning and does NOT call AmbrApi.
+    #    Use a single-team meta whose slots all exist in characters[].
+    clean_meta = json.loads(META_FIXTURE.read_text(encoding="utf-8"))
+    clean_meta["teams"] = [clean_meta["teams"][0]]
+    clean_file = tmp_path / "clean_meta.json"
+    clean_file.write_text(json.dumps(clean_meta), encoding="utf-8")
+    assert (
+        cli.main(["sync-meta", "--dry-run", "--strict", "--file", str(clean_file)]) == cli.EXIT_OK
+    )
+    _, err = capsys.readouterr()
+    assert "no cached Project Amber data available for --dry-run --strict" in err
+    assert FakeAmbrApi.calls == []
+
+    # 3. --dry-run --strict catches meta-only semantic issues even without Ambr cache.
+    bad_meta = json.loads(META_FIXTURE.read_text(encoding="utf-8"))
+    bad_meta["teams"][0]["slots"][3]["character"] = "Unknown Member"
+    bad_file = tmp_path / "bad_semantic.json"
+    bad_file.write_text(json.dumps(bad_meta), encoding="utf-8")
+    assert (
+        cli.main(["sync-meta", "--dry-run", "--strict", "--file", str(bad_file)]) == cli.EXIT_FAILED
+    )
+    _, err = capsys.readouterr()
+    assert "Unknown Member" in err
+    assert FakeAmbrApi.calls == []
+
+    # 4. Non-dry-run --strict fetches AmbrData when no cache exists and checks against it.
+    assert cli.main(["sync-meta", "--strict", "--file", str(META_FIXTURE)]) == cli.EXIT_FAILED
+    _, err = capsys.readouterr()
+    assert FakeAmbrApi.calls == [
+        "version",
+        "avatar",
+        "weapon",
+        "reliquary",
+        "daily_dungeon",
+        "namecard",
+    ]
+    assert "not in AmbrData" in err
+
+    # 5. Subsequent --strict uses cached AmbrData without calling AmbrApi again.
+    FakeAmbrApi.calls = []
+    valid_against_fixture_ambr = json.loads(META_FIXTURE.read_text(encoding="utf-8"))
+    valid_against_fixture_ambr["characters"] = [
+        {
+            "name": "Nahida",
+            "hoyo_id": 10000073,
+            "tier": "S+",
+            "role": "Sub-DPS",
+            "key_constellations": [2],
+            "stop_points": {
+                "target_level": 90,
+                "talent_priority": ["skill", "burst", "normal"],
+                "talent_targets": {"normal": 1, "skill": 9, "burst": 9},
+                "er_target": 140,
+                "substat_targets": ["EM", "CRIT Rate"],
+            },
+            "recommended_sets": [{"pieces": [{"set_name": "Deepwood Memories", "count": 4}]}],
+            "main_stats": {"sands": ["EM"], "goblet": ["Dendro DMG"], "circlet": ["CRIT Rate"]},
+            "ranked_weapons": [{"name": "A Thousand Floating Dreams", "rarity": 5, "rank": 1}],
+        },
+        {
+            "name": "Xingqiu",
+            "hoyo_id": 10000025,
+            "tier": "S",
+            "role": "Sub-DPS",
+            "key_constellations": [6],
+            "stop_points": {
+                "target_level": 80,
+                "talent_priority": ["burst", "skill", "normal"],
+                "talent_targets": {"normal": 1, "skill": 8, "burst": 9},
+                "er_target": 180,
+                "substat_targets": ["ER", "CRIT Rate"],
+            },
+            "recommended_sets": [{"pieces": [{"set_name": "Emblem of Severed Fate", "count": 4}]}],
+            "main_stats": {"sands": ["ER"], "goblet": ["Hydro DMG"], "circlet": ["CRIT Rate"]},
+            "ranked_weapons": [{"name": "Dull Blade", "rarity": 3, "rank": 1}],
+        },
+        {
+            "name": "Traveler",
+            "hoyo_id": 10000005,
+            "tier": "A",
+            "role": "Support",
+            "key_constellations": [],
+            "stop_points": {
+                "target_level": 80,
+                "talent_priority": ["burst", "skill", "normal"],
+                "talent_targets": {"normal": 1, "skill": 8, "burst": 8},
+                "er_target": 180,
+                "substat_targets": ["ER"],
+            },
+            "recommended_sets": [{"pieces": [{"set_name": "Deepwood Memories", "count": 4}]}],
+            "main_stats": {"sands": ["ER"], "goblet": ["Dendro DMG"], "circlet": ["CRIT Rate"]},
+            "ranked_weapons": [{"name": "Dull Blade", "rarity": 3, "rank": 1}],
+        },
+    ]
+    # Use rarity 1? schema requires 3,4,5; Dull Blade in fixture is rarity 1, so check mismatch!
+    valid_file = tmp_path / "ambr_mismatch.json"
+    valid_file.write_text(json.dumps(valid_against_fixture_ambr), encoding="utf-8")
+    assert cli.main(["sync-meta", "--strict", "--file", str(valid_file)]) == cli.EXIT_FAILED
+    _, err = capsys.readouterr()
+    assert FakeAmbrApi.calls == []
+    assert "Dull Blade" in err
+    assert "expected 1* in AmbrData" in err
+
+
+def test_d06_default_local_meta_fallback_without_env_config(
+    run_workspace: dict[str, Any],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert "META_FILE" not in run_workspace["env"]
+    assert "META_URL" not in run_workspace["env"]
+    _write_local_meta(tmp_path, json.loads(META_FIXTURE.read_text(encoding="utf-8")))
+
+    # sync-meta --dry-run picks up meta-n8n/output/meta.json automatically with no warnings.
+    capsys.readouterr()
+    assert cli.main(["sync-meta", "--dry-run"]) == cli.EXIT_OK
+    out, err = capsys.readouterr()
+    assert "Meta: version 5.3-2026w49 (game 5.3, file)." in out
+    assert err == ""
+
+    # run --no-log loads local default meta instead of printing "Skipped: no meta data configured."
+    run_workspace["run"]["roster"] = _recommend_roster()
+    assert cli.main(["run", "--no-log"]) == cli.EXIT_OK
+    out, _ = capsys.readouterr()
+    assert "Skipped: no meta data configured." not in out
+    assert "Active teams: Nahida Double Hydro Hyperbloom." in out
+
+    # Corrupt local meta-n8n/output/meta.json without cache is reported as Failed (not Skipped).
+    import shutil
+
+    shutil.rmtree(cli.meta_client.default_cache_dir(), ignore_errors=True)
+    _write_local_meta(tmp_path, "{broken-json")
+    assert cli.main(["run", "--no-log"]) == cli.EXIT_FAILED
+    out, _ = capsys.readouterr()
+    assert "Skipped: no meta data configured." not in out
+    assert "-- recommend\nFailed:" in out
+
+
+def test_d08_run_writes_full_build_cards_after_recommend_and_handles_errors(
+    run_workspace: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    fake: FakeNotion = run_workspace["fake"]
+    fake.set_property(run_workspace["character_page"], "Building", {"checkbox": False})
+    run_workspace["run"]["roster"] = _recommend_roster()
+    run_workspace["env"]["META_FILE"] = str(META_FIXTURE)
+    capsys.readouterr()
+
+    # 1. Single run creates characters, marks active team Building in recommend,
+    #    then writes full 5-section Build Cards in the same run.
+    assert cli.main(["run", "--no-log"]) == cli.EXIT_OK
+    out, _ = capsys.readouterr()
+    assert "Build cards: 4 updated, 0 unchanged." in out
+
+    nahida_page = next(
+        p
+        for p in fake.pages_by_id.values()
+        if p["data_source_id"] == run_workspace["env"]["NOTION_DS_CHARACTERS"]
+        and _page_prop(p, "HoYo ID") == 10000073
+    )
+    blocks = fake.visible_blocks(nahida_page["id"])
+    texts = _block_texts(blocks)
+    assert any(t.startswith("Recommended Weapon — ") for t in texts)
+    assert any(t.startswith("Priority: ") for t in texts)
+    assert any(t.startswith("Target Build — ") for t in texts)
+    assert any(t.startswith("Build Check — ") for t in texts)
+    assert any(t.startswith("Farm Domain — ") for t in texts)
+    assert blocks[-1]["type"] == "divider"
+
+    # 2. Non-schema NotionError in _sync_build_cards fails cards only and continues.
+    async def fail_cards_non_schema(*args: Any, **kwargs: Any) -> Any:
+        raise NotionError("Write Nahida build card: HTTP 500")
+
+    monkeypatch.setattr(cli, "_sync_build_cards", fail_cards_non_schema)
+    assert cli.main(["run", "--no-log"]) == cli.EXIT_FAILED
+    out, _ = capsys.readouterr()
+    assert "Build cards failed: Write Nahida build card: HTTP 500" in out
+    assert "-- sync-needs" in out
+    assert "Daily page Thu 26 Nov updated:" in out
+    snap = json.loads(run_workspace["snapshot_file"].read_text(encoding="utf-8"))
+    assert "Build cards not synced: Write Nahida build card: HTTP 500" in snap["warnings"]
+
+    # 3. NotionSchemaError in _sync_build_cards propagates and stops before daily.
+    async def fail_cards_schema(*args: Any, **kwargs: Any) -> Any:
+        raise NotionSchemaError("Characters: property 'Target level' missing")
+
+    monkeypatch.setattr(cli, "_sync_build_cards", fail_cards_schema)
+    writes_before = len(fake.writes())
+    assert cli.main(["run", "--no-log"]) == cli.EXIT_FAILED
+    out, err = capsys.readouterr()
+    assert "== run failed: the daily page was not written." in out
+    assert "Target level" in err
+    assert len(fake.writes()) == writes_before
+
+
+def test_d08_standalone_sync_roster_writes_full_cards_when_meta_present(
+    workspace: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    workspace["roster"] = _recommend_roster()
+    workspace["env"]["META_FILE"] = str(META_FIXTURE)
+    assert cli.main(["init-notion"]) == cli.EXIT_OK
+    assert cli.main(["sync-roster"]) == cli.EXIT_OK
+    fake: FakeNotion = workspace["fake"]
+    nahida_page = next(
+        p
+        for p in fake.pages_by_id.values()
+        if p["data_source_id"] == workspace["env"]["NOTION_DS_CHARACTERS"]
+        and _page_prop(p, "HoYo ID") == 10000073
+    )
+    fake.set_property(nahida_page["id"], "Building", {"checkbox": True})
+    fake.set_property(nahida_page["id"], "Target level", {"number": 90})
+    capsys.readouterr()
+
+    assert cli.main(["sync-roster"]) == cli.EXIT_OK
+    out = capsys.readouterr().out
+    assert "Build cards: 1 updated, 0 unchanged." in out
+    texts = _block_texts(fake.visible_blocks(nahida_page["id"]))
+    assert any(t.startswith("Recommended Weapon — ") for t in texts)
+    assert any(t.startswith("Farm Domain — ") for t in texts)
+
+
+def test_d10_sync_needs_and_run_weapon_resolution_and_placeholder_notes(
+    run_workspace: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake: FakeNotion = run_workspace["fake"]
+    calc: FakeCalculator = run_workspace["calculator"]
+
+    # 1. Standalone sync-needs resolves weapon ID from AmbrData + Notion "Weapon" text
+    #    (Dull Blade Lv1 R1 -> 1* placeholder note surfaced via _costs / _resolve_costs).
+    fake.set_property(
+        run_workspace["character_page"],
+        "Weapon",
+        {"rich_text": [{"text": {"content": "Dull Blade Lv1 R1"}}]},
+    )
+    capsys.readouterr()
+    assert cli.main(["sync-needs", "--dry-run"]) == cli.EXIT_OK
+    out = capsys.readouterr().out
+    assert "is a placeholder; equip a 3★–5★ weapon" in out
+    assert calc.requests[-1].weapon_id is None
+
+    # 2. Standalone sync-needs with a 5* Ambr weapon Lv 1 includes weapon upgrade in CostRequest.
+    fake.set_property(
+        run_workspace["character_page"],
+        "Weapon",
+        {"rich_text": [{"text": {"content": "A Thousand Floating Dreams Lv1 R1"}}]},
+    )
+    assert cli.main(["sync-needs", "--dry-run"]) == cli.EXIT_OK
+    req = calc.requests[-1]
+    assert req.weapon_id == 14511
+    assert req.weapon_level_current == 1
+    assert req.weapon_level_target == 90
+
+    # 3. _run() forwards roster_characters into _sync_needs even with non-Ambr weapon snapshot.
+    run_workspace["run"]["roster"] = RosterResult(
+        (
+            snapshot(
+                level=70,
+                ascension=4,
+                weapon=WeaponSnapshot(11101, "Dull Blade", 1, 1, 0, 1),
+            ),
+        )
+    )
+    capsys.readouterr()
+    assert cli.main(["run", "--no-log"]) == cli.EXIT_OK
+    out = capsys.readouterr().out
+    assert "note: Fixture A: equipped weapon Dull Blade (1★) is a placeholder" in out
+
+
+def test_d22_run_forwards_ambr_old_cache_warnings_without_duplication(
+    run_workspace: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Seed Ambr cache first, then force AmbrApi to fail during run.
+    assert cli.main(["refresh-ambr"]) == cli.EXIT_OK
+    FakeAmbrApi.fail = True
+    capsys.readouterr()
+
+    assert cli.main(["run", "--no-log"]) == cli.EXIT_OK
+    out, err = capsys.readouterr()
+    assert "Daily page Thu 26 Nov: created." in out
+    assert "warning: Ambr: version: HTTP 503" in err
+    assert "Using Project Amber data from an older cache (version 72f1)." in err
+
+    (create,) = daily_creates(run_workspace["fake"])
+    text = page_text(create)
+    assert text.count("Ambr: version: HTTP 503") == 1
+    assert text.count("Using Project Amber data from an older cache (version 72f1).") == 1
+
+    snap = json.loads(run_workspace["snapshot_file"].read_text(encoding="utf-8"))
+    assert snap["warnings"].count("Ambr: version: HTTP 503") == 1
+    assert (
+        snap["warnings"].count("Using Project Amber data from an older cache (version 72f1).") == 1
+    )

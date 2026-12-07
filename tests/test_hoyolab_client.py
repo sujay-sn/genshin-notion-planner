@@ -720,3 +720,55 @@ def test_parse_batch_result_skips_empty_requests() -> None:
     assert api.batch_calls == []
     assert result.has_user_info is False
     assert parse_batch_result({}, []).overall == ()
+
+
+def test_fetch_cost_sets_weapon_and_sums_weapon_consume() -> None:
+    result_raw = compute_result()
+    result_raw["weapon_consume"] = [
+        {
+            "id": 90100001,
+            "name": "Fixture Coin",
+            "icon": "https://example.invalid/i.png",
+            "level": 3,
+            "num": 50000,
+            "lack_num": 0,
+            "wiki_url": "",
+        },
+        {
+            "id": 90100020,
+            "name": "Fixture Weapon Mat",
+            "icon": "https://example.invalid/wmat.png",
+            "level": 4,
+            "num": 6,
+            "lack_num": 0,
+            "wiki_url": "",
+        },
+    ]
+    api = CalculatorApi(result_raw)
+    req = request(
+        level_current=90,
+        level_target=90,
+        talents=(),
+        weapon_id=11521,
+        weapon_level_current=70,
+        weapon_level_target=90,
+    )
+    assert not req.is_empty
+    costs = run(make_client(api).fetch_cost(req))
+
+    (payload,) = api.payloads
+    assert payload["weapon"] == {"id": 11521, "level_current": 70, "level_target": 90}
+    assert any(
+        c
+        == MaterialCost(90100020, "Fixture Weapon Mat", 6, icon="https://example.invalid/wmat.png")
+        for c in costs
+    )
+    assert any(c.item_id == 90100001 and c.quantity == 400000 for c in costs)
+
+
+@pytest.mark.parametrize("item_count", [0, 2])
+def test_parse_batch_result_rejects_mismatched_item_count(item_count: int) -> None:
+    req = request(talents=())
+    raw = {"items": [{} for _ in range(item_count)]}
+    with pytest.raises(HoyolabError, match=f"expected 1 item\\(s\\), got {item_count}"):
+        parse_batch_result(raw, [req])
