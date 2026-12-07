@@ -42,15 +42,40 @@ export function LiveTimers({ snapshot, mode, demoStartMs }: LiveTimersProps) {
   });
 
   const notes = snapshot.notes;
+  const nextResetMs = Date.parse(snapshot.next_reset_utc);
+  const isStaleLive =
+    mode === "live" && Number.isFinite(nextResetMs) && nowMs > nextResetMs;
 
   return (
     <section className="panel" aria-labelledby="timers-heading">
       <div className="panel-header">
         <h2 id="timers-heading">Live Timers &amp; Real-Time Notes</h2>
-        <span className="pill">
-          {snapshot.is_server_monday ? "Server Monday" : "Daily Cycle"}
-        </span>
+        <div className="pill-row">
+          {isStaleLive ? (
+            <span
+              className="pill pill-warn"
+              data-testid="stale-snapshot-badge"
+            >
+              Stale Snapshot
+            </span>
+          ) : null}
+          <span className="pill">
+            {snapshot.is_server_monday ? "Server Monday" : "Daily Cycle"}
+          </span>
+        </div>
       </div>
+
+      {isStaleLive ? (
+        <div
+          className="banner banner-warn"
+          role="status"
+          data-testid="stale-snapshot-banner"
+        >
+          <strong>Snapshot is stale:</strong> Server reset passed at{" "}
+          {resetInfo.targetLocalTime} ({snapshot.local_tz}). Run{" "}
+          <code>gplanner run</code> and refresh to sync today&apos;s data.
+        </div>
+      ) : null}
 
       <div className="timer-grid">
         <article className="stat-card">

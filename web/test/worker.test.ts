@@ -18,6 +18,7 @@ import type {
   SyncLogsResponse,
 } from "../src/types/snapshot.ts";
 import { DEMO_SNAPSHOT } from "../worker/demo.ts";
+import { D1_MAX_PAYLOAD_BYTES } from "../worker/db.ts";
 import worker from "../worker/index.ts";
 import { MAX_INGEST_BODY_BYTES, validateSnapshotV1 } from "../worker/validate.ts";
 import { applyTestMigrations } from "./apply-migrations.ts";
@@ -796,6 +797,84 @@ describe("Worker API, D1 & R2 integration", () => {
     expect(logsBody.logs).toHaveLength(2);
     expect(logsBody.logs[0].source).toBe("api-meta");
     expect(logsBody.logs[1].source).toBe("api-meta");
+  });
+
+  it("stores payload_json=NULL in D1 when snapshot exceeds 900_000 bytes (950KB test) and resolves from R2", async () => {
+    expect(D1_MAX_PAYLOAD_BYTES).toBe(900_000);
+    const mediumBigSnapshot = makeSnapshot({
+      title: "950KB Snapshot",
+      warnings: ["w".repeat(950_000)],
+    });
+
+    const ingestRes = await SELF.fetch("http://localhost/api/ingest", {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify(mediumBigSnapshot),
+    });
+    expect(ingestRes.status).toBe(201);
+    const ingested = (await ingestRes.json()) as IngestResponse;
+
+    const row = await testEnv.DB.prepare(
+      "SELECT payload_json FROM snapshots WHERE id = ?1",
+    )
+      .bind(ingested.snapshot_id)
+      .first<{ payload_json: string | null }>();
+    expect(row?.payload_json).toBeNull();
+
+    const dashRes = await SELF.fetch("http://localhost/api/dashboard?mode=live");
+    expect(dashRes.status).toBe(200);
+    const dash = (await dashRes.json()) as DashboardResponse;
+    expect(dash.snapshot.title).toBe("950KB Snapshot");
+    expect(dash.snapshot.warnings[0].length).toBe(950_000);
+  });
+
+  it("GET /api/meta returns { source: 'none', meta: null } when active snapshot has meta: null and no R2 meta exists", async () => {
+    const ingestRes = await SELF.fetch("http://localhost/api/ingest", {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify(makeSnapshot({ title: "No Meta Snapshot", meta: null })),
+    });
+    expect(ingestRes.status).toBe(201);
+
+    const metaRes = await SELF.fetch("http://localhost/api/meta");
+    expect(metaRes.status).toBe(200);
+    expect(await metaRes.json()).toEqual({
+      source: "none",
+      meta: null,
+    });
+  });
+
+  it("records an error sync_log row when POST/PUT /api/meta fails to persist to R2", async () => {
+    const failingBucket = {
+      ...testEnv.BUCKET,
+      async put() {
+        throw new Error("Simulated R2 write failure");
+      },
+    } as unknown as R2Bucket;
+
+    const ctx = createExecutionContext();
+    const req = new Request("http://localhost/api/meta", {
+      method: "PUT",
+      headers: authHeaders(),
+      body: JSON.stringify(makeValidMeta()),
+    });
+    const res = await worker.fetch(
+      req,
+      { ...testEnv, BUCKET: failingBucket },
+      ctx,
+    );
+    await waitOnExecutionContext(ctx);
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ error: "Failed to persist meta" });
+
+    const logsRes = await SELF.fetch("http://localhost/api/sync-logs?limit=5");
+    expect(logsRes.status).toBe(200);
+    const logsBody = (await logsRes.json()) as SyncLogsResponse;
+    expect(logsBody.logs).toHaveLength(1);
+    expect(logsBody.logs[0].status).toBe("error");
+    expect(logsBody.logs[0].source).toBe("api-meta");
+    expect(logsBody.logs[0].r2_key).toBe("meta/latest.json");
+    expect(logsBody.logs[0].message).toContain("Simulated R2 write failure");
   });
 
   it("enforces META_R2_UPLOAD_TOKEN and optional META_TOKEN on meta endpoints", async () => {

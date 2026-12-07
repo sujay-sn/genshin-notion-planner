@@ -1,11 +1,65 @@
 import { useState } from "react";
-import type { CharacterEntrySnapshot } from "../types/snapshot.ts";
+import type {
+  CharacterEntrySnapshot,
+  CharacterStatSnapshot,
+} from "../types/snapshot.ts";
 import {
   formatRarityStars,
   getCharacterInitials,
   getElementStyle,
   sanitizeHttpUrl,
 } from "../lib/elements.ts";
+
+const STAT_PRIORITY_ORDER = [
+  "Energy Recharge",
+  "Elemental Mastery",
+  "CRIT Rate",
+  "CRIT DMG",
+  "Max HP",
+  "ATK",
+  "DEF",
+] as const;
+
+function parseStatNumericValue(raw: string | null | undefined): number {
+  if (!raw) return 0;
+  const cleaned = raw.replace(/[,%\s]/g, "");
+  if (!cleaned) return 0;
+  const parsed = Number(cleaned);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+export function selectDisplayStats(
+  stats: readonly CharacterStatSnapshot[],
+): CharacterStatSnapshot[] {
+  const nonZero = stats.filter(
+    (stat) => Math.abs(parseStatNumericValue(stat.final)) > 0,
+  );
+  const picked: CharacterStatSnapshot[] = [];
+  const usedNames = new Set<string>();
+
+  for (const name of STAT_PRIORITY_ORDER) {
+    const match = nonZero.find(
+      (stat) => stat.name === name && !usedNames.has(stat.name),
+    );
+    if (match) {
+      picked.push(match);
+      usedNames.add(match.name);
+    }
+  }
+
+  for (const stat of nonZero) {
+    if (!usedNames.has(stat.name) && /\bDMG Bonus$/i.test(stat.name)) {
+      picked.push(stat);
+      usedNames.add(stat.name);
+    }
+  }
+
+  if (picked.length === 0 && nonZero.length > 0) {
+    return nonZero.slice(0, 6);
+  }
+
+  return picked.slice(0, 6);
+}
 
 export interface CharacterCardProps {
   character: CharacterEntrySnapshot;
@@ -35,6 +89,11 @@ export function CharacterCard({ character }: CharacterCardProps) {
   const targetTalentsText = rec?.target_talents
     ? `${rec.target_talents.normal ?? "—"}/${rec.target_talents.skill ?? "—"}/${rec.target_talents.burst ?? "—"}`
     : null;
+  const readinessPct =
+    rec && Number.isFinite(rec.readiness_score)
+      ? Math.min(100, Math.max(0, Math.round(rec.readiness_score * 100)))
+      : null;
+  const displayStats = roster ? selectDisplayStats(roster.stats) : [];
 
   return (
     <article className={`char-card ${elementStyle.badgeClass}`}>
@@ -114,6 +173,19 @@ export function CharacterCard({ character }: CharacterCardProps) {
           ) : null}
         </div>
 
+        {readinessPct !== null ? (
+          <div>
+            <div className="hint-text">
+              Readiness: <strong>{readinessPct}%</strong>
+            </div>
+            <progress
+              value={readinessPct}
+              max={100}
+              aria-label={`${character.name} readiness`}
+            />
+          </div>
+        ) : null}
+
         <dl className="char-kv-grid">
           <div>
             <dt>Equipped Weapon</dt>
@@ -166,9 +238,9 @@ export function CharacterCard({ character }: CharacterCardProps) {
           </div>
         ) : null}
 
-        {roster && roster.stats.length > 0 ? (
+        {displayStats.length > 0 ? (
           <div className="pill-row">
-            {roster.stats.slice(0, 4).map((stat) => (
+            {displayStats.map((stat) => (
               <span key={stat.name} className="pill">
                 {stat.name}: {stat.final}
               </span>

@@ -8,6 +8,31 @@ export interface MaterialsPanelProps {
   localTz: string;
 }
 
+function formatFarmDays(farmDays: readonly string[]): string {
+  if (farmDays.length === 0) return "Event / None";
+  if (farmDays.length === 7) return "Daily";
+  return farmDays.join(", ");
+}
+
+export function sortMaterials(
+  materials: readonly MaterialSnapshot[],
+): MaterialSnapshot[] {
+  return [...materials].sort((a, b) => {
+    if (a.short_by === null && b.short_by !== null) return 1;
+    if (a.short_by !== null && b.short_by === null) return -1;
+    if (
+      a.short_by !== null &&
+      b.short_by !== null &&
+      a.short_by !== b.short_by
+    ) {
+      return b.short_by - a.short_by;
+    }
+    const typeCmp = a.type.localeCompare(b.type);
+    if (typeCmp !== 0) return typeCmp;
+    return a.name.localeCompare(b.name);
+  });
+}
+
 export function MaterialsPanel({ materials, localTz }: MaterialsPanelProps) {
   const [showAll, setShowAll] = useState(false);
   const [query, setQuery] = useState("");
@@ -27,7 +52,7 @@ export function MaterialsPanel({ materials, localTz }: MaterialsPanelProps) {
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return materials.filter((mat) => {
+    const matched = materials.filter((mat) => {
       if (!showAll && (mat.short_by === null || mat.short_by <= 0)) {
         return false;
       }
@@ -41,6 +66,7 @@ export function MaterialsPanel({ materials, localTz }: MaterialsPanelProps) {
       }
       return true;
     });
+    return sortMaterials(matched);
   }, [materials, showAll, typeFilter, query]);
 
   return (
@@ -129,9 +155,7 @@ export function MaterialsPanel({ materials, localTz }: MaterialsPanelProps) {
                       {mat.region ? ` (${mat.region})` : ""}
                     </td>
                     <td data-label="Farm Days">
-                      {mat.farm_days.length > 0
-                        ? mat.farm_days.join(", ")
-                        : "Daily"}
+                      {formatFarmDays(mat.farm_days)}
                     </td>
                     <td data-label="Resin">
                       {mat.resin_cost !== null ? `${mat.resin_cost}` : "0"}
