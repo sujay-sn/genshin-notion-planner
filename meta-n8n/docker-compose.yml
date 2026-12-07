@@ -44,10 +44,12 @@ services:
       META_OUTPUT_PATH: ${META_OUTPUT_PATH:-/data/meta/meta.json}
       META_PUBLISH_MODE: ${META_PUBLISH_MODE:-local}
       META_GAME_VERSION: ${META_GAME_VERSION:-7.2}
-      META_ABYSS_SOURCE_URL: ${META_ABYSS_SOURCE_URL:-https://genshin.gg/tier-list/}
+      META_ABYSS_SOURCE_URL: ${META_ABYSS_SOURCE_URL:-https://www.prydwen.gg/genshin-impact/tier-list}
       META_THEATER_SOURCE_URL: ${META_THEATER_SOURCE_URL:-https://genshin.gg/teams/}
-      META_KQM_SOURCE_URL: ${META_KQM_SOURCE_URL:-https://genshin.gg/builds/}
+      META_KQM_SOURCE_URL: ${META_KQM_SOURCE_URL:-https://keqingmains.com/}
       META_HELPER_SOURCE_URL: ${META_HELPER_SOURCE_URL:-https://genshin-builds.com/en/teams}
+      META_GAME8_TEAMS_SOURCE_URL: ${META_GAME8_TEAMS_SOURCE_URL:-https://game8.co/games/Genshin-Impact/archives/301819}
+      META_PRYDWEN_CHARS_SOURCE_URL: ${META_PRYDWEN_CHARS_SOURCE_URL:-https://www.prydwen.gg/genshin-impact/characters}
       META_R2_UPLOAD_URL: ${META_R2_UPLOAD_URL:-}
       META_R2_UPLOAD_TOKEN: ${META_R2_UPLOAD_TOKEN:-}
       META_LLM_BASE_URL: ${META_LLM_BASE_URL:-https://api.openai.com/v1}

@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from gplanner.models import TalentTargets
+from gplanner.models import AmbrAvatar, AmbrData, AmbrWeapon, TalentTargets
 
 SCHEMA_VERSION = 1
 VALID_TIERS: tuple[str, ...] = ("S+", "S", "A", "B", "C")
@@ -591,3 +591,198 @@ def load_meta_file(path: Path) -> MetaData:
     except (OSError, ValueError) as exc:
         raise MetaSchemaError(f"{path}: {exc}") from None
     return parse_meta(raw)
+
+
+_TRAVELER_IDS: frozenset[int] = frozenset({10000005, 10000007})
+_TRAVELER_NAMES: frozenset[str] = frozenset({"traveler", "aether", "lumine"})
+_ELEMENTS: frozenset[str] = frozenset(
+    {"pyro", "hydro", "anemo", "electro", "dendro", "cryo", "geo"}
+)
+_TRAVELER_PAREN_RE = re.compile(r"^(traveler|aether|lumine)\s*\(([^)]+)\)$")
+_TRAVELER_PREFIX_RE = re.compile(r"^([a-z]+)\s+(traveler|aether|lumine)$")
+
+_CHARACTER_ALIASES: dict[str, str] = {
+    "kazuha": "kaedehara kazuha",
+    "ayaka": "kamisato ayaka",
+    "ayato": "kamisato ayato",
+    "itto": "arataki itto",
+    "sara": "kujou sara",
+    "heizou": "shikanoin heizou",
+    "kokomi": "sangonomiya kokomi",
+    "shinobu": "kuki shinobu",
+    "raiden": "raiden shogun",
+    "yae": "yae miko",
+    "childe": "tartaglia",
+}
+
+
+def _norm(text: str) -> str:
+    return " ".join(text.split()).casefold()
+
+
+def _parse_traveler_name(name: str) -> tuple[bool, str | None]:
+    folded = _norm(name)
+    if folded in _TRAVELER_NAMES:
+        return True, None
+    paren = _TRAVELER_PAREN_RE.fullmatch(folded)
+    if paren:
+        elem = paren.group(2).strip()
+        return (True, elem.title()) if elem in _ELEMENTS else (True, None)
+    prefixed = _TRAVELER_PREFIX_RE.fullmatch(folded)
+    if prefixed and prefixed.group(1) in _ELEMENTS:
+        return True, prefixed.group(1).title()
+    return False, None
+
+
+def _canonical_char_name(name: str) -> str:
+    folded = _norm(name)
+    return _CHARACTER_ALIASES.get(folded, folded)
+
+
+def validate_meta_semantics(
+    meta: MetaData,
+    ambr_data: AmbrData | None = None,
+) -> tuple[str, ...]:
+    """Run semantic and optional AmbrData cross-checks on a parsed ``MetaData``.
+
+    Returns a tuple of human-readable issue strings (empty when valid).
+    """
+    issues: list[str] = []
+
+    char_canon_names = {
+        _canonical_char_name(mc.name)
+        for mc in meta.characters
+        if not _parse_traveler_name(mc.name)[0]
+    }
+    has_traveler = any(_parse_traveler_name(mc.name)[0] for mc in meta.characters)
+
+    for team in meta.teams:
+        for slot in team.slots:
+            is_trav, _ = _parse_traveler_name(slot.character)
+            resolved = (
+                has_traveler
+                if is_trav
+                else _canonical_char_name(slot.character) in char_canon_names
+            )
+            if not resolved:
+                issues.append(
+                    f"Team {team.key!r} slot character {slot.character!r} "
+                    "is missing from characters[]."
+                )
+
+    if len(meta.teams) >= 3 and len({team.rank for team in meta.teams}) <= 1:
+        issues.append(
+            f"Teams have degenerate identical rank ({meta.teams[0].rank}); "
+            f"expected distinct ranks across {len(meta.teams)} teams."
+        )
+
+    meta_weapon_names = {_norm(mw.name) for mc in meta.characters for mw in mc.ranked_weapons}
+    ambr_weapon_names: set[str] = set()
+    ambr_set_names: set[str] = set()
+    exact_weapons: dict[str, list[AmbrWeapon]] = {}
+    no_the_weapons: dict[str, list[AmbrWeapon]] = {}
+    avatars_by_canon: dict[str, list[AmbrAvatar]] = {}
+    traveler_avatars: list[AmbrAvatar] = []
+
+    if ambr_data is not None:
+        for aw in ambr_data.weapons.values():
+            key = _norm(aw.name)
+            ambr_weapon_names.add(key)
+            exact_weapons.setdefault(key, []).append(aw)
+            stripped = key[4:] if key.startswith("the ") else key
+            no_the_weapons.setdefault(stripped, []).append(aw)
+        for aset in ambr_data.artifact_sets.values():
+            ambr_set_names.add(_norm(aset.name))
+        for av in ambr_data.avatars.values():
+            if av.id in _TRAVELER_IDS or _parse_traveler_name(av.name)[0]:
+                traveler_avatars.append(av)
+            else:
+                avatars_by_canon.setdefault(_canonical_char_name(av.name), []).append(av)
+
+    known_weapon_names = meta_weapon_names | ambr_weapon_names
+
+    def lookup_weapons(name: str) -> list[AmbrWeapon]:
+        key = _norm(name)
+        if key in exact_weapons:
+            return exact_weapons[key]
+        stripped = key[4:] if key.startswith("the ") else key
+        hits = no_the_weapons.get(stripped, ())
+        return list(hits) if len(hits) == 1 else []
+
+    for mc in meta.characters:
+        for opt in mc.recommended_sets:
+            for piece in opt.pieces:
+                set_fold = _norm(piece.set_name)
+                if set_fold in known_weapon_names:
+                    issues.append(
+                        f"{mc.name}: recommended_sets contains weapon name {piece.set_name!r}."
+                    )
+                elif ambr_data is not None and set_fold not in ambr_set_names:
+                    issues.append(
+                        f"{mc.name}: unknown artifact set {piece.set_name!r} (not in AmbrData)."
+                    )
+
+        if ambr_data is None:
+            continue
+
+        is_trav, _ = _parse_traveler_name(mc.name)
+        expected_av: AmbrAvatar | None = None
+        if mc.hoyo_id is not None:
+            id_av = ambr_data.avatars.get(mc.hoyo_id)
+            if id_av is None:
+                issues.append(f"{mc.name}: hoyo_id {mc.hoyo_id} not found in AmbrData.")
+            else:
+                id_is_trav = id_av.id in _TRAVELER_IDS or _parse_traveler_name(id_av.name)[0]
+                if is_trav:
+                    if not id_is_trav:
+                        issues.append(
+                            f"{mc.name}: hoyo_id {mc.hoyo_id} belongs to "
+                            f"{id_av.name!r} in AmbrData."
+                        )
+                    else:
+                        expected_av = id_av
+                elif _canonical_char_name(id_av.name) != _canonical_char_name(mc.name):
+                    issues.append(
+                        f"{mc.name}: hoyo_id {mc.hoyo_id} belongs to {id_av.name!r} in AmbrData."
+                    )
+
+        if expected_av is None:
+            if is_trav:
+                expected_av = traveler_avatars[0] if traveler_avatars else None
+            else:
+                matches = avatars_by_canon.get(_canonical_char_name(mc.name), ())
+                if matches:
+                    expected_av = matches[0]
+                else:
+                    issues.append(f"Unknown character {mc.name!r} (not in AmbrData).")
+
+        for mw in mc.ranked_weapons:
+            weapon_matches = lookup_weapons(mw.name)
+            if not weapon_matches:
+                issues.append(f"{mc.name}: unknown ranked weapon {mw.name!r} (not in AmbrData).")
+                continue
+            if expected_av is not None:
+                expected_wt = expected_av.weapon_type.casefold()
+                if not any(
+                    aw.weapon_type.casefold() == expected_wt and aw.rarity == mw.rarity
+                    for aw in weapon_matches
+                ):
+                    type_matches = [
+                        aw for aw in weapon_matches if aw.weapon_type.casefold() == expected_wt
+                    ]
+                    if not type_matches:
+                        got_types = ", ".join(sorted({aw.weapon_type for aw in weapon_matches}))
+                        issues.append(
+                            f"{mc.name}: weapon {mw.name!r} has type {got_types}, "
+                            f"expected {expected_av.weapon_type}."
+                        )
+                    else:
+                        got_rarities = ", ".join(
+                            str(r) for r in sorted({aw.rarity for aw in type_matches})
+                        )
+                        issues.append(
+                            f"{mc.name}: weapon {mw.name!r} has rarity {mw.rarity}*, "
+                            f"expected {got_rarities}* in AmbrData."
+                        )
+
+    return tuple(issues)

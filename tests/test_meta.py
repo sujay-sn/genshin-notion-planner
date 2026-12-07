@@ -16,6 +16,7 @@ import pytest
 
 from gplanner.config import Settings
 from gplanner.meta.client import (
+    DEFAULT_LOCAL_META_REL,
     MetaApi,
     MetaError,
     cached_versions,
@@ -27,7 +28,9 @@ from gplanner.meta.schema import (
     MetaSchemaError,
     load_meta_file,
     parse_meta,
+    validate_meta_semantics,
 )
+from gplanner.models import AmbrArtifactSet, AmbrAvatar, AmbrData, AmbrWeapon
 
 FIXTURES = Path(__file__).parent / "fixtures" / "meta"
 VALID_PATH = FIXTURES / "meta_valid.json"
@@ -488,3 +491,241 @@ def test_meta_api_sends_bearer_token_and_redacts_secret_in_errors() -> None:
             await runner.cleanup()
 
     asyncio.run(exercise())
+
+
+def _sample_ambr_data() -> AmbrData:
+    return AmbrData(
+        version="72f1",
+        avatars={
+            10000005: AmbrAvatar(
+                id=10000005,
+                name="Traveler",
+                element="Cryo",
+                weapon_type="Sword",
+                rarity=5,
+                region="Mainactor",
+                icon_url="",
+            ),
+            10000047: AmbrAvatar(
+                id=10000047,
+                name="Kaedehara Kazuha",
+                element="Anemo",
+                weapon_type="Sword",
+                rarity=5,
+                region="Inazuma",
+                icon_url="",
+            ),
+            10000073: AmbrAvatar(
+                id=10000073,
+                name="Nahida",
+                element="Dendro",
+                weapon_type="Catalyst",
+                rarity=5,
+                region="Sumeru",
+                icon_url="",
+            ),
+            10000089: AmbrAvatar(
+                id=10000089,
+                name="Furina",
+                element="Hydro",
+                weapon_type="Sword",
+                rarity=5,
+                region="Fontaine",
+                icon_url="",
+            ),
+            10000096: AmbrAvatar(
+                id=10000096,
+                name="Arlecchino",
+                element="Pyro",
+                weapon_type="Polearm",
+                rarity=5,
+                region="Fatui",
+                icon_url="",
+            ),
+        },
+        weapons={
+            11521: AmbrWeapon(11521, "Exaiphanes Blade", "Sword", 5, ""),
+            390002: AmbrWeapon(390002, "Exaiphanes Blade", "Sword", 4, ""),
+            11513: AmbrWeapon(11513, "Splendor of Tranquil Waters", "Sword", 5, ""),
+            11503: AmbrWeapon(11503, "Freedom-Sworn", "Sword", 5, ""),
+            13512: AmbrWeapon(13512, "Crimson Moon's Semblance", "Polearm", 5, ""),
+            14511: AmbrWeapon(14511, "A Thousand Floating Dreams", "Catalyst", 5, ""),
+            14403: AmbrWeapon(14403, "Sacrificial Fragments", "Catalyst", 4, ""),
+            14302: AmbrWeapon(14302, "Magic Guide", "Catalyst", 3, ""),
+            14402: AmbrWeapon(14402, "The Widsith", "Catalyst", 4, ""),
+            12502: AmbrWeapon(12502, "Wolf's Gravestone", "Claymore", 5, ""),
+        },
+        artifact_sets={
+            15025: AmbrArtifactSet(15025, "Deepwood Memories", ""),
+            15026: AmbrArtifactSet(15026, "Gilded Dreams", ""),
+            15003: AmbrArtifactSet(15003, "Wanderer's Troupe", ""),
+            15032: AmbrArtifactSet(15032, "Golden Troupe", ""),
+            15035: AmbrArtifactSet(15035, "Fragment of Harmonic Whimsy", ""),
+            15002: AmbrArtifactSet(15002, "Viridescent Venerer", ""),
+            15046: AmbrArtifactSet(15046, "Disenchantment in Deep Shadow", ""),
+        },
+        domains_by_item={},
+    )
+
+
+def _semantic_clean_raw() -> dict[str, Any]:
+    base = valid_raw()
+    nahida = copy.deepcopy(base["characters"][0])
+    furina = copy.deepcopy(base["characters"][1])
+    furina["ranked_weapons"] = [{"name": "Splendor of Tranquil Waters", "rarity": 5, "rank": 1}]
+
+    kazuha = copy.deepcopy(furina)
+    kazuha["name"] = "Kaedehara Kazuha"
+    kazuha["hoyo_id"] = 10000047
+    kazuha["recommended_sets"] = [{"pieces": [{"set_name": "Viridescent Venerer", "count": 4}]}]
+    kazuha["ranked_weapons"] = [{"name": "Freedom-Sworn", "rarity": 5, "rank": 1}]
+
+    traveler = copy.deepcopy(furina)
+    traveler["name"] = "Traveler (Cryo)"
+    traveler["hoyo_id"] = None
+    traveler["recommended_sets"] = [
+        {"pieces": [{"set_name": "Disenchantment in Deep Shadow", "count": 4}]}
+    ]
+    traveler["ranked_weapons"] = [{"name": "Exaiphanes Blade", "rarity": 5, "rank": 1}]
+
+    arlecchino = copy.deepcopy(nahida)
+    arlecchino["name"] = "Arlecchino"
+    arlecchino["hoyo_id"] = 10000096
+    arlecchino["recommended_sets"] = [
+        {"pieces": [{"set_name": "Fragment of Harmonic Whimsy", "count": 4}]}
+    ]
+    arlecchino["ranked_weapons"] = [{"name": "Crimson Moon's Semblance", "rarity": 5, "rank": 1}]
+
+    base["characters"] = [nahida, furina, kazuha, traveler, arlecchino]
+    base["teams"] = [
+        {
+            "key": "team-one",
+            "name": "Team One",
+            "archetype": "Vaporize",
+            "rank": 1,
+            "usage_pct": 30.0,
+            "mode": "abyss",
+            "slots": [
+                {
+                    "character": "Arlecchino",
+                    "role": "On-Field DPS",
+                    "required": True,
+                    "substitutes": [],
+                },
+                {"character": "Furina", "role": "Sub-DPS", "required": True, "substitutes": []},
+                {"character": "Kazuha", "role": "Support", "required": False, "substitutes": []},
+                {
+                    "character": "Pyro Traveler",
+                    "role": "Sub-DPS",
+                    "required": False,
+                    "substitutes": [],
+                },
+            ],
+        },
+        {
+            "key": "team-two",
+            "name": "Team Two",
+            "archetype": "Bloom",
+            "rank": 2,
+            "usage_pct": 20.0,
+            "mode": "stygian",
+            "slots": [
+                {"character": "Nahida", "role": "Sub-DPS", "required": True, "substitutes": []},
+                {"character": "Furina", "role": "Support", "required": True, "substitutes": []},
+                {
+                    "character": "Kaedehara Kazuha",
+                    "role": "Support",
+                    "required": False,
+                    "substitutes": [],
+                },
+                {"character": "Traveler", "role": "Sub-DPS", "required": False, "substitutes": []},
+            ],
+        },
+    ]
+    return base
+
+
+def test_validate_meta_semantics_passes_with_aliases_traveler_and_duplicate_weapons() -> None:
+    ambr = _sample_ambr_data()
+    meta = parse_meta(_semantic_clean_raw())
+    assert validate_meta_semantics(meta, ambr) == ()
+
+
+def test_validate_meta_semantics_flags_all_defect_classes() -> None:
+    ambr = _sample_ambr_data()
+
+    # Missing team slot character + degenerate ranks + weapon name in recommended_sets
+    raw = _semantic_clean_raw()
+    raw["teams"][0]["slots"][2]["character"] = "Zhongli"
+    raw["teams"].append({**copy.deepcopy(raw["teams"][1]), "key": "team-three", "rank": 1})
+    raw["teams"][1]["rank"] = 1
+    raw["characters"][0]["recommended_sets"][0]["pieces"][0]["set_name"] = (
+        "A Thousand Floating Dreams"
+    )
+    issues_no_ambr = validate_meta_semantics(parse_meta(raw))
+    assert any("Zhongli" in msg for msg in issues_no_ambr)
+    assert any("degenerate" in msg for msg in issues_no_ambr)
+    assert any("weapon name" in msg for msg in issues_no_ambr)
+
+    # With AmbrData: unknown set, weapon type/rarity mismatch, bad hoyo_id, unknown char
+    raw2 = _semantic_clean_raw()
+    raw2["characters"][0]["recommended_sets"][0]["pieces"][0]["set_name"] = "Galleries"
+    raw2["characters"][0]["ranked_weapons"][0] = {
+        "name": "Wolf's Gravestone",
+        "rarity": 5,
+        "rank": 1,
+    }
+    raw2["characters"][1]["ranked_weapons"][0] = {
+        "name": "Exaiphanes Blade",
+        "rarity": 3,
+        "rank": 1,
+    }
+    raw2["characters"][2]["hoyo_id"] = 10000073  # Nahida's ID on Kazuha
+    bad_char = copy.deepcopy(raw2["characters"][0])
+    bad_char["name"] = "Invented Character"
+    bad_char["hoyo_id"] = None
+    bad_char["recommended_sets"] = [{"pieces": [{"set_name": "Deepwood Memories", "count": 4}]}]
+    bad_char["ranked_weapons"] = [{"name": "Missing Sword", "rarity": 4, "rank": 1}]
+    raw2["characters"].append(bad_char)
+
+    issues = validate_meta_semantics(parse_meta(raw2), ambr)
+    assert any("unknown artifact set 'Galleries'" in msg for msg in issues)
+    assert any("Claymore, expected Catalyst" in msg for msg in issues)
+    assert any("rarity 3*, expected 4, 5*" in msg for msg in issues)
+    assert any("belongs to 'Nahida'" in msg for msg in issues)
+    assert any("Unknown character 'Invented Character'" in msg for msg in issues)
+    assert any("unknown ranked weapon 'Missing Sword'" in msg for msg in issues)
+
+    # Unique "The "-stripped fallback catches weapon type mismatch while resolving "Widsith"
+    raw3 = _semantic_clean_raw()
+    raw3["characters"][0]["ranked_weapons"][0] = {"name": "Widsith", "rarity": 4, "rank": 1}
+    assert validate_meta_semantics(parse_meta(raw3), ambr) == ()
+    raw3["characters"][1]["ranked_weapons"][0] = {"name": "Widsith", "rarity": 4, "rank": 1}
+    issues_the = validate_meta_semantics(parse_meta(raw3), ambr)
+    assert any("Catalyst, expected Sword" in msg for msg in issues_the)
+
+
+def test_load_meta_from_settings_falls_back_to_default_local_meta_when_present(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    home = tmp_path / "home"
+    default_meta = home / DEFAULT_LOCAL_META_REL
+    default_meta.parent.mkdir(parents=True)
+    default_meta.write_text(VALID_PATH.read_text(encoding="utf-8"), encoding="utf-8")
+
+    monkeypatch.setenv("GPLANNER_HOME", str(home))
+    settings = Settings.load({})
+    assert settings.meta_file is None
+    assert settings.meta_url is None
+
+    res = asyncio.run(load_meta_from_settings(settings, tmp_path / "cache", dry_run=True))
+    assert res.source == "file"
+    assert res.warnings == ()
+    assert res.data is not None and res.data.version == "5.3-2026w49"
+
+    # Without default_meta, preserves missing-config warning behavior.
+    default_meta.unlink()
+    missing = asyncio.run(load_meta_from_settings(settings, tmp_path / "cache2", dry_run=True))
+    assert missing.source is None
+    assert missing.data is None
+    assert any("neither META_FILE nor META_URL" in w for w in missing.warnings)
