@@ -494,8 +494,17 @@ def _normalize_stat(name: str, *, value: str | None = None) -> str:
     return folded
 
 
-def _normalize_benchmark_stat(name: str) -> str:
+_FLAT_PCT_TO_STAT: dict[str, tuple[str, str]] = {
+    "hp%": ("max hp", "HP"),
+    "atk%": ("atk", "ATK"),
+    "def%": ("def", "DEF"),
+}
+
+
+def _normalize_benchmark_stat(name: str, *, min_value: float | None = None) -> str:
     norm = _normalize_stat(name)
+    if min_value is not None and min_value >= 1000.0 and norm in _FLAT_PCT_TO_STAT:
+        return _FLAT_PCT_TO_STAT[norm][0]
     return "max hp" if norm == "hp" else norm
 
 
@@ -583,14 +592,20 @@ def _evaluate_artifacts(
 
     failed_benchmarks: list[str] = []
     for bench in meta_char.stop_points.stat_benchmarks:
-        bench_key = _normalize_benchmark_stat(bench.stat)
+        raw_norm = _normalize_stat(bench.stat)
+        bench_key = _normalize_benchmark_stat(bench.stat, min_value=bench.min_value)
+        display_label = (
+            _FLAT_PCT_TO_STAT[raw_norm][1]
+            if raw_norm in _FLAT_PCT_TO_STAT and bench_key == _FLAT_PCT_TO_STAT[raw_norm][0]
+            else bench.stat
+        )
         actual_val = stats_by_key.get(bench_key)
         if actual_val is None:
-            failed_benchmarks.append(f"{bench.stat} ?/{_format_num(bench.min_value)}")
+            failed_benchmarks.append(f"{display_label} ?/{_format_num(bench.min_value)}")
             continue
         if actual_val + 1e-6 < bench.min_value:
             failed_benchmarks.append(
-                f"{bench.stat} {_format_num(actual_val)}/{_format_num(bench.min_value)}"
+                f"{display_label} {_format_num(actual_val)}/{_format_num(bench.min_value)}"
             )
     benchmarks_ok = len(failed_benchmarks) == 0
 
@@ -827,14 +842,35 @@ def _build_candidate_team(
         sub_char: CharacterSnapshot | None = None
         sub_query = ""
         if not primary_locked:
-            for sub_name in slot.substitutes:
+            seen_cand_ids: set[int] = set()
+            best_key: tuple[float, int, int] | None = None
+            for sub_idx, sub_name in enumerate(slot.substitutes):
                 cand = _resolve_roster_character(
                     sub_name, roster, excluded_ids=used_in_team | blocked_ids
                 )
-                if cand is not None:
+                if cand is None or cand.hoyo_id in seen_cand_ids:
+                    continue
+                seen_cand_ids.add(cand.hoyo_id)
+                cand_mc = meta_by_hoyo_id.get(cand.hoyo_id)
+                cand_tier = TIER_SCORES.get(cand_mc.tier, 0) if cand_mc is not None else 0
+                eval_lv, eval_tal = _resolve_targets_with_override(
+                    cand, cand_mc, slot.role, manual_overrides.get(cand.hoyo_id)
+                )
+                art = intrinsic_art_by_id[cand.hoyo_id]
+                readiness = _compute_readiness_score(
+                    cand,
+                    in_meta=cand_mc is not None,
+                    target_level=eval_lv,
+                    target_talents=eval_tal,
+                    artifact_check=art,
+                )
+                list_bonus = max(0.0, 0.25 - 0.10 * sub_idx)
+                sub_score = 2.0 * readiness + 0.4 * cand_tier + list_bonus
+                cand_key = (sub_score, -sub_idx, -cand.hoyo_id)
+                if best_key is None or cand_key > best_key:
+                    best_key = cand_key
                     sub_char = cand
                     sub_query = sub_name
-                    break
 
         if sub_char is not None:
             used_in_team.add(sub_char.hoyo_id)
@@ -947,18 +983,20 @@ def _build_candidate_team(
 
     usage = team.usage_pct
     if usage is not None:
-        usage_score = min(max(usage, 0.0), 50.0) / 50.0 * 25.0
+        usage_score = min(math.sqrt(max(usage, 0.0) / 15.0), 1.0) * 14.0
     else:
-        usage_score = max(0.0, 22.0 - 0.7 * max(team.rank - 1, 0))
-    rank_score = max(0.0, 12.0 - 0.35 * max(team.rank - 1, 0))
-    tier_score = (meta_tier_sum / 20.0) * 8.0
-    readiness_part = readiness_pct * 0.34
+        usage_score = max(0.0, 11.0 - 0.35 * max(team.rank - 1, 0))
+    rank_score = max(0.0, 10.0 - 0.30 * max(team.rank - 1, 0))
+    tier_score = (meta_tier_sum / 20.0) * 10.0
+    readiness_part = readiness_pct * 0.48
+    near_complete_bonus = 6.0 if (readiness_pct >= 80 and meta_tier_sum >= 14) else 0.0
     sub_penalty = 4.0 * optional_sub_count + 8.0 * required_sub_count
     composite_score = (
         usage_score
         + rank_score
         + tier_score
         + readiness_part
+        + near_complete_bonus
         + carry_investment_bonus
         - sub_penalty
     )
