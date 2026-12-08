@@ -619,20 +619,29 @@ process.stdout.write(JSON.stringify(results));
     assert "The Widsith" in ok_res["ambrWeaponsByType"]["Catalyst"]
     assert ok_res["ambrArtifactSets"] == ["Finale of the Deep Galleries"]
 
-    excerpts = {e["name"]: e for e in ok_res["userPrompt"]["fetched_excerpts"]}
-    assert "[NEXT_DATA]" in excerpts["Prydwen Tier List"]["excerpt"]
-    assert "Mavuika" in excerpts["Prydwen Tier List"]["excerpt"]
-    astravoy_excerpt = excerpts["AstraVoy Team Rankings"]["excerpt"]
+    guide_excerpts = {e["name"]: e for e in ok_res["userPrompt"]["build_guide_team_excerpts"]}
+    usage_excerpts = {e["name"]: e for e in ok_res["userPrompt"]["endgame_usage_excerpts"]}
+    assert "fetched_excerpts" not in ok_res["userPrompt"]
+    assert list(ok_res["userPrompt"].keys()).index("build_guide_team_excerpts") < list(
+        ok_res["userPrompt"].keys()
+    ).index("endgame_usage_excerpts")
+    assert "build_guide_team_excerpts" in ok_res["systemPrompt"]
+    assert "endgame_usage_excerpts" in ok_res["systemPrompt"]
+    assert "[NEXT_DATA]" in usage_excerpts["Prydwen Tier List"]["excerpt"]
+    assert "Mavuika" in usage_excerpts["Prydwen Tier List"]["excerpt"]
+    astravoy_excerpt = usage_excerpts["AstraVoy Team Rankings"]["excerpt"]
     assert "[NEXT_FLIGHT]" in astravoy_excerpt
     assert "TAIL_MARKER_PRESERVED" in astravoy_excerpt
     assert "card-row p-4" not in astravoy_excerpt
     assert "1:I[" not in astravoy_excerpt
-    assert excerpts["KeqingMains Quick Guides"]["error"] == "HTTP 500"
-    assert "Excerpt too short" in excerpts["GenshinBuilds Meta Teams"]["error"]
-    assert "AstraVoy Endgame Meta" in excerpts
-    assert "AZA.GG Spiral Abyss" in excerpts
-    assert "Game8 Tier List" in excerpts
-    assert "Genshin.gg Character Builds" in excerpts
+    assert guide_excerpts["KeqingMains Quick Guides"]["error"] == "HTTP 500"
+    assert "Excerpt too short" in guide_excerpts["GenshinBuilds Meta Teams"]["error"]
+    assert "Genshin.gg Meta Teams" in guide_excerpts
+    assert "Game8 Best Teams" in guide_excerpts
+    assert "Game8 Tier List" in guide_excerpts
+    assert "Genshin.gg Character Builds" in guide_excerpts
+    assert "AstraVoy Endgame Meta" in usage_excerpts
+    assert "AZA.GG Spiral Abyss" in usage_excerpts
 
     fail_res = results["all_failed"]
     assert fail_res["ok"] is False
@@ -939,7 +948,23 @@ process.stdout.write(JSON.stringify({
     assert stage2_rf["type"] == "json_schema"
     assert stage2_rf["json_schema"]["strict"] is True
     assert stage2_rf["json_schema"]["name"] == "stage2_character_builds"
-    assert "characters" in stage2_rf["json_schema"]["schema"]["properties"]
+    char_props = stage2_rf["json_schema"]["schema"]["properties"]["characters"]["items"][
+        "properties"
+    ]
+    assert char_props["key_constellations"]["items"] == {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 6,
+    }
+    sp_props = char_props["stop_points"]["properties"]
+    assert sp_props["target_level"] == {"type": "integer", "minimum": 1, "maximum": 90}
+    assert sp_props["er_target"] == {"type": "number", "minimum": 100, "maximum": 400}
+    for slot in ("normal", "skill", "burst"):
+        assert sp_props["talent_targets"]["properties"][slot] == {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10,
+        }
 
     assert res["splitSummary"] == {
         "ok": True,
@@ -1165,3 +1190,100 @@ process.stdout.write(JSON.stringify({ ambrRes, legacyRes }));
     legacy_by_char = {c["name"]: c for c in res["legacyRes"]["characters"]}
     assert len(legacy_by_char["Raiden Shogun"]["ranked_weapons"]) == 3
     assert legacy_by_char["Ifa"]["ranked_weapons"][0]["name"] == "Map Mare"
+
+
+def test_validate_and_normalize_clamps_talent_targets_and_er_target(tmp_path: Path) -> None:
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js not installed")
+
+    workflow = json.loads(WORKFLOW_PATH.read_text(encoding="utf-8"))
+    nodes = {n["name"]: n for n in workflow["nodes"]}
+    fixture = json.loads(VALID_FIXTURE.read_text(encoding="utf-8"))
+
+    norm_payload = json.loads(json.dumps(fixture))
+    norm_payload["characters"][0]["stop_points"]["talent_targets"] = {
+        "normal": 0,
+        "skill": 9,
+        "burst": 12,
+    }
+    norm_payload["characters"][0]["stop_points"]["er_target"] = 0
+
+    bad_talent_high = json.loads(json.dumps(fixture))
+    bad_talent_high["characters"][0]["stop_points"]["talent_targets"]["burst"] = 14
+
+    bad_talent_neg = json.loads(json.dumps(fixture))
+    bad_talent_neg["characters"][0]["stop_points"]["talent_targets"]["normal"] = -1
+
+    bad_er_neg = json.loads(json.dumps(fixture))
+    bad_er_neg["characters"][0]["stop_points"]["er_target"] = -5
+
+    bad_er_high = json.loads(json.dumps(fixture))
+    bad_er_high["characters"][0]["stop_points"]["er_target"] = 450
+
+    runner_js = """
+const fs = require('fs');
+const data = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+const validateFn = new Function('$input', '$env', '$', data.validateJs);
+const cfg = {
+  defaultVersion: '7.2-2026w50',
+  gameVersion: '7.2',
+  outputPath: '/tmp/meta.json',
+  publishMode: 'local',
+};
+const $ = (name) => {
+  if (name === 'Config / Context') return { first: () => ({ json: cfg }) };
+  if (name === 'Build LLM Prompt') {
+    return { first: () => ({ json: { sources: data.sources } }) };
+  }
+  throw new Error('Missing node: ' + name);
+};
+const out = {};
+for (const [k, p] of Object.entries(data.cases)) {
+  try {
+    const res = validateFn({ first: () => ({ json: p }) }, { META_PUBLISH_MODE: 'local' }, $);
+    out[k] = { ok: true, stopPoints: res[0].json.meta.characters[0].stop_points };
+  } catch (err) {
+    out[k] = { ok: false, error: String(err && err.message ? err.message : err) };
+  }
+}
+process.stdout.write(JSON.stringify(out));
+"""
+    runner_file = tmp_path / "bounds_runner.js"
+    data_file = tmp_path / "bounds_data.json"
+    runner_file.write_text(runner_js, encoding="utf-8")
+    data_file.write_text(
+        json.dumps(
+            {
+                "validateJs": nodes["Validate & Normalize"]["parameters"]["jsCode"],
+                "sources": fixture["sources"],
+                "cases": {
+                    "normalized": norm_payload,
+                    "bad_talent_high": bad_talent_high,
+                    "bad_talent_neg": bad_talent_neg,
+                    "bad_er_neg": bad_er_neg,
+                    "bad_er_high": bad_er_high,
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    proc = subprocess.run([node, str(runner_file), str(data_file)], capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+    res = json.loads(proc.stdout)
+
+    assert res["normalized"]["ok"] is True
+    assert res["normalized"]["stopPoints"]["talent_targets"] == {
+        "normal": 1,
+        "skill": 9,
+        "burst": 10,
+    }
+    assert res["normalized"]["stopPoints"]["er_target"] == 100
+
+    for bad_key in ("bad_talent_high", "bad_talent_neg"):
+        assert res[bad_key]["ok"] is False
+        assert "must be int 1..10" in res[bad_key]["error"]
+    for bad_key in ("bad_er_neg", "bad_er_high"):
+        assert res[bad_key]["ok"] is False
+        assert "must be between 100 and 400" in res[bad_key]["error"]
