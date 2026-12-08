@@ -619,20 +619,29 @@ process.stdout.write(JSON.stringify(results));
     assert "The Widsith" in ok_res["ambrWeaponsByType"]["Catalyst"]
     assert ok_res["ambrArtifactSets"] == ["Finale of the Deep Galleries"]
 
-    excerpts = {e["name"]: e for e in ok_res["userPrompt"]["fetched_excerpts"]}
-    assert "[NEXT_DATA]" in excerpts["Prydwen Tier List"]["excerpt"]
-    assert "Mavuika" in excerpts["Prydwen Tier List"]["excerpt"]
-    astravoy_excerpt = excerpts["AstraVoy Team Rankings"]["excerpt"]
+    guide_excerpts = {e["name"]: e for e in ok_res["userPrompt"]["build_guide_team_excerpts"]}
+    usage_excerpts = {e["name"]: e for e in ok_res["userPrompt"]["endgame_usage_excerpts"]}
+    assert "fetched_excerpts" not in ok_res["userPrompt"]
+    assert list(ok_res["userPrompt"].keys()).index("build_guide_team_excerpts") < list(
+        ok_res["userPrompt"].keys()
+    ).index("endgame_usage_excerpts")
+    assert "build_guide_team_excerpts" in ok_res["systemPrompt"]
+    assert "endgame_usage_excerpts" in ok_res["systemPrompt"]
+    assert "[NEXT_DATA]" in usage_excerpts["Prydwen Tier List"]["excerpt"]
+    assert "Mavuika" in usage_excerpts["Prydwen Tier List"]["excerpt"]
+    astravoy_excerpt = usage_excerpts["AstraVoy Team Rankings"]["excerpt"]
     assert "[NEXT_FLIGHT]" in astravoy_excerpt
     assert "TAIL_MARKER_PRESERVED" in astravoy_excerpt
     assert "card-row p-4" not in astravoy_excerpt
     assert "1:I[" not in astravoy_excerpt
-    assert excerpts["KeqingMains Quick Guides"]["error"] == "HTTP 500"
-    assert "Excerpt too short" in excerpts["GenshinBuilds Meta Teams"]["error"]
-    assert "AstraVoy Endgame Meta" in excerpts
-    assert "AZA.GG Spiral Abyss" in excerpts
-    assert "Game8 Tier List" in excerpts
-    assert "Genshin.gg Character Builds" in excerpts
+    assert guide_excerpts["KeqingMains Quick Guides"]["error"] == "HTTP 500"
+    assert "Excerpt too short" in guide_excerpts["GenshinBuilds Meta Teams"]["error"]
+    assert "Genshin.gg Meta Teams" in guide_excerpts
+    assert "Game8 Best Teams" in guide_excerpts
+    assert "Game8 Tier List" in guide_excerpts
+    assert "Genshin.gg Character Builds" in guide_excerpts
+    assert "AstraVoy Endgame Meta" in usage_excerpts
+    assert "AZA.GG Spiral Abyss" in usage_excerpts
 
     fail_res = results["all_failed"]
     assert fail_res["ok"] is False
@@ -939,7 +948,23 @@ process.stdout.write(JSON.stringify({
     assert stage2_rf["type"] == "json_schema"
     assert stage2_rf["json_schema"]["strict"] is True
     assert stage2_rf["json_schema"]["name"] == "stage2_character_builds"
-    assert "characters" in stage2_rf["json_schema"]["schema"]["properties"]
+    char_props = stage2_rf["json_schema"]["schema"]["properties"]["characters"]["items"][
+        "properties"
+    ]
+    assert char_props["key_constellations"]["items"] == {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 6,
+    }
+    sp_props = char_props["stop_points"]["properties"]
+    assert sp_props["target_level"] == {"type": "integer", "minimum": 1, "maximum": 90}
+    assert sp_props["er_target"] == {"type": "number", "minimum": 100, "maximum": 400}
+    for slot in ("normal", "skill", "burst"):
+        assert sp_props["talent_targets"]["properties"][slot] == {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10,
+        }
 
     assert res["splitSummary"] == {
         "ok": True,
@@ -1165,3 +1190,399 @@ process.stdout.write(JSON.stringify({ ambrRes, legacyRes }));
     legacy_by_char = {c["name"]: c for c in res["legacyRes"]["characters"]}
     assert len(legacy_by_char["Raiden Shogun"]["ranked_weapons"]) == 3
     assert legacy_by_char["Ifa"]["ranked_weapons"][0]["name"] == "Map Mare"
+
+
+def test_validate_and_normalize_clamps_talent_targets_and_er_target(tmp_path: Path) -> None:
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js not installed")
+
+    workflow = json.loads(WORKFLOW_PATH.read_text(encoding="utf-8"))
+    nodes = {n["name"]: n for n in workflow["nodes"]}
+    fixture = json.loads(VALID_FIXTURE.read_text(encoding="utf-8"))
+
+    norm_payload = json.loads(json.dumps(fixture))
+    norm_payload["characters"][0]["stop_points"]["talent_targets"] = {
+        "normal": 0,
+        "skill": 9,
+        "burst": 12,
+    }
+    norm_payload["characters"][0]["stop_points"]["er_target"] = 0
+
+    bad_talent_high = json.loads(json.dumps(fixture))
+    bad_talent_high["characters"][0]["stop_points"]["talent_targets"]["burst"] = 14
+
+    bad_talent_neg = json.loads(json.dumps(fixture))
+    bad_talent_neg["characters"][0]["stop_points"]["talent_targets"]["normal"] = -1
+
+    bad_er_neg = json.loads(json.dumps(fixture))
+    bad_er_neg["characters"][0]["stop_points"]["er_target"] = -5
+
+    bad_er_high = json.loads(json.dumps(fixture))
+    bad_er_high["characters"][0]["stop_points"]["er_target"] = 450
+
+    runner_js = """
+const fs = require('fs');
+const data = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+const validateFn = new Function('$input', '$env', '$', data.validateJs);
+const cfg = {
+  defaultVersion: '7.2-2026w50',
+  gameVersion: '7.2',
+  outputPath: '/tmp/meta.json',
+  publishMode: 'local',
+};
+const $ = (name) => {
+  if (name === 'Config / Context') return { first: () => ({ json: cfg }) };
+  if (name === 'Build LLM Prompt') {
+    return { first: () => ({ json: { sources: data.sources } }) };
+  }
+  throw new Error('Missing node: ' + name);
+};
+const out = {};
+for (const [k, p] of Object.entries(data.cases)) {
+  try {
+    const res = validateFn({ first: () => ({ json: p }) }, { META_PUBLISH_MODE: 'local' }, $);
+    out[k] = { ok: true, stopPoints: res[0].json.meta.characters[0].stop_points };
+  } catch (err) {
+    out[k] = { ok: false, error: String(err && err.message ? err.message : err) };
+  }
+}
+process.stdout.write(JSON.stringify(out));
+"""
+    runner_file = tmp_path / "bounds_runner.js"
+    data_file = tmp_path / "bounds_data.json"
+    runner_file.write_text(runner_js, encoding="utf-8")
+    data_file.write_text(
+        json.dumps(
+            {
+                "validateJs": nodes["Validate & Normalize"]["parameters"]["jsCode"],
+                "sources": fixture["sources"],
+                "cases": {
+                    "normalized": norm_payload,
+                    "bad_talent_high": bad_talent_high,
+                    "bad_talent_neg": bad_talent_neg,
+                    "bad_er_neg": bad_er_neg,
+                    "bad_er_high": bad_er_high,
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    proc = subprocess.run([node, str(runner_file), str(data_file)], capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+    res = json.loads(proc.stdout)
+
+    assert res["normalized"]["ok"] is True
+    assert res["normalized"]["stopPoints"]["talent_targets"] == {
+        "normal": 1,
+        "skill": 9,
+        "burst": 10,
+    }
+    assert res["normalized"]["stopPoints"]["er_target"] == 100
+
+    for bad_key in ("bad_talent_high", "bad_talent_neg"):
+        assert res[bad_key]["ok"] is False
+        assert "must be int 1..10" in res[bad_key]["error"]
+    for bad_key in ("bad_er_neg", "bad_er_high"):
+        assert res[bad_key]["ok"] is False
+        assert "must be between 100 and 400" in res[bad_key]["error"]
+
+
+def test_stage2_set_name_enum_and_validate_drops_non_ambr_set_options(tmp_path: Path) -> None:
+    """Regression: weapon names / non-Ambr sets in recommended_sets must not abort the run.
+
+    A real run died on ``characters[104].recommended_sets[1]`` holding the polearm
+    "Bloodsoaked Ruins". Stage 2 now constrains set_name to Ambr sets via enum, and
+    Validate & Normalize drops bad options, failing only when none remain.
+    """
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js not installed")
+
+    workflow = json.loads(WORKFLOW_PATH.read_text(encoding="utf-8"))
+    codes = {
+        n["name"]: n["parameters"]["jsCode"]
+        for n in workflow["nodes"]
+        if "jsCode" in n["parameters"]
+    }
+    fixture = json.loads(VALID_FIXTURE.read_text(encoding="utf-8"))
+
+    def _w(name: str, rarity: int, rank: int) -> dict[str, Any]:
+        return {"name": name, "rarity": rarity, "rank": rank, "refinement": None, "notes": ""}
+
+    def _opt(*pieces: tuple[str, int]) -> dict[str, Any]:
+        return {"pieces": [{"set_name": s, "count": c} for s, c in pieces], "notes": ""}
+
+    def make_char(
+        name: str, hoyo_id: int, weapons: list[dict[str, Any]], sets: list[dict[str, Any]]
+    ) -> dict[str, Any]:
+        c = json.loads(json.dumps(fixture["characters"][0]))
+        c["name"] = name
+        c["hoyo_id"] = hoyo_id
+        c["ranked_weapons"] = weapons
+        c["recommended_sets"] = sets
+        return c
+
+    def _slot(char: str, role: str, req: bool) -> dict[str, Any]:
+        return {"character": char, "role": role, "required": req, "substitutes": []}
+
+    characters = [
+        # Bad option FIRST: the weapon-name option is dropped and the valid one becomes [0].
+        make_char(
+            "Xiangling",
+            10000023,
+            [_w("Bloodsoaked Ruins", 5, 1), _w("The Catch", 4, 2)],
+            [_opt(("Bloodsoaked Ruins", 4)), _opt(("Deepwood Memories", 4))],
+        ),
+        # Bad half of a 2+2: the whole option goes, not just the piece.
+        # "Staff of Homa" is only in the Ambr weapon catalog, so this also checks
+        # that a weapon name is never fuzzy-matched onto a set.
+        make_char(
+            "Raiden Shogun",
+            10000052,
+            [_w("Engulfing Lightning", 5, 1)],
+            [
+                _opt(("Deepwood Memories", 4)),
+                _opt(("Staff of Homa", 2), ("Deepwood Memories", 2)),
+            ],
+        ),
+        # Hallucinated set dropped; fuzzy plural still canonicalized to the Ambr name.
+        make_char(
+            "Ifa",
+            10000113,
+            [_w("Mappa Mare", 4, 1)],
+            [
+                _opt(("Totally Made Up Set", 4)),
+                _opt(("Disenchantment in Deep Shadows", 4)),
+            ],
+        ),
+        make_char(
+            "Chongyun",
+            10000036,
+            [_w("Wolf's Gravestone", 5, 1)],
+            [_opt(("Deepwood Memories", 4))],
+        ),
+    ]
+    payload = {
+        "schema_version": 1,
+        "version": "7.2-2026w50",
+        "generated_at": "2026-12-08T00:00:00Z",
+        "game_version": "7.2",
+        "sources": fixture["sources"],
+        "characters": characters,
+        "teams": [
+            {
+                "key": "xiangling-raiden-ifa-chongyun",
+                "name": "Test Team",
+                "archetype": "Test",
+                "rank": 1,
+                "usage_pct": None,
+                "mode": "abyss",
+                "notes": "",
+                "slots": [
+                    _slot("Xiangling", "On-Field DPS", True),
+                    _slot("Raiden Shogun", "Sub-DPS", False),
+                    _slot("Ifa", "Support", False),
+                    _slot("Chongyun", "Sub-DPS", False),
+                ],
+            }
+        ],
+    }
+    ambr_sets = ["Deepwood Memories", "Disenchantment in Deep Shadow"]
+    ambr_context = {
+        "sources": fixture["sources"],
+        "ambrAvatars": [
+            {"name": "Xiangling", "hoyo_id": 10000023, "weapon_type": "Polearm", "rarity": 4},
+            {"name": "Raiden Shogun", "hoyo_id": 10000052, "weapon_type": "Polearm", "rarity": 5},
+            {"name": "Ifa", "hoyo_id": 10000113, "weapon_type": "Catalyst", "rarity": 4},
+            {"name": "Chongyun", "hoyo_id": 10000036, "weapon_type": "Claymore", "rarity": 4},
+        ],
+        "ambrWeaponCatalog": [
+            {"name": "Bloodsoaked Ruins", "weapon_type": "Polearm", "rarity": 5},
+            {"name": "The Catch", "weapon_type": "Polearm", "rarity": 4},
+            {"name": "Engulfing Lightning", "weapon_type": "Polearm", "rarity": 5},
+            {"name": "Staff of Homa", "weapon_type": "Polearm", "rarity": 5},
+            {"name": "Mappa Mare", "weapon_type": "Catalyst", "rarity": 4},
+            {"name": "Wolf's Gravestone", "weapon_type": "Claymore", "rarity": 5},
+        ],
+        "ambrArtifactSets": ambr_sets,
+    }
+
+    # No valid option left: options are kept as-is, so the weapon-name guard still
+    # fails the run (also for a weapon that is only in the Ambr catalog), while an
+    # unknown non-weapon set passes through unchanged as before.
+    all_bad = json.loads(json.dumps(payload))
+    all_bad["characters"][3]["recommended_sets"] = [_opt(("Bloodsoaked Ruins", 4))]
+    ambr_only_weapon = json.loads(json.dumps(payload))
+    ambr_only_weapon["characters"][3]["recommended_sets"] = [_opt(("Staff of Homa", 4))]
+    unknown_set = json.loads(json.dumps(payload))
+    unknown_set["characters"][3]["recommended_sets"] = [_opt(("Brand New Set", 4))]
+
+    # Stage 1 output fed to Split Character Batches.
+    stage1_choice = {
+        "finish_reason": "stop",
+        "message": {
+            "content": json.dumps(
+                {
+                    "teams": payload["teams"],
+                    "roster": [
+                        {"name": c["name"], "tier": c["tier"], "role": c["role"]}
+                        for c in characters
+                    ],
+                }
+            )
+        },
+    }
+
+    runner_js = r"""
+const fs = require('fs');
+const data = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+const logs = [];
+console.warn = (...args) => logs.push(args.join(' '));
+
+const cfgFn = new Function('$env', data.codes['Config / Context']);
+const splitFn = new Function('$input', '$', data.codes['Split Character Batches']);
+const validateFn = new Function('$input', '$env', '$', data.codes['Validate & Normalize']);
+const cfg = { ...cfgFn({ META_LLM_MODEL: 'test-model' })[0].json, outputPath: '/tmp/meta.json' };
+const clone = (x) => JSON.parse(JSON.stringify(x));
+
+function findProp(schema, prop) {
+  if (!schema || typeof schema !== 'object') return null;
+  if (schema.properties && schema.properties[prop]) return schema.properties[prop];
+  for (const v of Object.values(schema)) {
+    const hit = findProp(v, prop);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+function splitSetNameSchema(artifactSets) {
+  const ctx = {
+    sources: data.ambrContext.sources,
+    fetchedAt: '2026-12-08T00:00:00Z',
+    ambrAvatars: data.ambrContext.ambrAvatars,
+    ambrWeaponsByType: { Polearm: ['Bloodsoaked Ruins'] },
+    ambrArtifactSets: artifactSets,
+    buildExcerpts: [],
+  };
+  const $ = (name) => {
+    if (name === 'Config / Context') return { first: () => ({ json: cfg }) };
+    if (name === 'Build Teams & Roster Prompt') return { first: () => ({ json: ctx }) };
+    throw new Error('Unexpected node: ' + name);
+  };
+  const items = splitFn({ first: () => ({ json: { choices: [data.stage1Choice] } }) }, $);
+  return items.map((it) =>
+    findProp(it.json.llmRequestBody.response_format.json_schema.schema, 'set_name')
+  );
+}
+
+function runValidate(payload, withAmbr) {
+  const $ = (name) => {
+    if (name === 'Config / Context') return { first: () => ({ json: cfg }) };
+    if (withAmbr && name === 'Build Teams & Roster Prompt') {
+      return { first: () => ({ json: data.ambrContext }) };
+    }
+    if (!withAmbr && name === 'Build LLM Prompt') {
+      return { first: () => ({ json: { sources: payload.sources } }) };
+    }
+    throw new Error('Missing node: ' + name);
+  };
+  try {
+    const out = validateFn(
+      { first: () => ({ json: clone(payload) }) },
+      { META_PUBLISH_MODE: 'local' },
+      $
+    );
+    return { ok: true, meta: out[0].json.meta };
+  } catch (err) {
+    return { ok: false, error: String(err && err.message ? err.message : err) };
+  }
+}
+
+const result = {
+  enumSchemas: splitSetNameSchema(data.ambrSets),
+  plainSchemas: splitSetNameSchema([]),
+  ambr: runValidate(data.payload, true),
+  allBad: runValidate(data.allBad, true),
+  ambrOnlyWeapon: runValidate(data.ambrOnlyWeapon, true),
+  unknownSet: runValidate(data.unknownSet, true),
+  legacy: runValidate(data.payload, false),
+};
+result.logs = logs;
+process.stdout.write(JSON.stringify(result));
+"""
+    runner_file = tmp_path / "set_guard_runner.js"
+    data_file = tmp_path / "set_guard_data.json"
+    runner_file.write_text(runner_js, encoding="utf-8")
+    data_file.write_text(
+        json.dumps(
+            {
+                "codes": codes,
+                "payload": payload,
+                "allBad": all_bad,
+                "ambrOnlyWeapon": ambr_only_weapon,
+                "unknownSet": unknown_set,
+                "ambrContext": ambr_context,
+                "ambrSets": ambr_sets,
+                "stage1Choice": stage1_choice,
+            }
+        ),
+        encoding="utf-8",
+    )
+    proc = subprocess.run([node, str(runner_file), str(data_file)], capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+    res = json.loads(proc.stdout)
+
+    # Layer 1: Stage 2 schema pins set_name to the Ambr sets; plain string without Ambr.
+    assert res["enumSchemas"], "Split Character Batches produced no batches"
+    for schema in res["enumSchemas"]:
+        assert schema == {"type": "string", "enum": ambr_sets}
+    for schema in res["plainSchemas"]:
+        assert schema == {"type": "string"}
+
+    # Layer 2: bad options dropped, valid ones kept in order and canonicalized.
+    assert res["ambr"]["ok"], res["ambr"].get("error")
+    by_char = {c["name"]: c for c in res["ambr"]["meta"]["characters"]}
+
+    def set_names(name: str) -> list[list[tuple[str, int]]]:
+        return [
+            [(p["set_name"], p["count"]) for p in opt["pieces"]]
+            for opt in by_char[name]["recommended_sets"]
+        ]
+
+    assert set_names("Xiangling") == [[("Deepwood Memories", 4)]]
+    assert set_names("Raiden Shogun") == [[("Deepwood Memories", 4)]]
+    assert set_names("Ifa") == [[("Disenchantment in Deep Shadow", 4)]]
+    assert set_names("Chongyun") == [[("Deepwood Memories", 4)]]
+    # Weapons are untouched by the set guard.
+    assert [w["name"] for w in by_char["Xiangling"]["ranked_weapons"]] == [
+        "Bloodsoaked Ruins",
+        "The Catch",
+    ]
+
+    # Every drop is logged with the character and the offending set names.
+    dropped = [line for line in res["logs"] if "dropped recommended_sets" in line]
+    assert any("Xiangling" in line and "Bloodsoaked Ruins" in line for line in dropped)
+    assert any("Raiden Shogun" in line and "Staff of Homa" in line for line in dropped)
+    assert any("Ifa" in line and "Totally Made Up Set" in line for line in dropped)
+    assert not any("Chongyun" in line for line in dropped)
+
+    # No valid option left -> options kept, and the weapon-name guard fails the run.
+    assert not res["allBad"]["ok"]
+    assert "cannot be used as an artifact set" in res["allBad"]["error"]
+    assert "Bloodsoaked Ruins" in res["allBad"]["error"]
+    assert not res["ambrOnlyWeapon"]["ok"]
+    assert "cannot be used as an artifact set" in res["ambrOnlyWeapon"]["error"]
+    assert "Staff of Homa" in res["ambrOnlyWeapon"]["error"]
+    # An unknown non-weapon set with no valid alternative passes through unchanged.
+    assert res["unknownSet"]["ok"], res["unknownSet"].get("error")
+    unknown_chongyun = next(
+        c for c in res["unknownSet"]["meta"]["characters"] if c["name"] == "Chongyun"
+    )
+    assert unknown_chongyun["recommended_sets"][0]["pieces"][0]["set_name"] == "Brand New Set"
+
+    # Legacy mode (no Ambr context): the old weapon-name guard still fails hard.
+    assert not res["legacy"]["ok"]
+    assert "cannot be used as an artifact set" in res["legacy"]["error"]
+    assert "Bloodsoaked Ruins" in res["legacy"]["error"]

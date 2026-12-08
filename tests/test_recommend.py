@@ -1469,3 +1469,665 @@ def test_joint_pair_selection_reassigns_substitutes_and_protects_primary_dps() -
     # Verify all 8 active team members are strictly disjoint
     active_ids = [hid for t in plan_fwd.teams if t.active for hid in t.member_hoyo_ids]
     assert len(active_ids) == len(set(active_ids)) == 8
+
+
+def test_substitute_selection_prefers_more_ready_higher_tier_and_is_deterministic() -> None:
+    artifacts_ready = _artifacts()
+    roster = (
+        _snapshot(9901, "Skirk", level=90, weapon_level=90, talents=Talents(1, 9, 9)),
+        _snapshot(9902, "Escoffier", level=90, weapon_level=90, talents=Talents(1, 9, 9)),
+        _snapshot(9903, "Mona", level=80, weapon_level=80, talents=Talents(1, 6, 8)),
+        _snapshot(
+            9904,
+            "Xingqiu",
+            level=80,
+            weapon_level=80,
+            talents=Talents(1, 6, 6),
+            artifacts=(),
+            stats=(),
+        ),
+        _snapshot(
+            9905,
+            "Yelan",
+            level=90,
+            weapon_level=90,
+            talents=Talents(1, 9, 9),
+            artifacts=artifacts_ready,
+            stats=(CharacterStat("Energy Recharge", "180%"),),
+        ),
+        _snapshot(
+            9906,
+            "SubFirst",
+            level=80,
+            weapon_level=80,
+            talents=Talents(1, 8, 9),
+            artifacts=artifacts_ready,
+            stats=(CharacterStat("Energy Recharge", "140%"),),
+        ),
+        _snapshot(
+            9907,
+            "SubSecond",
+            level=80,
+            weapon_level=80,
+            talents=Talents(1, 8, 9),
+            artifacts=artifacts_ready,
+            stats=(CharacterStat("Energy Recharge", "140%"),),
+        ),
+    )
+    meta_chars = (
+        _meta_char("Skirk", hoyo_id=9901, tier="S"),
+        _meta_char("Escoffier", hoyo_id=9902, tier="S"),
+        _meta_char("Mona", hoyo_id=9903, tier="A"),
+        _meta_char("Xingqiu", hoyo_id=9904, tier="A"),
+        _meta_char("Yelan", hoyo_id=9905, tier="S"),
+        _meta_char("Furina", tier="S+"),
+        _meta_char("SubFirst", hoyo_id=9906, tier="A"),
+        _meta_char("SubSecond", hoyo_id=9907, tier="A"),
+        _meta_char("Zhongli", tier="S"),
+    )
+    t_skirk = MetaTeam(
+        key="skirk-sub-choice",
+        name="Skirk Freeze",
+        archetype="Freeze",
+        rank=1,
+        usage_pct=20.0,
+        mode="abyss",
+        slots=(
+            MetaTeamSlot("Skirk", "On-Field DPS", required=True),
+            MetaTeamSlot("Escoffier", "Sub-DPS", required=True),
+            MetaTeamSlot("Furina", "Sub-DPS", required=False, substitutes=("Xingqiu", "Yelan")),
+            MetaTeamSlot(
+                "Zhongli", "Sustain", required=False, substitutes=("SubFirst", "SubSecond")
+            ),
+        ),
+    )
+
+    plan_a = recommend(roster, _meta(meta_chars, (t_skirk,)))
+    plan_b = recommend(tuple(reversed(roster)), _meta(meta_chars, (t_skirk,)))
+    assert plan_a == plan_b
+
+    team = plan_a.teams[0]
+    assert [s.assigned_character for s in team.slots] == [
+        "Skirk",
+        "Escoffier",
+        "Yelan",
+        "SubFirst",
+    ]
+
+
+def test_flat_threshold_benchmark_stat_mapping() -> None:
+    valid_arts = _artifacts()
+    roster = (
+        _snapshot(
+            9911,
+            "HpPass",
+            level=90,
+            weapon_level=90,
+            artifacts=valid_arts,
+            stats=(CharacterStat("Max HP", "38,500"), CharacterStat("Energy Recharge", "130%")),
+        ),
+        _snapshot(
+            9912,
+            "HpFail",
+            level=90,
+            weapon_level=90,
+            artifacts=valid_arts,
+            stats=(CharacterStat("Max HP", "32,000"), CharacterStat("Energy Recharge", "130%")),
+        ),
+        _snapshot(
+            9913,
+            "AtkPass",
+            level=90,
+            weapon_level=90,
+            artifacts=valid_arts,
+            stats=(CharacterStat("ATK", "3,600"), CharacterStat("Energy Recharge", "130%")),
+        ),
+        _snapshot(
+            9914,
+            "AtkFail",
+            level=90,
+            weapon_level=90,
+            artifacts=valid_arts,
+            stats=(CharacterStat("ATK", "3,100"), CharacterStat("Energy Recharge", "130%")),
+        ),
+        _snapshot(
+            9915,
+            "DefPass",
+            level=90,
+            weapon_level=90,
+            artifacts=valid_arts,
+            stats=(CharacterStat("DEF", "2,600"), CharacterStat("Energy Recharge", "130%")),
+        ),
+        _snapshot(
+            9916,
+            "SmallPct",
+            level=90,
+            weapon_level=90,
+            artifacts=valid_arts,
+            stats=(CharacterStat("Max HP", "38,500"), CharacterStat("Energy Recharge", "130%")),
+        ),
+    )
+    meta_chars = (
+        _meta_char(
+            "HpPass", hoyo_id=9911, er_target=120.0, stat_benchmarks=(StatBenchmark("HP%", 35000),)
+        ),
+        _meta_char(
+            "HpFail", hoyo_id=9912, er_target=120.0, stat_benchmarks=(StatBenchmark("HP%", 35000),)
+        ),
+        _meta_char(
+            "AtkPass", hoyo_id=9913, er_target=120.0, stat_benchmarks=(StatBenchmark("ATK%", 3500),)
+        ),
+        _meta_char(
+            "AtkFail", hoyo_id=9914, er_target=120.0, stat_benchmarks=(StatBenchmark("ATK%", 3500),)
+        ),
+        _meta_char(
+            "DefPass", hoyo_id=9915, er_target=120.0, stat_benchmarks=(StatBenchmark("DEF%", 2500),)
+        ),
+        _meta_char(
+            "SmallPct", hoyo_id=9916, er_target=120.0, stat_benchmarks=(StatBenchmark("HP%", 50),)
+        ),
+    )
+    team = _team("t-bench", ("HpPass", "AtkPass", "DefPass", "HpFail"))
+    plan = recommend(roster, _meta(meta_chars, (team,)))
+    by_name = {c.name: c for c in plan.characters}
+
+    assert by_name["HpPass"].artifacts_ready is True
+    assert by_name["HpFail"].artifacts_ready is False
+    assert "HP 32000/35000" in by_name["HpFail"].build_check
+
+    assert by_name["AtkPass"].artifacts_ready is True
+    assert by_name["AtkFail"].artifacts_ready is False
+    assert "ATK 3100/3500" in by_name["AtkFail"].build_check
+
+    assert by_name["DefPass"].artifacts_ready is True
+
+    # Small % threshold (< 1000) must NOT be remapped to flat Max HP
+    assert by_name["SmallPct"].artifacts_ready is False
+    assert "HP% ?/50" in by_name["SmallPct"].build_check
+
+
+def test_near_complete_strong_teams_beat_unfinished_high_usage_until_ready() -> None:
+    ready_arts = _artifacts()
+    # Team 1: Arlecchino Vaporize (S/S+ near-complete, usage_pct=None)
+    # Team 2: Neuvillette Hypercarry (C2+Sig, ~85% ready, usage_pct=0.41)
+    # Team 3: Skirk Freeze (Rank 2, high usage_pct=4.5, unfinished Escoffier Lv40 -> ~69%)
+    # Phase 1 should pick Arlecchino + Neuvillette; once both are Ready, Phase 2 activates Skirk.
+    neuv_arts = _artifacts(
+        sands=("HP%", "46.6%"),
+        goblet=("Hydro DMG Bonus", "46.6%"),
+        circlet=("CRIT DMG", "62.2%"),
+    )
+    roster_unfinished = (
+        _snapshot(
+            9921,
+            "Arlecchino",
+            level=90,
+            constellation=1,
+            weapon_level=90,
+            weapon_rarity=5,
+            weapon_name="Crimson Moon's Semblance",
+            talents=Talents(10, 8, 9),
+            artifacts=ready_arts,
+            stats=(CharacterStat("Energy Recharge", "130%"),),
+        ),
+        _snapshot(
+            9922,
+            "Yelan",
+            level=90,
+            weapon_level=90,
+            talents=Talents(1, 9, 10),
+            artifacts=ready_arts,
+            stats=(CharacterStat("Energy Recharge", "185%"),),
+        ),
+        _snapshot(
+            9923,
+            "Kaedehara Kazuha",
+            level=90,
+            weapon_level=90,
+            talents=Talents(1, 9, 9),
+            artifacts=ready_arts,
+            stats=(CharacterStat("Energy Recharge", "165%"),),
+        ),
+        _snapshot(
+            9924,
+            "Bennett",
+            level=90,
+            weapon_level=90,
+            talents=Talents(1, 8, 10),
+            artifacts=ready_arts,
+            stats=(CharacterStat("Energy Recharge", "200%"),),
+        ),
+        _snapshot(
+            9925,
+            "Neuvillette",
+            level=90,
+            constellation=2,
+            weapon_level=90,
+            weapon_rarity=5,
+            weapon_name="Tome of the Eternal Flow",
+            talents=Talents(10, 8, 9),
+            artifacts=neuv_arts,
+            stats=(CharacterStat("Energy Recharge", "125%"),),
+        ),
+        _snapshot(
+            9926,
+            "Mona",
+            level=80,
+            weapon_level=80,
+            talents=Talents(1, 6, 8),
+            artifacts=(),
+            stats=(),
+        ),
+        _snapshot(
+            9927,
+            "Zhongli",
+            level=90,
+            weapon_level=90,
+            talents=Talents(1, 9, 9),
+            artifacts=ready_arts,
+            stats=(CharacterStat("Energy Recharge", "150%"),),
+        ),
+        _snapshot(
+            9928,
+            "Fischl",
+            level=90,
+            weapon_level=90,
+            talents=Talents(1, 9, 9),
+            artifacts=ready_arts,
+            stats=(CharacterStat("Energy Recharge", "130%"),),
+        ),
+        _snapshot(
+            9933,
+            "Sucrose",
+            level=80,
+            weapon_level=80,
+            talents=Talents(1, 6, 8),
+            artifacts=(),
+            stats=(),
+        ),
+        _snapshot(
+            9929,
+            "Skirk",
+            level=80,
+            weapon_level=80,
+            talents=Talents(4, 6, 6),
+            artifacts=ready_arts,
+            stats=(CharacterStat("Energy Recharge", "120%"),),
+        ),
+        _snapshot(
+            9930,
+            "Escoffier",
+            level=40,
+            weapon_level=80,
+            talents=Talents(1, 1, 1),
+            artifacts=(),
+            stats=(),
+        ),
+        _snapshot(
+            9931,
+            "Rosaria",
+            level=80,
+            weapon_level=80,
+            talents=Talents(1, 6, 8),
+            artifacts=(),
+            stats=(),
+        ),
+        _snapshot(
+            9932,
+            "Xingqiu",
+            level=80,
+            weapon_level=80,
+            talents=Talents(1, 6, 8),
+            artifacts=(),
+            stats=(),
+        ),
+    )
+
+    meta_chars = (
+        _meta_char(
+            "Arlecchino",
+            hoyo_id=9921,
+            tier="S",
+            role="On-Field DPS",
+            er_target=100.0,
+            ranked_weapons=(MetaWeapon("Crimson Moon's Semblance", rarity=5, rank=1),),
+        ),
+        _meta_char("Yelan", hoyo_id=9922, tier="S", er_target=180.0),
+        _meta_char("Kaedehara Kazuha", hoyo_id=9923, tier="S", er_target=160.0),
+        _meta_char("Bennett", hoyo_id=9924, tier="S+", er_target=180.0),
+        _meta_char(
+            "Neuvillette",
+            hoyo_id=9925,
+            tier="S",
+            role="On-Field DPS",
+            er_target=120.0,
+            sands=("HP%",),
+            goblet=("Hydro DMG Bonus",),
+            circlet=("CRIT DMG",),
+            ranked_weapons=(MetaWeapon("Tome of the Eternal Flow", rarity=5, rank=1),),
+        ),
+        _meta_char("Mona", hoyo_id=9926, tier="A", er_target=160.0),
+        _meta_char("Zhongli", hoyo_id=9927, tier="S", er_target=130.0),
+        _meta_char("Fischl", hoyo_id=9928, tier="S", er_target=120.0),
+        _meta_char("Sucrose", hoyo_id=9933, tier="S+", er_target=160.0),
+        _meta_char("Skirk", hoyo_id=9929, tier="S", role="On-Field DPS", er_target=120.0),
+        _meta_char("Escoffier", hoyo_id=9930, tier="S", er_target=160.0),
+        _meta_char("Rosaria", hoyo_id=9931, tier="B", er_target=150.0),
+        _meta_char("Xingqiu", hoyo_id=9932, tier="A", er_target=180.0),
+        _meta_char("Furina", tier="S+", er_target=160.0),
+        _meta_char("Xilonen", tier="S+", er_target=160.0),
+    )
+
+    t_arle = MetaTeam(
+        key="arle-vape",
+        name="Arlecchino Vaporize",
+        archetype="Vaporize",
+        rank=6,
+        usage_pct=None,
+        mode="abyss",
+        slots=(
+            MetaTeamSlot("Arlecchino", "On-Field DPS", required=True),
+            MetaTeamSlot("Yelan", "Sub-DPS", required=False),
+            MetaTeamSlot("Kaedehara Kazuha", "Support", required=False),
+            MetaTeamSlot("Bennett", "Sustain", required=True),
+        ),
+    )
+    t_neuv = MetaTeam(
+        key="neuv-hyper",
+        name="Neuvillette Hypercarry",
+        archetype="Hypercarry",
+        rank=10,
+        usage_pct=0.41,
+        mode="abyss",
+        slots=(
+            MetaTeamSlot("Neuvillette", "On-Field DPS", required=True),
+            MetaTeamSlot("Furina", "Sub-DPS", required=False, substitutes=("Fischl",)),
+            MetaTeamSlot("Kaedehara Kazuha", "Support", required=False, substitutes=("Sucrose",)),
+            MetaTeamSlot("Xilonen", "Sustain", required=False, substitutes=("Zhongli",)),
+        ),
+    )
+    t_skirk = MetaTeam(
+        key="skirk-freeze",
+        name="Skirk Freeze Burst",
+        archetype="Freeze",
+        rank=2,
+        usage_pct=4.5,
+        mode="abyss",
+        slots=(
+            MetaTeamSlot("Skirk", "On-Field DPS", required=True),
+            MetaTeamSlot("Escoffier", "Sub-DPS", required=True),
+            MetaTeamSlot("Furina", "Sub-DPS", required=False, substitutes=("Mona",)),
+            MetaTeamSlot("Rosaria", "Support", required=False, substitutes=("Xingqiu",)),
+        ),
+    )
+
+    plan_p1 = recommend(roster_unfinished, _meta(meta_chars, (t_skirk, t_neuv, t_arle)))
+    assert set(plan_p1.active_team_keys) == {"arle-vape", "neuv-hyper"}
+
+    # Once Arlecchino Vaporize and Neuvillette's active members are Ready,
+    # Phase 2 automatically activates Skirk Freeze as Team 3.
+    ready_sucrose_roster = tuple(
+        _snapshot(
+            9933,
+            "Sucrose",
+            level=90,
+            weapon_level=90,
+            talents=Talents(1, 8, 9),
+            artifacts=ready_arts,
+            stats=(CharacterStat("Energy Recharge", "180%"),),
+        )
+        if c.hoyo_id == 9933
+        else c
+        for c in roster_unfinished
+    )
+    plan_p2 = recommend(ready_sucrose_roster, _meta(meta_chars, (t_skirk, t_neuv, t_arle)))
+    assert set(plan_p2.active_team_keys) == {"arle-vape", "neuv-hyper", "skirk-freeze"}
+
+
+def test_usage_pct_null_does_not_unfairly_outscore_top_usage_team() -> None:
+    arts = _artifacts()
+    roster = (
+        _snapshot(
+            9941,
+            "CarryA",
+            level=90,
+            weapon_level=90,
+            talents=Talents(1, 8, 9),
+            artifacts=arts,
+            stats=(CharacterStat("Energy Recharge", "160%"),),
+        ),
+        _snapshot(
+            9942,
+            "SupA1",
+            level=90,
+            weapon_level=90,
+            talents=Talents(1, 8, 9),
+            artifacts=arts,
+            stats=(CharacterStat("Energy Recharge", "160%"),),
+        ),
+        _snapshot(
+            9943,
+            "SupA2",
+            level=90,
+            weapon_level=90,
+            talents=Talents(1, 8, 9),
+            artifacts=arts,
+            stats=(CharacterStat("Energy Recharge", "160%"),),
+        ),
+        _snapshot(
+            9944,
+            "SupA3",
+            level=90,
+            weapon_level=90,
+            talents=Talents(1, 8, 9),
+            artifacts=arts,
+            stats=(CharacterStat("Energy Recharge", "160%"),),
+        ),
+        _snapshot(
+            9945,
+            "CarryB",
+            level=90,
+            weapon_level=90,
+            talents=Talents(1, 8, 9),
+            artifacts=arts,
+            stats=(CharacterStat("Energy Recharge", "160%"),),
+        ),
+        _snapshot(
+            9946,
+            "SupB1",
+            level=90,
+            weapon_level=90,
+            talents=Talents(1, 8, 9),
+            artifacts=arts,
+            stats=(CharacterStat("Energy Recharge", "160%"),),
+        ),
+        _snapshot(
+            9947,
+            "SupB2",
+            level=90,
+            weapon_level=90,
+            talents=Talents(1, 8, 9),
+            artifacts=arts,
+            stats=(CharacterStat("Energy Recharge", "160%"),),
+        ),
+        _snapshot(
+            9948,
+            "SupB3",
+            level=90,
+            weapon_level=90,
+            talents=Talents(1, 8, 9),
+            artifacts=arts,
+            stats=(CharacterStat("Energy Recharge", "160%"),),
+        ),
+    )
+    meta_chars = tuple(
+        _meta_char(n, hoyo_id=hid, tier="S")
+        for hid, n in (
+            (9941, "CarryA"),
+            (9942, "SupA1"),
+            (9943, "SupA2"),
+            (9944, "SupA3"),
+            (9945, "CarryB"),
+            (9946, "SupB1"),
+            (9947, "SupB2"),
+            (9948, "SupB3"),
+        )
+    )
+    t_top_usage = MetaTeam(
+        key="top-usage",
+        name="Top Usage",
+        archetype="Meta",
+        rank=1,
+        usage_pct=15.0,
+        mode="abyss",
+        slots=(
+            MetaTeamSlot("CarryA", "On-Field DPS", required=True),
+            MetaTeamSlot("SupA1", "Sub-DPS", required=True),
+            MetaTeamSlot("SupA2", "Support", required=True),
+            MetaTeamSlot("SupA3", "Sustain", required=True),
+        ),
+    )
+    t_null_guide = MetaTeam(
+        key="null-guide",
+        name="Null Guide",
+        archetype="Guide",
+        rank=2,
+        usage_pct=None,
+        mode="abyss",
+        slots=(
+            MetaTeamSlot("CarryB", "On-Field DPS", required=True),
+            MetaTeamSlot("SupB1", "Sub-DPS", required=True),
+            MetaTeamSlot("SupB2", "Support", required=True),
+            MetaTeamSlot("SupB3", "Sustain", required=True),
+        ),
+    )
+    plan = recommend(roster, _meta(meta_chars, (t_null_guide, t_top_usage)))
+    assert plan.teams[0].key == "top-usage"
+
+
+def test_weak_bc_team_does_not_get_near_complete_bonus_over_invested_s_team() -> None:
+    arts = _artifacts()
+    roster = (
+        _snapshot(
+            9951,
+            "WeakCarry",
+            level=90,
+            weapon_level=90,
+            talents=Talents(9, 9, 9),
+            artifacts=arts,
+            stats=(CharacterStat("Energy Recharge", "160%"),),
+        ),
+        _snapshot(
+            9952,
+            "WeakSup1",
+            level=90,
+            weapon_level=90,
+            talents=Talents(1, 9, 9),
+            artifacts=arts,
+            stats=(CharacterStat("Energy Recharge", "160%"),),
+        ),
+        _snapshot(
+            9953,
+            "WeakSup2",
+            level=90,
+            weapon_level=90,
+            talents=Talents(1, 9, 9),
+            artifacts=arts,
+            stats=(CharacterStat("Energy Recharge", "160%"),),
+        ),
+        _snapshot(
+            9954,
+            "WeakSup3",
+            level=90,
+            weapon_level=90,
+            talents=Talents(1, 9, 9),
+            artifacts=arts,
+            stats=(CharacterStat("Energy Recharge", "160%"),),
+        ),
+        _snapshot(
+            9955,
+            "StrongCarry",
+            level=90,
+            constellation=2,
+            weapon_level=90,
+            weapon_rarity=5,
+            weapon_name="Signature Sword",
+            talents=Talents(9, 9, 9),
+            artifacts=arts,
+            stats=(CharacterStat("Energy Recharge", "160%"),),
+        ),
+        _snapshot(
+            9956,
+            "StrongSup1",
+            level=85,
+            weapon_level=80,
+            talents=Talents(1, 8, 8),
+            artifacts=arts,
+            stats=(CharacterStat("Energy Recharge", "160%"),),
+        ),
+        _snapshot(
+            9957,
+            "StrongSup2",
+            level=85,
+            weapon_level=80,
+            talents=Talents(1, 8, 8),
+            artifacts=arts,
+            stats=(CharacterStat("Energy Recharge", "160%"),),
+        ),
+        _snapshot(
+            9958,
+            "StrongSup3",
+            level=85,
+            weapon_level=80,
+            talents=Talents(1, 8, 8),
+            artifacts=arts,
+            stats=(CharacterStat("Energy Recharge", "160%"),),
+        ),
+    )
+    # Weak team has B/C/B/B (meta_tier_sum = 7 < 14 -> NO near_complete_bonus);
+    # Strong team has S+/S/S/S (meta_tier_sum = 17 >= 14).
+    meta_chars = (
+        _meta_char("WeakCarry", hoyo_id=9951, tier="B"),
+        _meta_char("WeakSup1", hoyo_id=9952, tier="C"),
+        _meta_char("WeakSup2", hoyo_id=9953, tier="B"),
+        _meta_char("WeakSup3", hoyo_id=9954, tier="B"),
+        _meta_char(
+            "StrongCarry",
+            hoyo_id=9955,
+            tier="S+",
+            ranked_weapons=(MetaWeapon("Signature Sword", rarity=5, rank=1),),
+        ),
+        _meta_char("StrongSup1", hoyo_id=9956, tier="S"),
+        _meta_char("StrongSup2", hoyo_id=9957, tier="S"),
+        _meta_char("StrongSup3", hoyo_id=9958, tier="S"),
+    )
+    t_weak = MetaTeam(
+        key="weak-bc",
+        name="Weak B/C",
+        archetype="Hyper",
+        rank=18,
+        usage_pct=0.05,
+        mode="abyss",
+        slots=(
+            MetaTeamSlot("WeakCarry", "On-Field DPS", required=True),
+            MetaTeamSlot("WeakSup1", "Sub-DPS", required=True),
+            MetaTeamSlot("WeakSup2", "Support", required=True),
+            MetaTeamSlot("WeakSup3", "Sustain", required=True),
+        ),
+    )
+    t_strong = MetaTeam(
+        key="strong-s",
+        name="Strong S+",
+        archetype="Meta",
+        rank=4,
+        usage_pct=3.5,
+        mode="abyss",
+        slots=(
+            MetaTeamSlot("StrongCarry", "On-Field DPS", required=True),
+            MetaTeamSlot("StrongSup1", "Sub-DPS", required=True),
+            MetaTeamSlot("StrongSup2", "Support", required=True),
+            MetaTeamSlot("StrongSup3", "Sustain", required=True),
+        ),
+    )
+    plan = recommend(roster, _meta(meta_chars, (t_weak, t_strong)))
+    assert plan.teams[0].key == "strong-s"
