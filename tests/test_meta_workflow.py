@@ -282,16 +282,32 @@ def test_weekly_workflow_structure_wiring_and_secret_hygiene() -> None:
     assert "mkdirSync" in all_code
 
     # Publish routing & env var references (no hardcoded secrets).
-    assert "META_PUBLISH_MODE" in text
-    assert "META_OUTPUT_PATH" in text
-    assert "META_R2_UPLOAD_URL" in text
-    assert "META_R2_UPLOAD_TOKEN" in text
-    assert "META_LLM_BASE_URL" in text
-    assert "META_LLM_API_KEY" in text
-    assert "META_GAME8_TEAMS_SOURCE_URL" in text
-    assert "META_PRYDWEN_CHARS_SOURCE_URL" in text
+    for expected_var in (
+        "META_PUBLISH_MODE",
+        "META_OUTPUT_PATH",
+        "META_R2_UPLOAD_URL",
+        "META_R2_UPLOAD_TOKEN",
+        "META_LLM_BASE_URL",
+        "META_LLM_MODEL",
+        "META_LLM_TEAMS_MODEL",
+        "META_LLM_BUILDS_MODEL",
+        "META_LLM_MAX_TOKENS",
+        "META_CHAR_BATCH_SIZE",
+        "META_LLM_API_KEY",
+        "META_GAME8_TEAMS_SOURCE_URL",
+        "META_PRYDWEN_CHARS_SOURCE_URL",
+        "META_ASTRAVOY_TEAMS_SOURCE_URL",
+        "META_ASTRAVOY_META_SOURCE_URL",
+        "META_AZA_ABYSS_SOURCE_URL",
+        "META_GAME8_TIER_SOURCE_URL",
+        "META_GENSHINGG_BUILDS_SOURCE_URL",
+        "META_AMBR_AVATAR_URL",
+        "META_AMBR_WEAPON_URL",
+        "META_AMBR_RELIQUARY_URL",
+    ):
+        assert expected_var in text
     http_nodes = [n for n in nodes if n.get("type") == "n8n-nodes-base.httpRequest"]
-    assert len(http_nodes) >= 7  # 6 source fetches + LLM + optional R2 PUT
+    assert len(http_nodes) >= 17  # 11 web + 3 Ambr + 2 LLM + optional R2 PUT
     assert any("PUT" == node.get("parameters", {}).get("method") for node in nodes)
     assert not re.search(r"sk-[A-Za-z0-9]{16,}", text)
     assert not re.search(r"Bearer\s+[A-Za-z0-9._-]{16,}", text)
@@ -387,7 +403,7 @@ def test_workflow_build_llm_prompt_js_extracts_next_data_and_fails_on_empty_sour
         pytest.skip("node executable not available")
 
     workflow = json.loads(WORKFLOW_PATH.read_text(encoding="utf-8"))
-    prompt_node = next(n for n in workflow["nodes"] if n["name"] == "Build LLM Prompt")
+    prompt_node = next(n for n in workflow["nodes"] if n["name"] == "Build Teams & Roster Prompt")
     prompt_js = prompt_node["parameters"]["jsCode"]
 
     next_data_payload = {
@@ -407,11 +423,84 @@ def test_workflow_build_llm_prompt_js_extracts_next_data_and_fails_on_empty_sour
         + json.dumps(next_data_payload)
         + "</script></head><body><main>Fallback text</main></body></html>"
     )
-    flight_blob = '1:[{"team":"Flins Ineffa Columbina Sucrose","mode":"abyss","usage":39.4}]' * 4
+    long_records = ",".join(
+        f'{{"className":"card-row p-4","team":"Flins Ineffa Columbina Sucrose #{i}","usage":39.4}}'
+        for i in range(450)
+    )
+    flight_blob = (
+        '1:I[12345,["/_next/static/chunks/abc.js"],"default"]\n'
+        '2:["$Sreact.fragment"]\n'
+        f"3:[{long_records},TAIL_MARKER_PRESERVED]"
+    )
     html_flight = (
         "<html><body><script>self.__next_f.push([1,"
         + json.dumps(flight_blob)
         + "])</script></body></html>"
+    )
+
+    ambr_avatar_payload = json.dumps(
+        {
+            "response": 200,
+            "data": {
+                "items": {
+                    "10000089": {
+                        "id": 10000089,
+                        "rank": 5,
+                        "name": "Furina",
+                        "weaponType": "WEAPON_SWORD_ONE_HAND",
+                    },
+                    "10000005-cryo": {
+                        "id": "10000005-cryo",
+                        "rank": 5,
+                        "name": "Traveler",
+                        "element": "Ice",
+                        "weaponType": "WEAPON_SWORD_ONE_HAND",
+                    },
+                    "10000007-cryo": {
+                        "id": "10000007-cryo",
+                        "rank": 5,
+                        "name": "Traveler",
+                        "element": "Ice",
+                        "weaponType": "WEAPON_SWORD_ONE_HAND",
+                    },
+                }
+            },
+        }
+    )
+    ambr_weapon_payload = json.dumps(
+        {
+            "response": 200,
+            "data": {
+                "items": {
+                    "11509": {
+                        "id": 11509,
+                        "rank": 5,
+                        "type": "WEAPON_SWORD_ONE_HAND",
+                        "name": "Splendor of Tranquil Waters",
+                    },
+                    "14402": {
+                        "id": 14402,
+                        "rank": 4,
+                        "type": "WEAPON_CATALYST",
+                        "name": "The Widsith",
+                    },
+                }
+            },
+        }
+    )
+    ambr_reliquary_payload = json.dumps(
+        {
+            "response": 200,
+            "data": {
+                "items": {
+                    "15040": {
+                        "id": 15040,
+                        "name": "Finale of the Deep Galleries",
+                        "levelList": [4, 5],
+                    }
+                }
+            },
+        }
     )
 
     runner_js = """
@@ -419,14 +508,18 @@ const fs = require('fs');
 const input = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
 const fn = new Function('$input', '$', 'require', input.jsCode);
 const cfg = {
-  defaultVersion: '7.2-2026w49',
+  defaultVersion: '7.2-2026w50',
   gameVersion: '7.2',
   outputPath: '/data/meta/meta.json',
   publishMode: 'local',
   llmModel: 'gpt-4o-mini',
-  abyssUrl: 'https://genshin.gg/tier-list/',
+  llmTeamsModel: 'gemini-3.5-pro',
+  llmBuildsModel: 'gemini-3.5-flash',
+  llmMaxTokens: null,
+  charBatchSize: 20,
+  abyssUrl: 'https://www.prydwen.gg/genshin-impact/tier-list',
   theaterUrl: 'https://genshin.gg/teams/',
-  kqmUrl: 'https://genshin.gg/builds/',
+  kqmUrl: 'https://keqingmains.com/',
   helperUrl: 'https://genshin-builds.com/en/teams',
 };
 const fakeRequire = (mod) => {
@@ -448,6 +541,12 @@ for (const [caseName, nodes] of Object.entries(input.cases)) {
     results[caseName] = {
       ok: true,
       validSourceCount: out[0].json.validSourceCount,
+      ambrAvatars: out[0].json.ambrAvatars,
+      ambrWeaponsByType: out[0].json.ambrWeaponsByType,
+      ambrArtifactSets: out[0].json.ambrArtifactSets,
+      model: body.model,
+      responseFormat: body.response_format,
+      hasMaxTokens: Object.prototype.hasOwnProperty.call(body, 'max_tokens'),
       systemPrompt: body.messages[0].content,
       userPrompt: JSON.parse(body.messages[1].content),
     };
@@ -467,12 +566,18 @@ process.stdout.write(JSON.stringify(results));
                 "cases": {
                     "structured": {
                         "Fetch Spiral Abyss Usage": {"statusCode": 200, "data": html_next_data},
-                        "Fetch Imaginarium Theater Usage": {"statusCode": 200, "data": html_flight},
+                        "Fetch AstraVoy Team Rankings": {"statusCode": 200, "data": html_flight},
                         "Fetch KeqingMains Guides": {
                             "statusCode": 500,
                             "data": "Server Error" * 40,
                         },
                         "Fetch Helper Team Guides": {"statusCode": 200, "data": "short"},
+                        "Fetch Ambr Avatars": {"statusCode": 200, "data": ambr_avatar_payload},
+                        "Fetch Ambr Weapons": {"statusCode": 200, "data": ambr_weapon_payload},
+                        "Fetch Ambr Reliquary": {
+                            "statusCode": 200,
+                            "data": ambr_reliquary_payload,
+                        },
                     },
                     "all_failed": {
                         "Fetch Spiral Abyss Usage": {
@@ -496,20 +601,567 @@ process.stdout.write(JSON.stringify(results));
     ok_res = results["structured"]
     assert ok_res["ok"] is True
     assert ok_res["validSourceCount"] == 2
+    assert ok_res["model"] == "gemini-3.5-pro"
+    assert ok_res["responseFormat"]["type"] == "json_schema"
+    assert ok_res["responseFormat"]["json_schema"]["strict"] is True
+    assert ok_res["responseFormat"]["json_schema"]["name"] == "stage1_teams_and_roster"
+    stage1_props = ok_res["responseFormat"]["json_schema"]["schema"]["properties"]
+    assert "teams" in stage1_props and "roster" in stage1_props
+    assert ok_res["hasMaxTokens"] is False
+    assert "MINIFIED" in ok_res["systemPrompt"]
     assert "Finale of the Deep Galleries" in ok_res["systemPrompt"]
     assert "The Widsith" in ok_res["systemPrompt"]
+
+    # Ambr dedup & canonical grounding checks
+    avatar_names = [a["name"] for a in ok_res["ambrAvatars"]]
+    assert avatar_names == ["Furina", "Traveler (Cryo)"]
+    assert "Splendor of Tranquil Waters" in ok_res["ambrWeaponsByType"]["Sword"]
+    assert "The Widsith" in ok_res["ambrWeaponsByType"]["Catalyst"]
+    assert ok_res["ambrArtifactSets"] == ["Finale of the Deep Galleries"]
 
     excerpts = {e["name"]: e for e in ok_res["userPrompt"]["fetched_excerpts"]}
     assert "[NEXT_DATA]" in excerpts["Prydwen Tier List"]["excerpt"]
     assert "Mavuika" in excerpts["Prydwen Tier List"]["excerpt"]
-    assert "[NEXT_FLIGHT]" in excerpts["Genshin.gg Meta Teams"]["excerpt"]
-    assert "Flins Ineffa" in excerpts["Genshin.gg Meta Teams"]["excerpt"]
+    astravoy_excerpt = excerpts["AstraVoy Team Rankings"]["excerpt"]
+    assert "[NEXT_FLIGHT]" in astravoy_excerpt
+    assert "TAIL_MARKER_PRESERVED" in astravoy_excerpt
+    assert "card-row p-4" not in astravoy_excerpt
+    assert "1:I[" not in astravoy_excerpt
     assert excerpts["KeqingMains Quick Guides"]["error"] == "HTTP 500"
-    assert excerpts["KeqingMains Quick Guides"]["excerpt"] == ""
     assert "Excerpt too short" in excerpts["GenshinBuilds Meta Teams"]["error"]
-    assert "Game8 Best Teams" in excerpts
-    assert "Prydwen Character Builds" in excerpts
+    assert "AstraVoy Endgame Meta" in excerpts
+    assert "AZA.GG Spiral Abyss" in excerpts
+    assert "Game8 Tier List" in excerpts
+    assert "Genshin.gg Character Builds" in excerpts
 
     fail_res = results["all_failed"]
     assert fail_res["ok"] is False
     assert "All meta sources failed" in fail_res["error"]
+
+
+def test_workflow_two_stage_batching_two_models_and_truncation_detection(tmp_path: Path) -> None:
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node executable not available")
+
+    workflow = json.loads(WORKFLOW_PATH.read_text(encoding="utf-8"))
+    nodes = {
+        n["name"]: n["parameters"]["jsCode"]
+        for n in workflow["nodes"]
+        if "jsCode" in n["parameters"]
+    }
+
+    base_fixture = json.loads(VALID_FIXTURE.read_text(encoding="utf-8"))
+    # Keep a minimal self-contained 1-team + 4-character payload so Split produces 2 batches of 2.
+    chars = base_fixture["characters"][:4]
+    fixture = {
+        **base_fixture,
+        "characters": chars,
+        "teams": [base_fixture["teams"][0]],
+    }
+    stage1_teams = fixture["teams"]
+    stage1_roster = [{"name": ch["name"], "tier": ch["tier"], "role": ch["role"]} for ch in chars]
+    ambr_avatars = [
+        {
+            "name": chars[0]["name"],
+            "hoyo_id": chars[0]["hoyo_id"],
+            "weapon_type": "Catalyst",
+            "rarity": 5,
+        },
+        {
+            "name": chars[1]["name"],
+            "hoyo_id": chars[1]["hoyo_id"],
+            "weapon_type": "Sword",
+            "rarity": 5,
+        },
+        {
+            "name": chars[2]["name"],
+            "hoyo_id": chars[2]["hoyo_id"],
+            "weapon_type": "Sword",
+            "rarity": 4,
+        },
+        {
+            "name": chars[3]["name"],
+            "hoyo_id": chars[3]["hoyo_id"],
+            "weapon_type": "Sword",
+            "rarity": 4,
+        },
+    ]
+
+    runner_js = """
+const fs = require('fs');
+const input = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+
+const cfgFn = new Function('$env', input.nodes['Config / Context']);
+const splitFn = new Function('$input', '$', input.nodes['Split Character Batches']);
+const assembleFn = new Function('$input', '$', input.nodes['Assemble Meta Payload']);
+const validateFn = new Function('$input', '$env', '$', input.nodes['Validate & Normalize']);
+
+const cfgDefault = cfgFn({ META_LLM_MODEL: 'base-model' })[0].json;
+const cfgTwoModel = cfgFn({
+  META_LLM_MODEL: 'base-model',
+  META_LLM_TEAMS_MODEL: 'gemini-3.5-pro',
+  META_LLM_BUILDS_MODEL: 'gemini-3.5-flash',
+  META_LLM_MAX_TOKENS: '49152',
+  META_CHAR_BATCH_SIZE: '2',
+})[0].json;
+
+const stage1Ctx = {
+  sources: input.fixture.sources,
+  fetchedAt: input.fixture.generated_at,
+  ambrAvatars: input.ambrAvatars,
+  ambrWeaponsByType: {
+    Catalyst: ['A Thousand Floating Dreams', 'The Widsith'],
+    Sword: ['Favonius Sword', 'Sacrificial Sword'],
+    Bow: ['Favonius Warbow'],
+  },
+  ambrArtifactSets: ['Deepwood Memories', 'Noblesse Oblige'],
+  buildExcerpts: [{ name: 'Prydwen Character Builds', kind: 'build_guide', excerpt: 'Guide text' }],
+};
+
+function runSplit(cfg, choice) {
+  const $input = { first: () => ({ json: { choices: [choice] } }) };
+  const $ = (name) => {
+    if (name === 'Config / Context') return { first: () => ({ json: cfg }) };
+    if (name === 'Build Teams & Roster Prompt') return { first: () => ({ json: stage1Ctx }) };
+    throw new Error('Unexpected node: ' + name);
+  };
+  try {
+    const items = splitFn($input, $);
+    return {
+      ok: true,
+      count: items.length,
+      models: items.map((it) => it.json.llmRequestBody.model),
+      maxTokens: items.map((it) => it.json.llmRequestBody.max_tokens ?? null),
+      batchChars: items.map((it) => it.json.batchChars.map((c) => c.name)),
+      weaponTypesInPrompt: items.map((it) =>
+        Object.keys(JSON.parse(it.json.llmRequestBody.messages[1].content).allowed_weapons_by_type)
+      ),
+      systemPrompt: items[0].json.llmRequestBody.messages[0].content,
+      responseFormat: items[0].json.llmRequestBody.response_format,
+      items,
+    };
+  } catch (err) {
+    return { ok: false, error: String(err && err.message ? err.message : err) };
+  }
+}
+
+const splitBatchCfg = { ...cfgTwoModel, charBatchSize: 2 };
+const stage1Truncated = runSplit(splitBatchCfg, {
+  finish_reason: 'MAX_TOKENS',
+  message: { content: '{"teams":[{"key":"t1"' },
+});
+
+const splitOk = runSplit(splitBatchCfg, {
+  finish_reason: 'stop',
+  message: { content: JSON.stringify({ teams: input.stage1Teams, roster: input.stage1Roster }) },
+});
+
+function runAssemble(cfg, batchChoices, splitItems) {
+  const $input = { all: () => batchChoices.map((c) => ({ json: { choices: [c] } })) };
+  const $ = (name) => {
+    if (name === 'Config / Context') return { first: () => ({ json: cfg }) };
+    if (name === 'Build Teams & Roster Prompt') return { first: () => ({ json: stage1Ctx }) };
+    if (name === 'Split Character Batches') return { all: () => splitItems };
+    throw new Error('Unexpected node: ' + name);
+  };
+  try {
+    const res = assembleFn($input, $);
+    return { ok: true, payload: res[0].json };
+  } catch (err) {
+    return { ok: false, error: String(err && err.message ? err.message : err) };
+  }
+}
+
+const batch0Chars = [{ ...input.chars[0], hoyo_id: null }, input.chars[1]];
+const batch1Chars = [input.chars[2], input.chars[3]];
+
+const stage2Truncated = runAssemble(
+  cfgTwoModel,
+  [
+    { finish_reason: 'stop', message: { content: JSON.stringify({ characters: batch0Chars }) } },
+    { finish_reason: 'length', message: { content: '{"characters":[{"name":"Yel' } },
+  ],
+  splitOk.items
+);
+
+const assembledOk = runAssemble(
+  cfgTwoModel,
+  [
+    { finish_reason: 'stop', message: { content: JSON.stringify({ characters: batch0Chars }) } },
+    {
+      finish_reason: 'stop',
+      message: { content: JSON.stringify({ characters: batch1Chars }) + '[instruction]' },
+    },
+  ],
+  splitOk.items
+);
+
+const stage2BadJson = runAssemble(
+  cfgTwoModel,
+  [
+    {
+      finish_reason: 'stop',
+      message: {
+        content: '{"characters":[{"name":"Nahida" "tier":"S+"}]}',
+      },
+    },
+    { finish_reason: 'stop', message: { content: JSON.stringify({ characters: batch1Chars }) } },
+  ],
+  splitOk.items
+);
+
+const validate$ = (name) => {
+  if (name === 'Config / Context') return { first: () => ({ json: cfgTwoModel }) };
+  if (name === 'Build Teams & Roster Prompt') return { first: () => ({ json: stage1Ctx }) };
+  throw new Error('Unexpected node: ' + name);
+};
+const validated = validateFn(
+  { first: () => ({ json: assembledOk.payload }) },
+  { META_PUBLISH_MODE: 'local' },
+  validate$
+)[0].json;
+
+let directTruncError = null;
+try {
+  validateFn(
+    {
+      first: () => ({
+        json: {
+          choices: [
+            { finish_reason: 'length', message: { content: '{"schema_version":1' } },
+          ],
+        },
+      }),
+    },
+    { META_PUBLISH_MODE: 'local' },
+    validate$
+  );
+} catch (err) {
+  directTruncError = String(err && err.message ? err.message : err);
+}
+
+let directBadJsonError = null;
+try {
+  validateFn(
+    {
+      first: () => ({
+        json: {
+          choices: [
+            {
+              finish_reason: 'stop',
+              message: { content: '{"schema_version":1 "broken":true}' },
+            },
+          ],
+        },
+      }),
+    },
+    { META_PUBLISH_MODE: 'local' },
+    validate$
+  );
+} catch (err) {
+  directBadJsonError = String(err && err.message ? err.message : err);
+}
+
+process.stdout.write(JSON.stringify({
+  cfgDefault: {
+    teamsModel: cfgDefault.llmTeamsModel,
+    buildsModel: cfgDefault.llmBuildsModel,
+    maxTokens: cfgDefault.llmMaxTokens,
+    batchSize: cfgDefault.charBatchSize,
+  },
+  cfgTwoModel: {
+    teamsModel: cfgTwoModel.llmTeamsModel,
+    buildsModel: cfgTwoModel.llmBuildsModel,
+    maxTokens: cfgTwoModel.llmMaxTokens,
+    batchSize: cfgTwoModel.charBatchSize,
+  },
+  stage1Truncated,
+  splitSummary: {
+    ok: splitOk.ok,
+    count: splitOk.count,
+    models: splitOk.models,
+    maxTokens: splitOk.maxTokens,
+    batchChars: splitOk.batchChars,
+    weaponTypesInPrompt: splitOk.weaponTypesInPrompt,
+    hasMinified: splitOk.systemPrompt.includes('MINIFIED'),
+    responseFormat: splitOk.responseFormat,
+  },
+  stage2Truncated,
+  stage2BadJson,
+  assembledCharHoyoIds: assembledOk.payload.characters.map((c) => [c.name, c.hoyo_id]),
+  validated: {
+    chars: validated.meta.characters.length,
+    teams: validated.meta.teams.length,
+    isPretty: validated.metaJson.includes('\\n  '),
+  },
+  directTruncError,
+  directBadJsonError,
+}));
+"""
+    runner_file = tmp_path / "two_stage_runner.js"
+    data_file = tmp_path / "two_stage_data.json"
+    runner_file.write_text(runner_js, encoding="utf-8")
+    data_file.write_text(
+        json.dumps(
+            {
+                "nodes": nodes,
+                "fixture": fixture,
+                "stage1Teams": stage1_teams,
+                "stage1Roster": stage1_roster,
+                "chars": chars,
+                "ambrAvatars": ambr_avatars,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    proc = subprocess.run([node, str(runner_file), str(data_file)], capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+    res = json.loads(proc.stdout)
+
+    assert res["cfgDefault"] == {
+        "teamsModel": "base-model",
+        "buildsModel": "base-model",
+        "maxTokens": None,
+        "batchSize": 20,
+    }
+    assert res["cfgTwoModel"] == {
+        "teamsModel": "gemini-3.5-pro",
+        "buildsModel": "gemini-3.5-flash",
+        "maxTokens": 49152,
+        "batchSize": 5,  # clamped to minimum 5 by Config / Context
+    }
+    assert res["stage1Truncated"]["ok"] is False
+    assert "truncated at max_tokens" in res["stage1Truncated"]["error"]
+
+    stage2_rf = res["splitSummary"].pop("responseFormat")
+    assert stage2_rf["type"] == "json_schema"
+    assert stage2_rf["json_schema"]["strict"] is True
+    assert stage2_rf["json_schema"]["name"] == "stage2_character_builds"
+    assert "characters" in stage2_rf["json_schema"]["schema"]["properties"]
+
+    assert res["splitSummary"] == {
+        "ok": True,
+        "count": 2,
+        "models": ["gemini-3.5-flash", "gemini-3.5-flash"],
+        "maxTokens": [49152, 49152],
+        "batchChars": [[chars[0]["name"], chars[1]["name"]], [chars[2]["name"], chars[3]["name"]]],
+        "weaponTypesInPrompt": [["Catalyst", "Sword"], ["Sword"]],
+        "hasMinified": True,
+    }
+
+    assert res["stage2Truncated"]["ok"] is False
+    assert "Stage 2 batch 2/2 truncated at max_tokens" in res["stage2Truncated"]["error"]
+
+    assert res["stage2BadJson"]["ok"] is False
+    assert "Stage 2 batch 1/2 invalid JSON" in res["stage2BadJson"]["error"]
+    assert "near=" in res["stage2BadJson"]["error"]
+
+    # Backfilled hoyo_id from Ambr when Stage 2 omitted it, and trailing [instruction] stripped
+    assert res["assembledCharHoyoIds"] == [[ch["name"], ch["hoyo_id"]] for ch in chars]
+    assert res["validated"] == {
+        "chars": len(chars),
+        "teams": len(stage1_teams),
+        "isPretty": True,
+    }
+    assert res["directTruncError"] is not None
+    assert "truncated at max_tokens" in res["directTruncError"]
+    assert res["directBadJsonError"] is not None
+    assert "Invalid LLM JSON" in res["directBadJsonError"]
+    assert "near=" in res["directBadJsonError"]
+
+
+def test_validate_and_normalize_ambr_canonicalization_and_weapon_guard(tmp_path: Path) -> None:
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js not installed")
+
+    workflow = json.loads(WORKFLOW_PATH.read_text(encoding="utf-8"))
+    nodes = {n["name"]: n for n in workflow["nodes"]}
+    fixture = json.loads(VALID_FIXTURE.read_text(encoding="utf-8"))
+
+    def make_char(
+        name: str,
+        hoyo_id: int | None,
+        weapons: list[dict[str, Any]],
+        set_name: str = "Deepwood Memories",
+    ) -> dict[str, Any]:
+        c = json.loads(json.dumps(fixture["characters"][0]))
+        c["name"] = name
+        c["hoyo_id"] = hoyo_id
+        c["recommended_sets"] = [{"pieces": [{"set_name": set_name, "count": 4}], "notes": ""}]
+        c["ranked_weapons"] = weapons
+        return c
+
+    def _w(name: str, rarity: int, rank: int, ref: int | None = None) -> dict[str, Any]:
+        return {"name": name, "rarity": rarity, "rank": rank, "refinement": ref, "notes": ""}
+
+    def _slot(char: str, role: str, req: bool) -> dict[str, Any]:
+        return {"character": char, "role": role, "required": req, "substitutes": []}
+
+    payload = {
+        "schema_version": 1,
+        "version": "7.2-2026w50",
+        "generated_at": "2026-12-08T00:00:00Z",
+        "game_version": "7.2",
+        "sources": fixture["sources"],
+        "characters": [
+            make_char(
+                "Raiden Shogun",
+                10000052,
+                [
+                    _w("Engulfing Lightning", 5, 1),
+                    _w("The Catch", 4, 2, 5),
+                    _w("The Stringless", 4, 3),
+                ],
+            ),
+            make_char(
+                "Chongyun",
+                10000036,
+                [
+                    _w("Wolf's Gravestone", 5, 1),
+                    _w("The Catch", 4, 2),
+                    _w("Sacrificial Greatsword", 4, 3),
+                ],
+            ),
+            make_char(
+                "Ifa",
+                10000113,
+                [_w("Map Mare", 4, 1)],
+                set_name="Disenchantment in Deep Shadows",
+            ),
+            make_char(
+                "Alhaitham",
+                10000078,
+                [
+                    _w("Light of Foliar Incision", 5, 1),
+                    _w("Primordial Jade Winged-Spear", 5, 2),
+                ],
+            ),
+        ],
+        "teams": [
+            {
+                "key": "raiden-chongyun-ifa-alhaitham",
+                "name": "Test Team",
+                "archetype": "Quickbloom",
+                "rank": 1,
+                "usage_pct": 12.5,
+                "mode": "abyss",
+                "notes": "",
+                "slots": [
+                    _slot("Raiden Shogun", "On-Field DPS", True),
+                    _slot("Chongyun", "Sub-DPS", False),
+                    _slot("Ifa", "Support", False),
+                    _slot("Alhaitham", "Sub-DPS", False),
+                ],
+            }
+        ],
+    }
+
+    ambr_context = {
+        "sources": fixture["sources"],
+        "ambrAvatars": [
+            {"name": "Raiden Shogun", "hoyo_id": 10000052, "weapon_type": "Polearm", "rarity": 5},
+            {"name": "Chongyun", "hoyo_id": 10000036, "weapon_type": "Claymore", "rarity": 4},
+            {"name": "Ifa", "hoyo_id": 10000113, "weapon_type": "Catalyst", "rarity": 4},
+            {"name": "Alhaitham", "hoyo_id": 10000078, "weapon_type": "Sword", "rarity": 5},
+        ],
+        "ambrWeaponCatalog": [
+            {"name": "Engulfing Lightning", "weapon_type": "Polearm", "rarity": 5},
+            {"name": '"The Catch"', "weapon_type": "Polearm", "rarity": 4},
+            {"name": "The Stringless", "weapon_type": "Bow", "rarity": 4},
+            {"name": "Wolf's Gravestone", "weapon_type": "Claymore", "rarity": 5},
+            {"name": "Sacrificial Greatsword", "weapon_type": "Claymore", "rarity": 4},
+            {"name": "Mappa Mare", "weapon_type": "Catalyst", "rarity": 4},
+            {"name": "Light of Foliar Incision", "weapon_type": "Sword", "rarity": 5},
+            {"name": "Primordial Jade Winged-Spear", "weapon_type": "Polearm", "rarity": 5},
+        ],
+        "ambrArtifactSets": [
+            "Deepwood Memories",
+            "Disenchantment in Deep Shadow",
+        ],
+    }
+
+    runner_js = """
+const fs = require('fs');
+const data = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+const validateFn = new Function('$input', '$env', '$', data.validateJs);
+const cfg = {
+  defaultVersion: '7.2-2026w50',
+  gameVersion: '7.2',
+  outputPath: '/tmp/meta.json',
+  publishMode: 'local',
+};
+
+const withAmbr$ = (name) => {
+  if (name === 'Config / Context') return { first: () => ({ json: cfg }) };
+  if (name === 'Build Teams & Roster Prompt') return { first: () => ({ json: data.ambrContext }) };
+  throw new Error('Unexpected node: ' + name);
+};
+const ambrRes = validateFn(
+  { first: () => ({ json: JSON.parse(JSON.stringify(data.payload)) }) },
+  { META_PUBLISH_MODE: 'local' },
+  withAmbr$
+)[0].json.meta;
+
+const legacy$ = (name) => {
+  if (name === 'Config / Context') return { first: () => ({ json: cfg }) };
+  if (name === 'Build LLM Prompt') {
+    return { first: () => ({ json: { sources: data.payload.sources } }) };
+  }
+  throw new Error('Missing node: ' + name);
+};
+const legacyRes = validateFn(
+  { first: () => ({ json: JSON.parse(JSON.stringify(data.payload)) }) },
+  { META_PUBLISH_MODE: 'local' },
+  legacy$
+)[0].json.meta;
+
+process.stdout.write(JSON.stringify({ ambrRes, legacyRes }));
+"""
+    runner_file = tmp_path / "ambr_guard_runner.js"
+    data_file = tmp_path / "ambr_guard_data.json"
+    runner_file.write_text(runner_js, encoding="utf-8")
+    data_file.write_text(
+        json.dumps(
+            {
+                "validateJs": nodes["Validate & Normalize"]["parameters"]["jsCode"],
+                "payload": payload,
+                "ambrContext": ambr_context,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    proc = subprocess.run([node, str(runner_file), str(data_file)], capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+    res = json.loads(proc.stdout)
+
+    by_char = {c["name"]: c for c in res["ambrRes"]["characters"]}
+    # Raiden (Polearm): 'The Catch' canonicalized to '"The Catch"', Bow 'The Stringless' dropped
+    assert [(w["name"], w["rank"]) for w in by_char["Raiden Shogun"]["ranked_weapons"]] == [
+        ("Engulfing Lightning", 1),
+        ('"The Catch"', 2),
+    ]
+    # Chongyun (Claymore): Polearm 'The Catch' dropped, remaining re-ranked 1..2
+    assert [(w["name"], w["rank"]) for w in by_char["Chongyun"]["ranked_weapons"]] == [
+        ("Wolf's Gravestone", 1),
+        ("Sacrificial Greatsword", 2),
+    ]
+    # Ifa (Catalyst): 'Map Mare' -> 'Mappa Mare', 'Disenchantment in Deep Shadows' -> singular
+    assert [(w["name"], w["rank"]) for w in by_char["Ifa"]["ranked_weapons"]] == [
+        ("Mappa Mare", 1),
+    ]
+    assert by_char["Ifa"]["recommended_sets"][0]["pieces"][0]["set_name"] == (
+        "Disenchantment in Deep Shadow"
+    )
+    # Alhaitham (Sword): Polearm 'Primordial Jade Winged-Spear' dropped
+    assert [(w["name"], w["rank"]) for w in by_char["Alhaitham"]["ranked_weapons"]] == [
+        ("Light of Foliar Incision", 1),
+    ]
+
+    # Legacy Build LLM Prompt (no Ambr context) still passes unchanged
+    legacy_by_char = {c["name"]: c for c in res["legacyRes"]["characters"]}
+    assert len(legacy_by_char["Raiden Shogun"]["ranked_weapons"]) == 3
+    assert legacy_by_char["Ifa"]["ranked_weapons"][0]["name"] == "Map Mare"

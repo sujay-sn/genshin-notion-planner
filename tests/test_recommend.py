@@ -413,6 +413,57 @@ def test_weapon_class_filtering_and_empty_after_filter() -> None:
     assert "Claymore User: ranked weapon 'Future Claymore' not found in AmbrData." in plan.warnings
 
 
+def test_quote_stripped_weapon_resolution_for_the_catch() -> None:
+    roster = (
+        _snapshot(10000052, "Raiden Shogun", element="Electro", weapon_type="Polearm"),
+        _snapshot(10000036, "Chongyun", element="Cryo", weapon_type="Claymore"),
+        _snapshot(10000032, "Bennett", element="Pyro", weapon_type="Sword"),
+        _snapshot(10000025, "Xingqiu", element="Hydro", weapon_type="Sword"),
+    )
+    meta = _meta(
+        characters=(
+            _meta_char(
+                "Raiden Shogun",
+                hoyo_id=10000052,
+                ranked_weapons=(MetaWeapon("The Catch", rarity=4, rank=1),),
+            ),
+            _meta_char(
+                "Chongyun",
+                hoyo_id=10000036,
+                ranked_weapons=(
+                    MetaWeapon("The Catch", rarity=4, rank=1),
+                    MetaWeapon("Wolf's Gravestone", rarity=5, rank=2),
+                ),
+            ),
+            _meta_char("Bennett", hoyo_id=10000032),
+            _meta_char("Xingqiu", hoyo_id=10000025),
+        ),
+        teams=(_team("t-catch", ("Raiden Shogun", "Chongyun", "Bennett", "Xingqiu")),),
+    )
+    ambr = AmbrData(
+        version="test",
+        avatars={
+            10000052: AmbrAvatar(10000052, "Raiden Shogun", "Electro", "Polearm", 5, None, ""),
+            10000036: AmbrAvatar(10000036, "Chongyun", "Cryo", "Claymore", 4, None, ""),
+        },
+        weapons={
+            13415: AmbrWeapon(13415, '"The Catch"', "Polearm", 4, ""),
+            12502: AmbrWeapon(12502, "Wolf's Gravestone", "Claymore", 5, ""),
+        },
+        artifact_sets={},
+        domains_by_item={},
+    )
+    plan = recommend(roster, meta, ambr_data=ambr)
+    by_id = {c.hoyo_id: c for c in plan.characters}
+
+    assert by_id[10000052].filtered_weapons == ()
+    assert "The Catch" in by_id[10000052].weapon_target
+    assert not any("Raiden Shogun" in w for w in plan.warnings)
+
+    assert [w.name for w in by_id[10000036].valid_weapons] == ["Wolf's Gravestone"]
+    assert by_id[10000036].filtered_weapons == (("The Catch", "Polearm, expected Claymore"),)
+
+
 def test_missing_meta_character_in_team_and_off_meta_bench() -> None:
     roster = (
         _snapshot(9001, "Carry", level=90, talents=Talents(8, 8, 8)),

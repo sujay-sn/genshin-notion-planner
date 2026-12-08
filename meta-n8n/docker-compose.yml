@@ -50,10 +50,22 @@ services:
       META_HELPER_SOURCE_URL: ${META_HELPER_SOURCE_URL:-https://genshin-builds.com/en/teams}
       META_GAME8_TEAMS_SOURCE_URL: ${META_GAME8_TEAMS_SOURCE_URL:-https://game8.co/games/Genshin-Impact/archives/301819}
       META_PRYDWEN_CHARS_SOURCE_URL: ${META_PRYDWEN_CHARS_SOURCE_URL:-https://www.prydwen.gg/genshin-impact/characters}
+      META_ASTRAVOY_TEAMS_SOURCE_URL: ${META_ASTRAVOY_TEAMS_SOURCE_URL:-https://astravoy.net/genshin/team-rankings}
+      META_ASTRAVOY_META_SOURCE_URL: ${META_ASTRAVOY_META_SOURCE_URL:-https://astravoy.net/genshin/endgame-meta}
+      META_AZA_ABYSS_SOURCE_URL: ${META_AZA_ABYSS_SOURCE_URL:-https://genshin.aza.gg/spiral-abyss}
+      META_GAME8_TIER_SOURCE_URL: ${META_GAME8_TIER_SOURCE_URL:-https://game8.co/games/Genshin-Impact/archives/297465}
+      META_GENSHINGG_BUILDS_SOURCE_URL: ${META_GENSHINGG_BUILDS_SOURCE_URL:-https://genshin.gg/builds/}
+      META_AMBR_AVATAR_URL: ${META_AMBR_AVATAR_URL:-https://gi.yatta.moe/api/v2/en/avatar}
+      META_AMBR_WEAPON_URL: ${META_AMBR_WEAPON_URL:-https://gi.yatta.moe/api/v2/en/weapon}
+      META_AMBR_RELIQUARY_URL: ${META_AMBR_RELIQUARY_URL:-https://gi.yatta.moe/api/v2/en/reliquary}
       META_R2_UPLOAD_URL: ${META_R2_UPLOAD_URL:-}
       META_R2_UPLOAD_TOKEN: ${META_R2_UPLOAD_TOKEN:-}
       META_LLM_BASE_URL: ${META_LLM_BASE_URL:-https://api.openai.com/v1}
       META_LLM_MODEL: ${META_LLM_MODEL:-gpt-4o-mini}
+      META_LLM_TEAMS_MODEL: ${META_LLM_TEAMS_MODEL:-}
+      META_LLM_BUILDS_MODEL: ${META_LLM_BUILDS_MODEL:-}
+      META_LLM_MAX_TOKENS: ${META_LLM_MAX_TOKENS:-}
+      META_CHAR_BATCH_SIZE: ${META_CHAR_BATCH_SIZE:-20}
       META_LLM_API_KEY: ${META_LLM_API_KEY:-}
     volumes:
       - n8n_data:/home/node/.n8n

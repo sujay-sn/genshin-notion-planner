@@ -529,28 +529,43 @@ def test_integrated_end_to_end_remediation_flow() -> None:
 
     # 1. recommend: team viability, missing ER, placeholder weapon, stop-point target_level
     rec_plan = recommend(roster, meta, ambr_data=ambr_data)
-    by_team = {t.key: t for t in rec_plan.teams}
     by_char = {c.name: c for c in rec_plan.characters}
 
+    def _slot_names(team: Any) -> set[str]:
+        return {s.requested_character for s in team.slots}
+
     # D-07: Unviable 3/4 team missing On-Field DPS / required=True is in Teams, NOT auto-activated
-    mavuika_team = by_team["mavuika-citlali-melt"]
+    mavuika_candidates = [
+        t for t in rec_plan.teams if {"Mavuika", "Citlali"}.issubset(_slot_names(t))
+    ]
+    assert mavuika_candidates
+    mavuika_team = next(
+        (t for t in mavuika_candidates if t.mode == "abyss"),
+        mavuika_candidates[0],
+    )
     assert mavuika_team.effective_owned == 3
     assert "Missing: Mavuika" in mavuika_team.notes
     assert mavuika_team.active is False
-    assert "mavuika-citlali-melt" not in rec_plan.active_team_keys
+    assert mavuika_team.key not in rec_plan.active_team_keys
 
     # Complete 4/4 team IS auto-activated
-    flins_team = by_team["flins-lunar-charged"]
+    flins_team = next(
+        t
+        for t in rec_plan.teams
+        if {"Flins", "Columbina", "Ineffa"}.issubset(_slot_names(t)) and t.active
+    )
     assert flins_team.effective_owned == 4
     assert flins_team.active is True
-    assert "flins-lunar-charged" in rec_plan.active_team_keys
+    assert flins_team.key in rec_plan.active_team_keys
 
-    # D-14: Columbina has er_current=None with er_target=180 -> Needs Artifacts + "ER ?/180%"
+    # D-14: Columbina has er_current=None with meta er_target -> Needs Artifacts + "ER ?/<target>%"
+    columbina_meta = next(c for c in meta.characters if c.name == "Columbina")
+    expected_er = int(round(columbina_meta.stop_points.er_target))
     columbina = by_char["Columbina"]
     assert columbina.guaranteed_ready is True
     assert columbina.artifacts_ready is False
     assert columbina.build_status == "Needs Artifacts"
-    assert "ER ?/180%" in columbina.build_check
+    assert f"ER ?/{expected_er}%" in columbina.build_check
 
     # D-15: Ineffa has Lv90 1* placeholder weapon -> never Ready
     ineffa = by_char["Ineffa"]
@@ -566,10 +581,14 @@ def test_integrated_end_to_end_remediation_flow() -> None:
     assert flins.priority == 1
     assert ineffa.priority == 2
 
-    # D-16: Alyosha honors stop_points.target_level == 80 (Ready at Lv80)
+    # D-16: Alyosha honors stop_points.target_level (clamped upward from Lv80)
+    alyosha_meta = next(c for c in meta.characters if c.name == "Alyosha")
     alyosha = by_char["Alyosha"]
-    assert alyosha.target_level == 80
-    assert alyosha.build_status == "Ready"
+    assert alyosha.target_level == max(alyosha_meta.stop_points.target_level, 80)
+    if alyosha_meta.stop_points.target_level <= 80:
+        assert alyosha.build_status == "Ready"
+    else:
+        assert alyosha.build_status != "Ready"
 
     # 2. FakeNotion sync: Roster -> Recommend -> read_build_targets -> cost_request
     fake = FakeNotion(honor_synced_name=True)
