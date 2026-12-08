@@ -50,11 +50,13 @@ meta-n8n/
 1. Open `http://localhost:5678` and complete initial local owner setup.
 2. Click **Add workflow → Import from File...** and select `meta-n8n/workflows/weekly-meta.json` (mounted read-only inside the container at `/data/workflows/weekly-meta.json`). If importing via the n8n CLI after owner setup, pass `--separate --input=/data/workflows` (single-workflow object format).
 3. Leave the workflow **inactive** during initial testing, then click **Test workflow** (Manual Trigger) to execute:
-   - **Config / Context** reads `$env.META_*` configuration and source URLs.
-   - Six parallel **HTTP Request** nodes fetch live v7.2 tier-list, teams, theorycrafting guides, and character builds (`prydwen.gg/genshin-impact/tier-list`, `genshin.gg/teams/`, `keqingmains.com/`, `genshin-builds.com/en/teams`, `game8.co/games/Genshin-Impact/archives/301819`, and `prydwen.gg/genshin-impact/characters`, all overridable via `META_*_SOURCE_URL`; `retryOnFail` + `continueRegularOutput`).
-   - **Merge** nodes join all six branches before **Build LLM Prompt** runs once.
-   - **Normalize Meta via LLM** calls `${META_LLM_BASE_URL}/chat/completions` with `response_format: { type: "json_object" }`.
-   - **Validate & Normalize** strips any markdown fences and enforces every rule in `meta-n8n/schema/meta.schema.json` (throwing on any violation so invalid output never overwrites `meta.json`).
+   - **Config / Context** reads `$env.META_*` configuration, per-stage model settings (`META_LLM_TEAMS_MODEL`, `META_LLM_BUILDS_MODEL`, `META_LLM_MAX_TOKENS`, `META_CHAR_BATCH_SIZE`), and all 14 source URLs.
+   - Fourteen parallel **HTTP Request** nodes fetch 11 live v7.2 web sources (`prydwen.gg` tier list & characters, `astravoy.net` team rankings & endgame meta, `genshin.aza.gg/spiral-abyss`, `genshin.gg` teams & builds, `keqingmains.com/`, `genshin-builds.com/en/teams`, and `game8.co` best teams & tier list) plus 3 canonical Project Amber JSON feeds (`gi.yatta.moe/api/v2/en/{avatar,weapon,reliquary}`), all overridable via `META_*` env vars (`retryOnFail` + `continueRegularOutput`).
+   - **Merge** nodes join all 14 branches before **Build Teams & Roster Prompt**, which strips Next.js flight/HTML CSS & DOM boilerplate without truncating game data.
+   - **LLM: Teams & Roster** (Stage 1, configurable via `META_LLM_TEAMS_MODEL`) extracts all distinct meta teams and full roster classification using minified single-line JSON.
+   - **Split Character Batches** merges Stage 1 teams/roster with canonical Project Amber avatars and splits the full roster into batches (`META_CHAR_BATCH_SIZE`, default `20`).
+   - **LLM: Character Builds Batch** (Stage 2, configurable via `META_LLM_BUILDS_MODEL`) generates build specs per batch grounded against Project Amber's canonical weapons and artifact sets, and **Assemble Meta Payload** merges all batches while checking `finish_reason` (`length`/`MAX_TOKENS`) on every response.
+   - **Validate & Normalize** strips any markdown fences, enforces every rule in `meta-n8n/schema/meta.schema.json` + semantic guards (throwing on any violation so invalid output never overwrites `meta.json`), and pretty-prints `meta.json`.
    - **Publish Routing** (`If Publish Local` / `If Publish R2`) routes based on `META_PUBLISH_MODE` (`local`, `r2_worker`, or `both`):
      - `local` / `both`: atomically writes a temp file in `path.dirname(META_OUTPUT_PATH)` and renames it to `/data/meta/meta.json` (`meta-n8n/output/meta.json` on the host).
      - `r2_worker` / `both`: `PUT`s `meta.json` to `META_R2_UPLOAD_URL` with `Authorization: Bearer <META_R2_UPLOAD_TOKEN>`.
