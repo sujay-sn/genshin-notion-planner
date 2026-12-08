@@ -553,6 +553,7 @@ def _sample_ambr_data() -> AmbrData:
             14403: AmbrWeapon(14403, "Sacrificial Fragments", "Catalyst", 4, ""),
             14302: AmbrWeapon(14302, "Magic Guide", "Catalyst", 3, ""),
             14402: AmbrWeapon(14402, "The Widsith", "Catalyst", 4, ""),
+            13415: AmbrWeapon(13415, '"The Catch"', "Polearm", 4, ""),
             12502: AmbrWeapon(12502, "Wolf's Gravestone", "Claymore", 5, ""),
         },
         artifact_sets={
@@ -703,6 +704,16 @@ def test_validate_meta_semantics_flags_all_defect_classes() -> None:
     raw3["characters"][1]["ranked_weapons"][0] = {"name": "Widsith", "rarity": 4, "rank": 1}
     issues_the = validate_meta_semantics(parse_meta(raw3), ambr)
     assert any("Catalyst, expected Sword" in msg for msg in issues_the)
+
+    # Quote-stripped fallback resolves 'The Catch' against Ambr '"The Catch"'
+    raw4 = _semantic_clean_raw()
+    # Arlecchino (Polearm) with unquoted 'The Catch' passes with zero issues
+    raw4["characters"][4]["ranked_weapons"][0] = {"name": "The Catch", "rarity": 4, "rank": 1}
+    assert validate_meta_semantics(parse_meta(raw4), ambr) == ()
+    # Furina (Sword) with unquoted 'The Catch' catches Polearm vs Sword mismatch
+    raw4["characters"][1]["ranked_weapons"][0] = {"name": "The Catch", "rarity": 4, "rank": 1}
+    issues_catch = validate_meta_semantics(parse_meta(raw4), ambr)
+    assert any("Polearm, expected Sword" in msg for msg in issues_catch)
 
 
 def test_load_meta_from_settings_falls_back_to_default_local_meta_when_present(

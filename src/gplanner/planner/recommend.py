@@ -341,6 +341,15 @@ def _resolve_ambr_avatar(
     return matched if isinstance(matched, AmbrAvatar) else None
 
 
+def _norm_weapon(name: str) -> str:
+    return _norm(name).strip("\"'“”‘’")
+
+
+def _weapon_fallback_key(name: str) -> str:
+    key = _norm_weapon(name)
+    return key[4:].strip() if key.startswith("the ") else key
+
+
 def _build_weapon_index(
     ambr_data: AmbrData | None,
 ) -> tuple[dict[str, list[AmbrWeapon]], dict[str, list[AmbrWeapon]]]:
@@ -351,7 +360,7 @@ def _build_weapon_index(
     for weapon in ambr_data.weapons.values():
         key = _norm(weapon.name)
         exact.setdefault(key, []).append(weapon)
-        stripped = key[4:] if key.startswith("the ") else key
+        stripped = _weapon_fallback_key(weapon.name)
         no_the.setdefault(stripped, []).append(weapon)
     return exact, no_the
 
@@ -365,7 +374,7 @@ def _resolve_ambr_weapon(
     exact_hits = exact_index.get(key)
     if exact_hits:
         return exact_hits[0]
-    stripped = key[4:] if key.startswith("the ") else key
+    stripped = _weapon_fallback_key(name)
     fallback_hits = no_the_index.get(stripped)
     if fallback_hits and len(fallback_hits) == 1:
         return fallback_hits[0]
@@ -679,8 +688,8 @@ def _is_weapon_ready(
     if char.weapon.rarity < 3:
         return False
     if char.weapon.rarity == 3 and valid_weapons:
-        allowed_names = {_norm(w.name) for w in valid_weapons}
-        if _norm(char.weapon.name) not in allowed_names:
+        allowed_names = {_norm_weapon(w.name) for w in valid_weapons}
+        if _norm_weapon(char.weapon.name) not in allowed_names:
             return False
     return True
 
@@ -924,7 +933,7 @@ def _build_candidate_team(
                 2.0
                 if valid_w
                 and valid_w[0].rarity >= 5
-                and _norm(char.weapon.name) == _norm(valid_w[0].name)
+                and _norm_weapon(char.weapon.name) == _norm_weapon(valid_w[0].name)
                 else 0.0
             )
             carry_investment_bonus = max(carry_investment_bonus, min(const_bonus + sig_bonus, 6.0))

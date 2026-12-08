@@ -620,6 +620,11 @@ def _norm(text: str) -> str:
     return " ".join(text.split()).casefold()
 
 
+def _weapon_fallback_key(name: str) -> str:
+    key = _norm(name).strip("\"'“”‘’")
+    return key[4:].strip() if key.startswith("the ") else key
+
+
 def _parse_traveler_name(name: str) -> tuple[bool, str | None]:
     folded = _norm(name)
     if folded in _TRAVELER_NAMES:
@@ -689,7 +694,7 @@ def validate_meta_semantics(
             key = _norm(aw.name)
             ambr_weapon_names.add(key)
             exact_weapons.setdefault(key, []).append(aw)
-            stripped = key[4:] if key.startswith("the ") else key
+            stripped = _weapon_fallback_key(aw.name)
             no_the_weapons.setdefault(stripped, []).append(aw)
         for aset in ambr_data.artifact_sets.values():
             ambr_set_names.add(_norm(aset.name))
@@ -705,7 +710,7 @@ def validate_meta_semantics(
         key = _norm(name)
         if key in exact_weapons:
             return exact_weapons[key]
-        stripped = key[4:] if key.startswith("the ") else key
+        stripped = _weapon_fallback_key(name)
         hits = no_the_weapons.get(stripped, ())
         return list(hits) if len(hits) == 1 else []
 
