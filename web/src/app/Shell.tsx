@@ -91,7 +91,7 @@ function TopNav() {
   return (
     <LiquidGlass as="nav" className="topnav" radius={26} bezel={18} strength={26} aria-label="Main">
       <NavLink to="/" className="wordmark" viewTransition>
-        Teyvat Ledger
+        Leyline
       </NavLink>
       <ul className="topnav-links">
         {NAV.map((item) => (

@@ -1,4 +1,4 @@
-# Genshin Notion Planner: Design
+# Leyline: Design
 
 **Version:** 4 (December 2026)
 **Owner:** Sujay
@@ -425,7 +425,7 @@ A step that fails is reported and the run goes on, and the plan lists each faile
 ## 9. Repo layout
 
 ```
-genshin-notion-planner/
+leyline/
 ├── meta-n8n/
 │   ├── .env.example
 │   ├── Dockerfile

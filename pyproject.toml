@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "gplanner"
 version = "0.0.1"
-description = "Keeps a Notion planner in sync with a Genshin Impact account."
+description = "Planning engine for Leyline, an AI-assisted recommendation and planning app for Genshin Impact."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [

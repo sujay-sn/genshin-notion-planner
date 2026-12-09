@@ -183,7 +183,7 @@ app.get("/api/health", async (c) => {
   const ok = d1Status === "ok" && r2Status === "ok";
   const body: HealthResponse = {
     ok,
-    service: "genshin-notion-planner-web",
+    service: "leyline",
     d1: d1Status,
     r2: r2Status,
     has_ingested: dbState.has_ingested,

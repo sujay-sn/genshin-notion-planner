@@ -144,7 +144,7 @@ describe("Worker API, D1 & R2 integration", () => {
     const body = (await res.json()) as HealthResponse;
     expect(body).toEqual({
       ok: true,
-      service: "genshin-notion-planner-web",
+      service: "leyline",
       d1: "ok",
       r2: "ok",
       has_ingested: false,
