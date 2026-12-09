@@ -1,10 +1,6 @@
 import { useEffect, useMemo } from "react";
 import { Link, useParams } from "react-router";
-import type {
-  ArtifactSnapshot,
-  CharacterEntrySnapshot,
-  CharacterStatSnapshot,
-} from "../types/snapshot.ts";
+import type { ArtifactSnapshot, CharacterStatSnapshot } from "../types/snapshot.ts";
 import { usePlanner } from "../app/PlannerData.tsx";
 import { useScene } from "../app/Shell.tsx";
 import { Avatar, Constellation, ElementMark, elementVar, Img, Rarity } from "../components/Art.tsx";
@@ -14,9 +10,8 @@ import {
   characterArt,
   characterKey,
   describeCheck,
-  parseBuildCheck,
-  withMatchedSet,
   readinessPct,
+  remainingWork,
   sortTeamsForDisplay,
   type CheckItem,
 } from "../lib/derive.ts";
@@ -51,33 +46,6 @@ function pickStats(stats: readonly CharacterStatSnapshot[]): CharacterStatSnapsh
     .sort((a, b) => parseFloat(b.final) - parseFloat(a.final))[0];
   if (bonus) out.push(bonus);
   return out;
-}
-
-function remainingWork(char: CharacterEntrySnapshot): CheckItem[] {
-  const items: CheckItem[] = [];
-  const roster = char.roster;
-  const rec = char.recommendation;
-  if (roster && rec?.target_level && roster.level < rec.target_level) {
-    items.push({ label: "Level", ok: false, current: roster.level, target: rec.target_level });
-  }
-  if (roster?.talents && rec) {
-    TALENT_KEYS.forEach((key, i) => {
-      const target = rec.target_talents[key];
-      const current = roster.talents?.[key] ?? 0;
-      if (target !== null && current < target) {
-        items.push({ label: TALENT_LABELS[i], ok: false, current, target });
-      }
-    });
-  }
-  if (rec && !rec.weapon_level_ready && roster) {
-    items.push({ label: "Weapon level", ok: false, current: roster.weapon.level, target: 90 });
-  }
-  const checks = withMatchedSet(
-    parseBuildCheck(char.build_check || rec?.build_check),
-    rec?.matched_set,
-    rec?.recommended_set || char.recommended_set,
-  );
-  return [...items, ...checks];
 }
 
 function CheckRow({ item }: { item: CheckItem }) {

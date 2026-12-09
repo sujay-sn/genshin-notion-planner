@@ -4,14 +4,16 @@ import type {
   MaterialReasonSnapshot,
   ResinStepSnapshot,
   SnapshotV1,
+  TeamSnapshot,
 } from "../types/snapshot.ts";
 import { usePlanner, useNow } from "../app/PlannerData.tsx";
 import { useScene } from "../app/Shell.tsx";
-import { AvatarStack, elementVar, Img } from "../components/Art.tsx";
+import { Avatar, AvatarStack, elementVar, Img } from "../components/Art.tsx";
 import { Icon } from "../components/Icon.tsx";
 import { LiquidGlass } from "../components/LiquidGlass.tsx";
 import {
   buildDailyChips,
+  buildingTeams,
   characterArt,
   characterKey,
   type DailyChip,
@@ -27,6 +29,8 @@ import {
   serverWeekdayName,
   type StepAvailability,
   stepAvailability,
+  teamOf,
+  teamPlan,
   todayTaskKeys,
   tracksRespawn,
 } from "../lib/derive.ts";
@@ -112,6 +116,7 @@ function TodayHero({
   const now = useNow(1000);
   const mode = isDemo ? "demo" : "live";
   const focus = focusCharacter(characters);
+  const focusTeam = focus?.building ? teamOf(focus, buildingTeams(snapshot.teams, characters)) : null;
   const art = characterArt(focus);
   const resin = computeResinTracker({
     notes: snapshot.notes,
@@ -203,10 +208,69 @@ function TodayHero({
           </span>
           <span className="hero-figure-caption">
             <span className="hero-figure-name">{focus.name}</span>
-            <span className="muted">Building first</span>
+            <span className="muted">
+              {focusTeam ? `Building first, for ${focusTeam.name}` : "Building first"}
+            </span>
           </span>
         </Link>
       ) : null}
+    </section>
+  );
+}
+
+/* ---------- teams being built ---------- */
+
+function BuildTeamCard({ team, first }: { team: TeamSnapshot; first: boolean }) {
+  const { index } = usePlanner();
+  const plan = teamPlan(team, index);
+  const ready = team.readiness_pct;
+  return (
+    <li className="build-team">
+      <p className="run-kind">{first ? "Building first" : "Also building"}</p>
+      <h3 className="build-team-name">{team.name}</h3>
+      <p className="build-team-figures">
+        {ready !== null ? (
+          <>
+            <span className="num">{ready}%</span> ready,{" "}
+          </>
+        ) : null}
+        {plan.left === 0 ? "nothing left to farm" : `${plan.left} thing${plan.left === 1 ? "" : "s"} left`}
+      </p>
+      <ul className="build-team-members">
+        {plan.members.map(({ member, plan: work, pct }, i) => (
+          <li key={`${member.name}-${i}`} style={elementVar(member.character?.roster?.element)}>
+            <Avatar char={member.character} name={member.name} size="sm" />
+            <span className="build-member-name">{member.name}</span>
+            <span className="build-member-bar" aria-hidden="true">
+              <span style={{ inlineSize: `${pct ?? 0}%` }} />
+            </span>
+            <span className="build-member-status">
+              {member.missing ? "Not owned" : work.left === 0 ? "Done" : `${work.left} left`}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </li>
+  );
+}
+
+/** The teams being built, focus team first, with what each member has left. */
+function BuildingNow({ teams }: { teams: TeamSnapshot[] }) {
+  if (teams.length === 0) return null;
+  return (
+    <section className="today-section" aria-labelledby="building-heading">
+      <div className="section-head">
+        <h2 id="building-heading">Building now</h2>
+        <p className="muted">
+          {teams.length > 1 ? "These teams share today's resin. " : ""}
+          <Link to="/teams">See the full build plan</Link>
+        </p>
+      </div>
+      <ul className="build-teams">
+        {teams.map((team, i) => (
+          <BuildTeamCard key={team.key} team={team} first={i === 0} />
+        ))}
+      </ul>
     </section>
   );
 }
@@ -434,6 +498,8 @@ export function TodayPage() {
         chips={chips}
         chipsFrom={behind > 0 ? planDay : null}
       />
+
+      <BuildingNow teams={buildingTeams(snapshot.teams, characters)} />
 
       <section className="today-section" aria-labelledby="spend-heading">
         <div className="section-head">

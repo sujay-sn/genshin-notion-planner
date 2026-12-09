@@ -169,6 +169,82 @@ a.portrait:hover {
   padding-inline-start: 1.2rem;
 }
 
+/* ---------- build plan ---------- */
+
+.team-plan {
+  margin-block-start: var(--s-5);
+  padding-block-start: var(--s-4);
+  border-block-start: 1px solid var(--line);
+}
+
+.team-plan h3 {
+  font-size: var(--step-1);
+  margin-block-end: var(--s-3);
+}
+
+.plan-members {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.plan-member {
+  display: grid;
+  align-content: start;
+  gap: var(--s-2);
+  padding: var(--s-3);
+  border-radius: var(--r-card);
+  background: rgb(255 255 255 / 0.03);
+  border: 1px solid var(--line);
+  border-inline-start: 3px solid color-mix(in oklab, var(--el, var(--gold)) 70%, transparent);
+}
+
+.plan-member-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: var(--s-3);
+  align-items: center;
+}
+
+.plan-member-name {
+  display: grid;
+  font-weight: 650;
+}
+
+.plan-member-name a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.plan-member-name a:hover {
+  text-decoration: underline;
+}
+
+.plan-member-name .muted {
+  font-weight: 500;
+  font-size: var(--step--1);
+}
+
+.plan-member-status {
+  color: var(--text-2);
+  font-size: var(--step--1);
+  white-space: nowrap;
+}
+
+.plan-line {
+  color: var(--text-2);
+  font-size: var(--step--1);
+}
+
+.plan-kind {
+  color: var(--text-3);
+  font-weight: 650;
+  margin-inline-end: 0.35em;
+}
+
 /* ---------- bench ---------- */
 
 .bench {
@@ -287,5 +363,9 @@ a.portrait:hover {
 @media (max-width: 759px) {
   .portraits {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .plan-members {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

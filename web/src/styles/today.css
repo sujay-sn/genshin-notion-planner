@@ -422,6 +422,83 @@
   font-weight: 650;
 }
 
+/* ---------- teams being built ---------- */
+
+.build-teams {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: var(--s-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.build-team {
+  display: grid;
+  align-content: start;
+  gap: var(--s-1);
+  padding: var(--s-4);
+  border-radius: var(--r-panel);
+  background: rgb(18 26 46 / 0.82);
+  border: 1px solid var(--line);
+}
+
+.build-team-name {
+  font-size: var(--step-2);
+}
+
+.build-team-figures {
+  color: var(--text-2);
+}
+
+.build-team-figures .num {
+  color: var(--gold);
+  font-weight: 650;
+}
+
+.build-team-members {
+  display: grid;
+  gap: var(--s-2);
+  margin: var(--s-3) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.build-team-members li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 72px 7ch;
+  gap: var(--s-3);
+  align-items: center;
+  font-size: var(--step--1);
+}
+
+.build-member-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 650;
+}
+
+.build-member-bar {
+  block-size: 5px;
+  border-radius: var(--r-chip);
+  background: rgb(255 255 255 / 0.08);
+  overflow: hidden;
+}
+
+.build-member-bar span {
+  display: block;
+  block-size: 100%;
+  border-radius: inherit;
+  background: color-mix(in oklab, var(--el, var(--gold)) 80%, white);
+}
+
+.build-member-status {
+  color: var(--text-2);
+  text-align: end;
+  white-space: nowrap;
+}
+
 /* Who a run or pickup is for and what it levels up. */
 .task-reasons {
   display: grid;
