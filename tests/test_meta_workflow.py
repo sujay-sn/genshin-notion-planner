@@ -304,6 +304,9 @@ def test_weekly_workflow_structure_wiring_and_secret_hygiene() -> None:
         "META_AMBR_AVATAR_URL",
         "META_AMBR_WEAPON_URL",
         "META_AMBR_RELIQUARY_URL",
+        "META_KQM_SOURCE_URL",
+        "META_KQM_GUIDES",
+        "META_KQM_GUIDE_CHARS",
     ):
         assert expected_var in text
     http_nodes = [n for n in nodes if n.get("type") == "n8n-nodes-base.httpRequest"]
@@ -319,6 +322,19 @@ def test_weekly_workflow_structure_wiring_and_secret_hygiene() -> None:
         for branch in main_branches:
             for edge in branch:
                 assert edge["node"] in node_names
+
+    # KQM reads its index page first, picks the quick guides, then fetches each one.
+    def targets(name: str) -> set[str]:
+        return {e["node"] for b in connections.get(name, {}).get("main", []) for e in b}
+
+    assert "Fetch KeqingMains Index" in targets("Config / Context")
+    assert "Fetch KeqingMains Guides" not in targets("Config / Context")
+    assert targets("Fetch KeqingMains Index") == {"Pick KeqingMains Quick Guides"}
+    assert targets("Pick KeqingMains Quick Guides") == {"Fetch KeqingMains Guides"}
+    assert targets("Fetch KeqingMains Guides") == {"Merge Guides A"}
+    by_name = {n["name"]: n for n in nodes}
+    assert by_name["Fetch KeqingMains Guides"]["parameters"]["url"] == "={{ $json.url }}"
+    assert by_name["Fetch KeqingMains Index"]["parameters"]["url"] == "={{ $json.kqmUrl }}"
 
 
 def test_docker_compose_defines_postgres_and_n8n_services() -> None:
@@ -532,6 +548,8 @@ for (const [caseName, nodes] of Object.entries(input.cases)) {
   const $input = { all: () => [{ json: { ok: true } }] };
   const $ = (name) => {
     if (name === 'Config / Context') return { first: () => ({ json: cfg }) };
+    // A list stands for a node that output several items (one per KQM quick guide).
+    if (Array.isArray(nodes[name])) return { all: () => nodes[name].map((json) => ({ json })) };
     if (nodes[name]) return { all: () => [{ json: nodes[name] }] };
     return { all: () => [{ json: { statusCode: 404, data: '' } }] };
   };
@@ -587,6 +605,30 @@ process.stdout.write(JSON.stringify(results));
                         "Fetch Imaginarium Theater Usage": {"error": "ETIMEDOUT"},
                         "Fetch KeqingMains Guides": {"statusCode": 200, "data": "<html></html>"},
                         "Fetch Helper Team Guides": {"statusCode": 404, "data": ""},
+                    },
+                    "kqm_guides": {
+                        "Pick KeqingMains Quick Guides": [
+                            {
+                                "slug": "arlecchino",
+                                "url": "https://kqm.invalid/q/arlecchino-quickguide/",
+                            },
+                            {"slug": "skirk", "url": "https://kqm.invalid/q/skirk-quickguide/"},
+                            {"slug": "nahida", "url": "https://kqm.invalid/q/nahida-quickguide/"},
+                        ],
+                        "Fetch KeqingMains Guides": [
+                            {"statusCode": 200, "data": _kqm_guide_html("Arlecchino")},
+                            {"statusCode": 404, "data": ""},
+                            {"statusCode": 200, "data": _kqm_guide_html("Nahida")},
+                        ],
+                    },
+                    "kqm_no_guides": {
+                        "Fetch Spiral Abyss Usage": {"statusCode": 200, "data": html_next_data},
+                        "Pick KeqingMains Quick Guides": [
+                            {"slug": "", "url": "https://kqm.invalid/"}
+                        ],
+                        "Fetch KeqingMains Guides": [
+                            {"statusCode": 200, "data": "<html>" + "Home page " * 80 + "</html>"}
+                        ],
                     },
                 },
             }
@@ -646,6 +688,134 @@ process.stdout.write(JSON.stringify(results));
     fail_res = results["all_failed"]
     assert fail_res["ok"] is False
     assert "All meta sources failed" in fail_res["error"]
+
+    # KQM: each fetched quick guide contributes its team and build sections, trimmed, and a
+    # guide that failed is named without sinking the others.
+    kqm_res = results["kqm_guides"]
+    assert kqm_res["ok"] is True
+    kqm = {e["name"]: e for e in kqm_res["userPrompt"]["build_guide_team_excerpts"]}[
+        "KeqingMains Quick Guides"
+    ]
+    assert kqm["error"] is None
+    excerpt = kqm["excerpt"]
+    assert "[Arlecchino Quick Guide] TEAMS:" in excerpt
+    assert "[Nahida Quick Guide] TEAMS:" in excerpt
+    # Archetype intros, example teams and limited-roster alternatives all make it in, even
+    # though the last section is long: every kept section gets a share of the space.
+    assert "Arlecchino Forward Melt intro" in excerpt
+    assert "Arlecchino Forward Melt example team" in excerpt
+    assert "Arlecchino limited roster alternative" in excerpt
+    assert "BUILD:" in excerpt and "Arlecchino weapon pick" in excerpt
+    assert "Arlecchino sands ATK%" in excerpt
+    # The notation legend, teambuilding prose, teammate notes, other sets, the intro and the
+    # credits are left out.
+    for dropped in (
+        "legend-marker",
+        "teambuilding-marker",
+        "teammates-marker",
+        "other-sets-marker",
+        "intro-marker",
+        "credits-marker",
+    ):
+        assert dropped not in excerpt
+    assert "[UNAVAILABLE] skirk: HTTP 404" in excerpt
+    # Each guide is held to the 12000-character default, plus its label.
+    for block in excerpt.split("\n\n"):
+        assert len(block) <= 12000 + 64
+
+    none_res = results["kqm_no_guides"]
+    assert none_res["ok"] is True
+    kqm_none = {e["name"]: e for e in none_res["userPrompt"]["build_guide_team_excerpts"]}[
+        "KeqingMains Quick Guides"
+    ]
+    assert kqm_none["error"] == "No quick guides found on the index page"
+    assert kqm_none["excerpt"] == ""
+
+
+def _kqm_guide_html(name: str) -> str:
+    """A cut-down KQM quick guide: intro, artifacts, weapons, teams and credits."""
+    filler = " ".join(f"{name} team note {i}." for i in range(900))
+    return (
+        f"<html><body><h1>{name} Quick Guide</h1>"
+        f"<p>intro-marker {name} overview</p>"
+        f"<h2>Artifacts</h2><h3>Artifact Stats</h3><p>{name} sands ATK%</p>"
+        "<h3>Other Sets</h3><p>other-sets-marker</p>"
+        f"<h2>Weapons</h2><li>{name} weapon pick</li>"
+        "<h1>Teams</h1><p>legend-marker N = Normal Attack</p>"
+        "<h2>Teambuilding</h2><p>teambuilding-marker</p>"
+        "<h2>Notable Teammates</h2><h4>Pyro</h4><p>teammates-marker</p>"
+        f"<h2>Forward Melt</h2><p>{name} Forward Melt intro</p>"
+        f"<h3>Example Teams</h3><p>{name} Forward Melt example team</p>"
+        f"<h3>Limited Roster Alternatives</h3><p>{name} limited roster alternative</p>"
+        f"<p>{filler}</p>"
+        "<h2>Credits</h2><p>credits-marker</p></body></html>"
+    )
+
+
+def test_pick_kqm_quick_guides_from_the_index_page(tmp_path: Path) -> None:
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node executable not available")
+
+    workflow = json.loads(WORKFLOW_PATH.read_text(encoding="utf-8"))
+    pick_js = next(n for n in workflow["nodes"] if n["name"] == "Pick KeqingMains Quick Guides")[
+        "parameters"
+    ]["jsCode"]
+    index_html = (
+        "<html><body>"
+        '<a href="https://kqm.invalid/q/arlecchino-quickguide/">Arlecchino</a>'
+        '<a href="/q/hu-tao-quickguide/">Hu Tao</a>'
+        '<a href="https://kqm.invalid/q/arlecchino-quickguide/">again</a>'
+        '<a href="https://kqm.invalid/q/bennett-quickguide/">Bennett</a>'
+        '<a href="https://kqm.invalid/arlecchino/">full guide</a>'
+        "</body></html>"
+    )
+    runner_js = """
+const fs = require('fs');
+const input = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+const fn = new Function('$input', '$', input.jsCode);
+const results = {};
+for (const [caseName, c] of Object.entries(input.cases)) {
+  const $input = { all: () => [{ json: c.index }] };
+  const $ = (name) => ({ first: () => ({ json: c.cfg }) });
+  results[caseName] = fn($input, $).map((item) => item.json);
+}
+process.stdout.write(JSON.stringify(results));
+"""
+    cfg = {"kqmUrl": "https://kqm.invalid/", "kqmGuides": ["arlecchino", "hu-tao", "skirk"]}
+    runner_file = tmp_path / "pick_runner.js"
+    data_file = tmp_path / "pick_data.json"
+    runner_file.write_text(runner_js, encoding="utf-8")
+    data_file.write_text(
+        json.dumps(
+            {
+                "jsCode": pick_js,
+                "cases": {
+                    "found": {"cfg": cfg, "index": {"statusCode": 200, "data": index_html}},
+                    "index_failed": {"cfg": cfg, "index": {"statusCode": 503, "data": "down"}},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    proc = subprocess.run([node, str(runner_file), str(data_file)], capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+    results = json.loads(proc.stdout)
+
+    # Only wanted guides that the index links to, once each, in the configured order, with
+    # relative links resolved. Guides the index doesn't list are reported.
+    assert results["found"] == [
+        {
+            "url": "https://kqm.invalid/q/arlecchino-quickguide/",
+            "slug": "arlecchino",
+            "missing": ["skirk"],
+        },
+        {"url": "https://kqm.invalid/q/hu-tao-quickguide/", "slug": "hu-tao", "missing": []},
+    ]
+    # With nothing to fetch, one slug-less item goes on so the prompt step reports the failure.
+    assert results["index_failed"] == [
+        {"url": "https://kqm.invalid/", "slug": "", "missing": ["arlecchino", "hu-tao", "skirk"]}
+    ]
 
 
 def test_workflow_two_stage_batching_two_models_and_truncation_detection(tmp_path: Path) -> None:
