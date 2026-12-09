@@ -51,12 +51,15 @@
   opacity: 0.55;
 }
 
-/* Shade the reading side only. */
+/* Shade the reading side, and the band under the nav where page titles and their
+   one-line summaries sit, so a white namecard can't wash them out. */
 .backdrop::after {
   content: "";
   position: absolute;
   inset: 0;
-  background: linear-gradient(90deg, rgb(11 16 32 / 0.7) 0%, rgb(11 16 32 / 0.25) 42%, transparent 70%);
+  background:
+    linear-gradient(180deg, rgb(11 16 32 / 0.42) 0, rgb(11 16 32 / 0.18) 340px, transparent 520px),
+    linear-gradient(90deg, rgb(11 16 32 / 0.7) 0%, rgb(11 16 32 / 0.25) 42%, transparent 70%);
 }
 
 @supports ((animation-timeline: scroll()) and (animation-range: 0% 100%)) {
@@ -237,7 +240,7 @@
   min-block-size: 40px;
   padding: 0.3rem 0.85rem;
   border-radius: var(--r-chip);
-  background: rgb(10 15 30 / 0.4);
+  background: rgb(10 15 30 / 0.58);
   color: var(--text-2);
   font-weight: 650;
 }
@@ -247,7 +250,7 @@
 }
 
 .nav-chip-unit {
-  color: var(--text-3);
+  color: var(--text-2);
   font-weight: 500;
 }
 
@@ -328,6 +331,19 @@
   display: grid;
   gap: var(--s-2);
   margin-block-end: var(--s-6);
+}
+
+/* Lines that sit straight on the namecard, with no panel behind them. */
+.page-head p,
+.hero-date,
+.dossier-tags,
+.dossier-level,
+.back-link {
+  text-shadow: var(--text-halo);
+}
+
+.page-head p {
+  color: color-mix(in oklab, var(--text-2) 70%, var(--text));
 }
 
 .demo-ribbon {

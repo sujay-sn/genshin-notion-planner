@@ -14,6 +14,7 @@ import {
   characterKey,
   describeCheck,
   parseBuildCheck,
+  withMatchedSet,
   readinessPct,
   sortTeamsForDisplay,
   type CheckItem,
@@ -68,7 +69,12 @@ function remainingWork(char: CharacterEntrySnapshot): CheckItem[] {
   if (rec && !rec.weapon_level_ready && roster) {
     items.push({ label: "Weapon level", ok: false, current: roster.weapon.level, target: 90 });
   }
-  return [...items, ...parseBuildCheck(char.build_check || rec?.build_check)];
+  const checks = withMatchedSet(
+    parseBuildCheck(char.build_check || rec?.build_check),
+    rec?.matched_set,
+    rec?.recommended_set || char.recommended_set,
+  );
+  return [...items, ...checks];
 }
 
 function CheckRow({ item }: { item: CheckItem }) {
@@ -255,7 +261,12 @@ export function CharacterPage() {
           ) : null}
           {rec?.recommended_set ? (
             <p className="recommend">
-              <span className="muted">Recommended set</span> {rec.recommended_set}
+              <span className="muted">
+                {rec.matched_set && rec.matched_set !== rec.recommended_set
+                  ? "Best in slot"
+                  : "Recommended set"}
+              </span>{" "}
+              {rec.recommended_set}
             </p>
           ) : null}
         </section>

@@ -132,7 +132,33 @@ describe("Today", () => {
     installApi();
     renderAt("/");
     expect(await screen.findByRole("heading", { level: 1, name: "Monday" })).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent("This plan was made for yesterday (Sunday).");
+    const banner = screen.getByRole("status");
+    expect(banner).toHaveTextContent("This is Sunday's plan");
+    expect(banner).toHaveTextContent("One run is for a domain that's closed today");
+
+    // Justice books farm Tue/Fri/Sun: the run is greyed out and can't be ticked on Monday.
+    const closed = screen.getByRole("heading", { level: 3, name: "Pale Forgotten Glory" }).closest("li")!;
+    expect(closed).toHaveClass("is-closed");
+    expect(within(closed).getByText(/Closed today, opens Tuesday/)).toBeInTheDocument();
+    expect(within(closed).queryByRole("button")).not.toBeInTheDocument();
+    expect(document.querySelector(".resin-progress")).toHaveTextContent("0 of 5 tasks done");
+
+    // Notes from before the reset are projected forward and labelled as such.
+    const chips = screen.getByRole("list", { name: "Daily status" });
+    expect(within(chips).getByText("Commissions 0 of 4")).toBeInTheDocument();
+    expect(within(chips).getByText("Collect your expeditions")).toBeInTheDocument();
+    expect(screen.getByText(/Worked out from Sunday's sync/)).toBeInTheDocument();
+  });
+
+  it("splits free pickups into things to gather and enemy drops", async () => {
+    vi.setSystemTime(BEFORE_RESET);
+    installApi();
+    renderAt("/");
+    const gather = await screen.findByRole("region", { name: "Gather" });
+    expect(within(gather).getByText("Lakelight Lily")).toBeInTheDocument();
+    const drops = screen.getByRole("region", { name: "Enemy drops" });
+    expect(within(drops).getByText("Energy Nectar")).toBeInTheDocument();
+    expect(within(drops).getByText(/From Whopperflowers/)).toBeInTheDocument();
   });
 
   it("does not call an old demo snapshot stale", async () => {
