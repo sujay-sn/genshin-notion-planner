@@ -8,8 +8,6 @@ html {
   background: var(--ink-0);
   -webkit-text-size-adjust: 100%;
   scroll-padding-top: calc(var(--nav-h) + 24px);
-  /* Wide hero art may spill past the edge; clip without making a scroll container. */
-  overflow-x: clip;
 }
 
 /* No body background: it would paint over the fixed z-index:-1 backdrop. */

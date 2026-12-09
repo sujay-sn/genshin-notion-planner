@@ -1,5 +1,7 @@
 .log {
   display: grid;
+  /* minmax(0, 1fr) lets the wide materials table scroll inside its box instead of widening the page. */
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--s-5);
 }
 
@@ -51,6 +53,8 @@
 }
 
 .table-scroll {
+  /* Positioned so absolutely placed children (visually-hidden labels) stay inside the scroller. */
+  position: relative;
   overflow-x: auto;
   margin-inline: calc(-1 * var(--s-2));
 }

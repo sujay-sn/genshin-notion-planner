@@ -14,7 +14,8 @@
 .hero::before {
   content: "";
   position: absolute;
-  inset: -4% -10% 0 34%;
+  /* Stays inside the hero: its blur still spreads the light, without widening the page. */
+  inset: -4% 0 0 34%;
   z-index: 0;
   pointer-events: none;
   background:
@@ -88,7 +89,8 @@
 }
 
 .hero-cutout {
-  inline-size: 118%;
+  /* Starts 4% left of the figure; may reach into the page gutter but never past it. */
+  inline-size: min(112%, 104% + var(--gutter) - 2px);
   max-inline-size: none;
   block-size: auto;
   margin-inline-start: -4%;
@@ -569,7 +571,7 @@
   }
 
   .hero::before {
-    inset: 0 -10% 40% -10%;
+    inset: 0 0 40%;
   }
 
   .hero-figure {
