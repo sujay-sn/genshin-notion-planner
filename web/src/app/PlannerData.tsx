@@ -11,10 +11,21 @@ import {
 import type {
   ApiErrorResponse,
   CharacterEntrySnapshot,
+  CharacterSettingsInput,
   DashboardResponse,
   SnapshotV1,
   SyncLogEntry,
+  TeamSettingsInput,
+  UserSettings,
 } from "../types/snapshot.ts";
+import {
+  EMPTY_USER_SETTINGS,
+  normalizeSettings,
+  saveCharacterSettings,
+  saveTeamSettings,
+  withCharacterSettings,
+  withTeamSettings,
+} from "../lib/settings.ts";
 import { buildCharacterIndex, type CharacterIndex } from "../lib/derive.ts";
 import {
   fetchTicks,
@@ -40,6 +51,12 @@ export interface PlannerData {
   setSyncLogs: (logs: SyncLogEntry[]) => void;
   ticks: TickSet;
   setTick: (key: string, done: boolean) => void;
+  /** True on the demo, or before anything was ingested: nothing can be saved. */
+  readOnly: boolean;
+  settings: UserSettings;
+  /** Saves optimistically; resolves false (and rolls back) when the Worker refuses. */
+  updateCharacterSettings: (hoyoId: number, input: CharacterSettingsInput) => Promise<boolean>;
+  updateTeamSettings: (teamKey: string, input: TeamSettingsInput) => Promise<boolean>;
 }
 
 const EMPTY_INDEX = buildCharacterIndex([]);
@@ -52,8 +69,11 @@ export function PlannerDataProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   const [syncLogs, setSyncLogs] = useState<SyncLogEntry[]>([]);
   const [ticks, setTicks] = useState<TickSet>({});
+  const [settings, setSettings] = useState<UserSettings>(EMPTY_USER_SETTINGS);
   const [sessionStartMs] = useState(() => Date.now());
   const dayRef = useRef<string | null>(null);
+  const settingsRef = useRef<UserSettings>(EMPTY_USER_SETTINGS);
+  settingsRef.current = settings;
 
   const load = useCallback(async () => {
     setError(null);
@@ -74,6 +94,7 @@ export function PlannerDataProvider({ children }: { children: ReactNode }) {
       const body = (await response.json()) as DashboardResponse;
       setDashboard(body);
       setSyncLogs(Array.isArray(body.sync_logs) ? body.sync_logs : []);
+      setSettings(normalizeSettings(body.settings));
       setStatus("ready");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't reach the planner API.");
@@ -119,6 +140,42 @@ export function PlannerDataProvider({ children }: { children: ReactNode }) {
     [day, readOnly],
   );
 
+  const updateCharacterSettings = useCallback(
+    async (hoyoId: number, input: CharacterSettingsInput) => {
+      if (readOnly) return false;
+      const before = settingsRef.current;
+      setSettings(
+        withCharacterSettings(before, { hoyo_id: hoyoId, ...input, updated_at: new Date().toISOString() }),
+      );
+      const saved = await saveCharacterSettings(hoyoId, input);
+      if (!saved) {
+        setSettings(before);
+        return false;
+      }
+      setSettings((now) => withCharacterSettings(now, saved));
+      return true;
+    },
+    [readOnly],
+  );
+
+  const updateTeamSettings = useCallback(
+    async (teamKey: string, input: TeamSettingsInput) => {
+      if (readOnly) return false;
+      const before = settingsRef.current;
+      setSettings(
+        withTeamSettings(before, { team_key: teamKey, ...input, updated_at: new Date().toISOString() }),
+      );
+      const saved = await saveTeamSettings(teamKey, input);
+      if (!saved) {
+        setSettings(before);
+        return false;
+      }
+      setSettings((now) => withTeamSettings(now, saved));
+      return true;
+    },
+    [readOnly],
+  );
+
   const characters = dashboard?.snapshot.characters;
   const index = useMemo(
     () => (characters ? buildCharacterIndex(characters) : EMPTY_INDEX),
@@ -140,8 +197,26 @@ export function PlannerDataProvider({ children }: { children: ReactNode }) {
       setSyncLogs,
       ticks,
       setTick,
+      readOnly,
+      settings,
+      updateCharacterSettings,
+      updateTeamSettings,
     }),
-    [status, error, dashboard, index, syncLogs, sessionStartMs, load, ticks, setTick],
+    [
+      status,
+      error,
+      dashboard,
+      index,
+      syncLogs,
+      sessionStartMs,
+      load,
+      ticks,
+      setTick,
+      readOnly,
+      settings,
+      updateCharacterSettings,
+      updateTeamSettings,
+    ],
   );
 
   return <PlannerContext.Provider value={value}>{children}</PlannerContext.Provider>;

@@ -177,10 +177,36 @@ a.portrait:hover {
 
 .bench-row {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) 160px;
+  grid-template-columns: auto minmax(0, 1fr) 160px auto;
   gap: var(--s-4);
   align-items: center;
   padding: var(--s-3);
+}
+
+/* ---------- team pins (M13) ---------- */
+
+.pin-segmented {
+  margin-block-end: var(--s-4);
+  flex-wrap: wrap;
+}
+
+.pin-select {
+  inline-size: auto;
+  min-inline-size: 9.5rem;
+  padding-inline: 0.85rem;
+  font-size: var(--step--1);
+  font-weight: 650;
+}
+
+.pin-note {
+  color: var(--text-2);
+  font-size: var(--step--1);
+}
+
+/* Stays in the page while empty so screen readers announce it when a pin is saved;
+   the negative margin cancels the header's grid gap meanwhile. */
+.pin-note:empty {
+  margin-block-start: calc(-1 * var(--s-2));
 }
 
 .bench-row + .bench-row {
@@ -233,8 +259,13 @@ a.portrait:hover {
     grid-template-columns: minmax(0, 1fr) 96px;
   }
 
-  .bench-avatars {
+  .bench-avatars,
+  .bench-row .pin-select {
     grid-column: 1 / -1;
+  }
+
+  .bench-row .pin-select {
+    justify-self: start;
   }
 }
 

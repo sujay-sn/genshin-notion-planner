@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import type { TeamSnapshot } from "../types/snapshot.ts";
 import { usePlanner } from "../app/PlannerData.tsx";
@@ -15,6 +15,13 @@ import {
   type TeamMemberView,
 } from "../lib/derive.ts";
 import { getCharacterInitials } from "../lib/elements.ts";
+import {
+  findTeamSettings,
+  settingsTakeEffectNote,
+  teamPin,
+  teamPinInput,
+  type TeamPin,
+} from "../lib/settings.ts";
 
 const MODE_LABEL: Record<string, string> = {
   abyss: "Spiral Abyss",
@@ -62,7 +69,58 @@ function Portrait({ member, bottleneck }: { member: TeamMemberView; bottleneck: 
   );
 }
 
-function ActiveTeam({ team }: { team: TeamSnapshot }) {
+const PIN_LABEL: Record<TeamPin, string> = {
+  auto: "Auto",
+  active: "Keep active",
+  bench: "Keep benched",
+};
+
+/** How this team gets chosen: by auto-pilot, or pinned active or benched (M13, stored in D1). */
+function TeamPinControl({
+  team,
+  compact = false,
+  onSaved,
+}: {
+  team: TeamSnapshot;
+  compact?: boolean;
+  onSaved: (ok: boolean) => void;
+}) {
+  const { settings, readOnly, updateTeamSettings } = usePlanner();
+  const pin = teamPin(findTeamSettings(settings, team));
+  if (readOnly) return null;
+  const choose = async (next: TeamPin) => {
+    if (next === pin) return;
+    onSaved(await updateTeamSettings(team.key, teamPinInput(next)));
+  };
+  const label = `How ${team.name} is chosen`;
+  if (compact) {
+    return (
+      <select
+        className="field pin-select"
+        aria-label={label}
+        value={pin}
+        onChange={(e) => void choose(e.target.value as TeamPin)}
+      >
+        {(Object.keys(PIN_LABEL) as TeamPin[]).map((key) => (
+          <option key={key} value={key}>
+            {PIN_LABEL[key]}
+          </option>
+        ))}
+      </select>
+    );
+  }
+  return (
+    <div className="segmented pin-segmented" role="group" aria-label={label}>
+      {(Object.keys(PIN_LABEL) as TeamPin[]).map((key) => (
+        <button key={key} type="button" aria-pressed={pin === key} onClick={() => void choose(key)}>
+          {PIN_LABEL[key]}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function ActiveTeam({ team, onPinSaved }: { team: TeamSnapshot; onPinSaved: (ok: boolean) => void }) {
   const { index } = usePlanner();
   const members = teamMembers(team, index);
   const bottleneck = teamBottleneck(members);
@@ -86,6 +144,7 @@ function ActiveTeam({ team }: { team: TeamSnapshot }) {
           </div>
         ) : null}
       </header>
+      <TeamPinControl team={team} onSaved={onPinSaved} />
       <ol className="portraits">
         {members.map((member, i) => (
           <Portrait key={`${member.name}-${i}`} member={member} bottleneck={bottleneck === member} />
@@ -106,7 +165,7 @@ function ActiveTeam({ team }: { team: TeamSnapshot }) {
   );
 }
 
-function BenchRow({ team }: { team: TeamSnapshot }) {
+function BenchRow({ team, onPinSaved }: { team: TeamSnapshot; onPinSaved: (ok: boolean) => void }) {
   const { index } = usePlanner();
   const members = teamMembers(team, index);
   const bottleneck = teamBottleneck(members);
@@ -131,6 +190,7 @@ function BenchRow({ team }: { team: TeamSnapshot }) {
         </span>
         <span className="num">{pct}%</span>
       </span>
+      <TeamPinControl team={team} compact onSaved={onPinSaved} />
     </li>
   );
 }
@@ -142,6 +202,9 @@ export function TeamsPage() {
   const bench = teams.filter((t) => !t.active);
   const lead = active[0] ? teamMembers(active[0], index)[0]?.character ?? null : null;
   useScene(lead);
+  const [pinNote, setPinNote] = useState("");
+  const onPinSaved = (ok: boolean) =>
+    setPinNote(ok ? settingsTakeEffectNote() : "Couldn't save that pin. Check that the planner API is running.");
 
   return (
     <div className="teams" style={elementVar(lead?.roster?.element)}>
@@ -154,10 +217,13 @@ export function TeamsPage() {
             ? `Your ${active.length === 1 ? "active team" : `${active.length} active teams`} for this cycle, chosen from ${teams.length} meta teams you can field.`
             : "No team is active yet. Run gplanner recommend to pick them."}
         </p>
+        <p className="pin-note" role="status">
+          {pinNote}
+        </p>
       </header>
 
       {active.map((team) => (
-        <ActiveTeam key={team.key} team={team} />
+        <ActiveTeam key={team.key} team={team} onPinSaved={onPinSaved} />
       ))}
 
       {bench.length > 0 ? (
@@ -165,7 +231,7 @@ export function TeamsPage() {
           <h2 id="bench-heading">On the bench</h2>
           <ul>
             {bench.map((team) => (
-              <BenchRow key={team.key} team={team} />
+              <BenchRow key={team.key} team={team} onPinSaved={onPinSaved} />
             ))}
           </ul>
         </section>

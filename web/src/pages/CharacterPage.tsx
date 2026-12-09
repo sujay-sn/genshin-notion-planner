@@ -8,6 +8,7 @@ import type {
 import { usePlanner } from "../app/PlannerData.tsx";
 import { useScene } from "../app/Shell.tsx";
 import { Avatar, Constellation, ElementMark, elementVar, Img, Rarity } from "../components/Art.tsx";
+import { BuildSettingsPanel } from "../components/BuildSettings.tsx";
 import { Icon } from "../components/Icon.tsx";
 import {
   characterArt,
@@ -270,6 +271,8 @@ export function CharacterPage() {
             </p>
           ) : null}
         </section>
+
+        <BuildSettingsPanel char={char} />
 
         {roster?.talents ? (
           <section className="panel" aria-labelledby="talents-heading">
