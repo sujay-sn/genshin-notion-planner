@@ -181,6 +181,8 @@ class TeamRecommendation:
     active: bool
     notes: str
     icon_url: str | None
+    # Percent of the team's full strength this account's constellations and weapons reach.
+    account_potential: int = 0
 
 
 @dataclass(frozen=True)
@@ -585,14 +587,17 @@ def _evaluate_artifacts(
     by_slot = {_normalize_slot(a.slot): a for a in char.artifacts}
     bad_slots: list[str] = []
     for slot in ("sands", "goblet", "circlet"):
-        allowed = {_normalize_stat(s) for s in getattr(meta_char.main_stats, slot)}
+        wanted = getattr(meta_char.main_stats, slot)
+        allowed = {_normalize_stat(s) for s in wanted}
+        # Say what to swap to, e.g. "Sands to ER" or "Goblet to HP% or Pyro DMG".
+        fix = f"{slot.title()} to {' or '.join(wanted)}" if wanted else slot.title()
         equipped = by_slot.get(slot)
         if equipped is None:
-            bad_slots.append(slot.title())
+            bad_slots.append(fix)
             continue
         actual = _normalize_stat(equipped.main_stat.name, value=equipped.main_stat.value)
         if actual not in allowed:
-            bad_slots.append(slot.title())
+            bad_slots.append(fix)
     main_stats_ok = len(bad_slots) == 0
 
     stats_by_key = _stats_index(char.stats)
@@ -609,6 +614,9 @@ def _evaluate_artifacts(
     for bench in meta_char.stop_points.stat_benchmarks:
         raw_norm = _normalize_stat(bench.stat)
         bench_key = _normalize_benchmark_stat(bench.stat, min_value=bench.min_value)
+        if bench_key == "energy recharge":
+            # The ER target above already covers this, with weapon energy refunds applied.
+            continue
         display_label = (
             _FLAT_PCT_TO_STAT[raw_norm][1]
             if raw_norm in _FLAT_PCT_TO_STAT and bench_key == _FLAT_PCT_TO_STAT[raw_norm][0]
@@ -780,6 +788,98 @@ class _CandidateTeam:
     composite_score: float
     notes: str
     icon_url: str | None
+    account_potential: int = 0
+
+
+# Account potential: how much of a team's full strength this account can reach once
+# levels, talents and artifacts are done. Only what money and luck decide counts here:
+# constellations, the equipped weapon and its refinement, and stand-ins. The numbers are
+# judgment calls, not damage figures.
+_POTENTIAL_DPS_WEIGHT = 0.4
+_POTENTIAL_OTHER_WEIGHT = 0.2
+# Cost of each key constellation the account lacks. C1 and C2 cost most because they're
+# within reach; C3 to C5 are usually talent levels; C6 is rarely expected.
+_MISSING_CONSTELLATION_COST: dict[int, float] = {
+    1: 0.08,
+    2: 0.08,
+    3: 0.05,
+    4: 0.05,
+    5: 0.05,
+    6: 0.06,
+}
+_MIN_CONSTELLATION_FACTOR = 0.7
+_LISTED_WEAPON_STEP = 0.07
+_MIN_LISTED_WEAPON_FACTOR = 0.8
+_OFF_LIST_WEAPON_FACTOR: dict[int, float] = {5: 0.85, 4: 0.8, 3: 0.65}
+_LOW_RARITY_WEAPON_FACTOR = 0.5
+_NO_META_WEAPON_FACTOR = 0.85
+_REFINEMENT_STEP = 0.0125
+_SUBSTITUTE_FACTOR = 0.85
+_REQUIRED_SUBSTITUTE_FACTOR = 0.7
+# Meta rank still sets a team's ceiling, but only lightly: it's measured on accounts with
+# every constellation and refinement, so the account's own reach should decide most.
+_RANK_CEILING_STEP = 0.01
+_MIN_RANK_CEILING = 0.7
+
+
+def _weapon_potential(char: CharacterSnapshot, valid_weapons: Sequence[MetaWeapon]) -> float:
+    if not valid_weapons:
+        base = _NO_META_WEAPON_FACTOR
+    else:
+        names = [_norm_weapon(w.name) for w in valid_weapons]
+        equipped = _norm_weapon(char.weapon.name)
+        if equipped in names:
+            base = max(_MIN_LISTED_WEAPON_FACTOR, 1.0 - _LISTED_WEAPON_STEP * names.index(equipped))
+        else:
+            base = _OFF_LIST_WEAPON_FACTOR.get(char.weapon.rarity, _LOW_RARITY_WEAPON_FACTOR)
+    refinement = max(1, min(char.weapon.refinement, 5))
+    return min(1.0, base + _REFINEMENT_STEP * (refinement - 1))
+
+
+def _constellation_potential(char: CharacterSnapshot, meta_char: MetaCharacter | None) -> float:
+    if meta_char is None:
+        return 1.0
+    missing = sum(
+        _MISSING_CONSTELLATION_COST.get(c, 0.05)
+        for c in meta_char.key_constellations
+        if char.constellation < c
+    )
+    return max(_MIN_CONSTELLATION_FACTOR, 1.0 - missing)
+
+
+def _account_potential(
+    slots: Sequence[TeamSlotAssignment],
+    roster_by_id: Mapping[int, CharacterSnapshot],
+    meta_by_hoyo_id: Mapping[int, MetaCharacter | None],
+    filtered_weapons_by_id: Mapping[
+        int, tuple[tuple[MetaWeapon, ...], tuple[tuple[str, str], ...]]
+    ],
+) -> int:
+    """Percent of the team's full strength this account's constellations and weapons reach."""
+    total_weight = 0.0
+    reached = 0.0
+    for slot in slots:
+        weight = _POTENTIAL_DPS_WEIGHT if slot.role == "On-Field DPS" else _POTENTIAL_OTHER_WEIGHT
+        total_weight += weight
+        hid = slot.assigned_hoyo_id
+        if hid is None:
+            continue
+        char = roster_by_id[hid]
+        mc = meta_by_hoyo_id.get(hid)
+        valid_w = filtered_weapons_by_id[hid][0] if mc is not None else ()
+        value = _weapon_potential(char, valid_w) * _constellation_potential(char, mc)
+        if slot.is_substitute:
+            value *= _REQUIRED_SUBSTITUTE_FACTOR if slot.required else _SUBSTITUTE_FACTOR
+        reached += weight * value
+    if total_weight <= 0:
+        return 0
+    return round(100.0 * reached / total_weight)
+
+
+def _potential_strength(cand: _CandidateTeam) -> float:
+    """Compares versions of a team on this account: a light rank ceiling times account reach."""
+    ceiling = max(_MIN_RANK_CEILING, 1.0 - _RANK_CEILING_STEP * max(cand.team.rank - 1, 0))
+    return ceiling * cand.account_potential
 
 
 def _build_candidate_team(
@@ -847,13 +947,9 @@ def _build_candidate_team(
                     )
             continue
 
-        # Never substitute away a primary On-Field DPS that is owned on the roster
-        # but already claimed by another selected team.
-        primary_locked = (
-            slot.role == "On-Field DPS"
-            and _resolve_roster_character(slot.character, roster, excluded_ids=used_in_team)
-            is not None
-        )
+        # A team is built around its main DPS, so that slot is never filled by someone else:
+        # not when the DPS isn't owned, and not when another selected team already has them.
+        primary_locked = slot.role == "On-Field DPS"
 
         sub_char: CharacterSnapshot | None = None
         sub_query = ""
@@ -1040,7 +1136,47 @@ def _build_candidate_team(
         composite_score=composite_score,
         notes=notes,
         icon_url=icon_url,
+        account_potential=_account_potential(
+            assigned_slots, roster_by_id, meta_by_hoyo_id, filtered_weapons_by_id
+        ),
     )
+
+
+def _main_dps_id(cand: _CandidateTeam) -> int | None:
+    return next((s.assigned_hoyo_id for s in cand.slots if s.role == "On-Field DPS"), None)
+
+
+def _required_slot_weakened(cand: _CandidateTeam) -> bool:
+    """A required support slot is empty or held by a stand-in."""
+    return any(
+        s.required and s.role != "On-Field DPS" and (s.assigned_hoyo_id is None or s.is_substitute)
+        for s in cand.slots
+    )
+
+
+def _hidden_team_keys(
+    candidates: Sequence[_CandidateTeam], keep_keys: AbstractSet[str]
+) -> frozenset[str]:
+    """Teams not worth showing: no main DPS, a required slot nobody can fill, or a weaker version.
+
+    A version with a required slot missing or filled by a stand-in is hidden when a stronger
+    team with the same main DPS exists. Teams in ``keep_keys`` (active or pinned) always stay.
+    """
+    hidden = {c.team.key for c in candidates if c.missing_required and c.team.key not in keep_keys}
+    fieldable = [c for c in candidates if c.team.key not in hidden]
+    for cand in fieldable:
+        if cand.team.key in keep_keys or not _required_slot_weakened(cand):
+            continue
+        dps = _main_dps_id(cand)
+        strength = _potential_strength(cand)
+        if any(
+            other.team.key != cand.team.key
+            and _main_dps_id(other) == dps
+            and _potential_strength(other) > strength
+            for other in fieldable
+        ):
+            hidden.add(cand.team.key)
+    return frozenset(hidden)
 
 
 def _rank_key(cand: _CandidateTeam) -> tuple[int, int, float, float, int, int, str]:
@@ -1386,6 +1522,11 @@ def recommend(
         key=lambda e: (e.priority is None, e.priority or 0, not e.building, e.name, e.hoyo_id)
     )
 
+    # Teams you can't field, and weaker versions of ones you can, stay out of the plan.
+    # They were still used above to settle each character's role.
+    hidden_keys = _hidden_team_keys(
+        candidates, selected_keys | forced_active_team_keys | forced_inactive_team_keys
+    )
     team_recs = tuple(
         TeamRecommendation(
             key=cand.team.key,
@@ -1406,8 +1547,10 @@ def recommend(
             active=cand.team.key in selected_keys,
             notes=cand.notes,
             icon_url=cand.icon_url,
+            account_potential=cand.account_potential,
         )
         for cand in candidates
+        if cand.team.key not in hidden_keys
     )
 
     return RecommendationPlan(
