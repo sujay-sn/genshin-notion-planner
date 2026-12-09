@@ -270,6 +270,82 @@ select {
   accent-color: var(--gold);
 }
 
+/* An on/off switch: a native checkbox with role="switch", so keyboard and forms work as usual. */
+.switch {
+  appearance: none;
+  position: relative;
+  flex: none;
+  inline-size: 46px;
+  block-size: 28px;
+  margin: 0;
+  border-radius: var(--r-chip);
+  border: 1px solid var(--line-strong);
+  background: rgb(255 255 255 / 0.1);
+  cursor: pointer;
+  transition:
+    background var(--dur-fast) ease-out,
+    border-color var(--dur-fast) ease-out;
+}
+
+.switch::before {
+  content: "";
+  position: absolute;
+  inset-block-start: 3px;
+  inset-inline-start: 3px;
+  inline-size: 20px;
+  block-size: 20px;
+  border-radius: 50%;
+  background: var(--text-2);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.4);
+  transition:
+    translate var(--dur) var(--spring),
+    background var(--dur-fast) ease-out;
+}
+
+.switch:checked {
+  border-color: rgb(233 196 125 / 0.6);
+  background: var(--gold-wash);
+}
+
+.switch:checked::before {
+  translate: 18px 0;
+  background: var(--gold);
+}
+
+.switch:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-4);
+  min-block-size: max(var(--target), 44px);
+  cursor: pointer;
+}
+
+.switch-text {
+  display: grid;
+  gap: 2px;
+}
+
+.switch-label {
+  font-weight: 650;
+}
+
+.switch-hint {
+  color: var(--text-2);
+  font-size: var(--step--1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .switch::before {
+    transition: none;
+  }
+}
+
 /* ---------- shared surfaces ---------- */
 
 .panel {

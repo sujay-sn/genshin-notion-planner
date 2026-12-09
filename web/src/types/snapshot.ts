@@ -431,6 +431,69 @@ export interface DashboardResponse {
   ingested_at: string | null;
   snapshot: SnapshotV1;
   sync_logs: SyncLogEntry[];
+  /** Everything the user set in the app (M13). Absent from older Workers. */
+  settings?: UserSettings;
+}
+
+/* ---------- user settings (M13: D1 is the source of truth) ---------- */
+
+/** The editable part of a character's settings. */
+export interface CharacterSettingsInput {
+  /** While false, auto-pilot owns building, priority and the targets. */
+  manual_override: boolean;
+  building: boolean;
+  /** 1 = first. */
+  priority: number | null;
+  target_level: number | null;
+  target_normal: number | null;
+  target_skill: number | null;
+  target_burst: number | null;
+  /** Always applies: the character already ascended at its current cap level. */
+  ascended_at_cap: boolean;
+}
+
+export interface CharacterSettings extends CharacterSettingsInput {
+  hoyo_id: number;
+  updated_at: string;
+}
+
+export interface TeamSettingsInput {
+  /** While false, auto-pilot decides whether the team is active. */
+  manual_override: boolean;
+  active: boolean;
+}
+
+export interface TeamSettings extends TeamSettingsInput {
+  team_key: string;
+  updated_at: string;
+}
+
+export interface MaterialCollection {
+  /** "item:<HoYo item ID>" or "name:<lowercased name>". */
+  item_key: string;
+  collected_at: string;
+}
+
+export interface UserSettings {
+  characters: CharacterSettings[];
+  teams: TeamSettings[];
+  collections: MaterialCollection[];
+}
+
+export interface SettingsResponse extends UserSettings {
+  read_only: boolean;
+}
+
+/** Body of the Bearer-protected bulk import (PUT /api/settings). */
+export interface SettingsImportRequest {
+  characters?: (CharacterSettingsInput & { hoyo_id: number })[];
+  teams?: (TeamSettingsInput & { team_key: string })[];
+  collections?: { item_key: string; collected_at: string }[];
+}
+
+export interface SettingsImportResponse {
+  ok: true;
+  counts: { characters: number; teams: number; collections: number };
 }
 
 export interface LatestSnapshotResponse {

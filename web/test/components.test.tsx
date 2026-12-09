@@ -15,6 +15,8 @@ interface FakeApi {
   dashboard?: DashboardResponse;
   dashboardStatus?: number;
   syncLogs?: SyncLogEntry[];
+  /** Status for settings writes; 200 by default. */
+  settingsStatus?: number;
 }
 
 function dashboard(overrides: Partial<DashboardResponse> = {}): DashboardResponse {
@@ -53,6 +55,18 @@ function installApi(api: FakeApi = {}) {
       return json({ day: DEMO.server_day, done: [], read_only: false });
     }
     if (url.startsWith("/api/ticks") && method === "PUT") return json({ ok: true });
+    if (url.startsWith("/api/settings/") && method === "PUT") {
+      if (api.settingsStatus && api.settingsStatus >= 400) return json({ error: "nope" }, api.settingsStatus);
+      const body = JSON.parse(String(init?.body));
+      const [, , , kind, rawKey] = url.split("/");
+      const key = decodeURIComponent(rawKey);
+      const updated_at = new Date().toISOString();
+      return json(
+        kind === "characters"
+          ? { hoyo_id: Number(key), ...body, updated_at }
+          : { team_key: key, ...body, updated_at },
+      );
+    }
     if (url.startsWith("/api/sync-logs")) return json({ logs: api.syncLogs ?? [] });
     return json({ error: "not found" }, 404);
   });
@@ -227,6 +241,110 @@ describe("Teams and Log", () => {
     for (const link of document.querySelectorAll("a[href]")) {
       expect(link.getAttribute("href")).not.toMatch(/^javascript:/i);
     }
+  });
+});
+
+describe("Settings stored in the app (M13)", () => {
+  it("lets a build be set by hand and saves it to the API", async () => {
+    const { calls } = installApi();
+    renderAt("/roster/10000089");
+    await screen.findByRole("heading", { level: 1, name: "Furina" });
+    const panel = screen.getByRole("heading", { level: 2, name: "Build settings" }).closest("section")!;
+
+    // Auto-pilot first: no manual fields, and nothing to save yet.
+    expect(within(panel).getByText(/Auto-pilot is building this character at priority 1/)).toBeInTheDocument();
+    expect(within(panel).queryByRole("spinbutton", { name: "Priority" })).not.toBeInTheDocument();
+    expect(within(panel).getByRole("button", { name: "Save changes" })).toBeDisabled();
+
+    fireEvent.click(within(panel).getByRole("switch", { name: /Set this build myself/ }));
+    const priority = within(panel).getByRole("spinbutton", { name: "Priority" });
+    expect(priority).toHaveValue(1);
+    fireEvent.change(priority, { target: { value: "3" } });
+    fireEvent.click(within(panel).getByRole("button", { name: "Save changes" }));
+
+    await waitFor(() =>
+      expect(calls).toContainEqual(
+        expect.objectContaining({
+          method: "PUT",
+          url: "/api/settings/characters/10000089",
+          body: expect.objectContaining({ manual_override: true, building: true, priority: 3 }),
+        }),
+      ),
+    );
+    expect(await within(panel).findByText(/doesn't change the plan yet/)).toBeInTheDocument();
+    expect(within(panel).getByText("Saved in the app")).toBeInTheDocument();
+  });
+
+  it("offers the ascended-at-cap switch only at a cap level", async () => {
+    installApi();
+    renderAt("/roster/10000089");
+    await screen.findByRole("heading", { level: 1, name: "Furina" });
+    expect(screen.getByRole("switch", { name: /Already ascended at level 80/ })).toBeInTheDocument();
+    cleanup();
+
+    installApi();
+    renderAt("/roster/10000031");
+    await screen.findByRole("heading", { level: 1, name: "Fischl" });
+    expect(screen.queryByRole("switch", { name: /Already ascended/ })).not.toBeInTheDocument();
+  });
+
+  it("rolls back and says so when a save fails", async () => {
+    installApi({ settingsStatus: 500 });
+    renderAt("/roster/10000089");
+    await screen.findByRole("heading", { level: 1, name: "Furina" });
+    const panel = screen.getByRole("heading", { level: 2, name: "Build settings" }).closest("section")!;
+    fireEvent.click(within(panel).getByRole("switch", { name: /Set this build myself/ }));
+    fireEvent.click(within(panel).getByRole("button", { name: "Save changes" }));
+    expect(await within(panel).findByText(/Couldn't save/)).toBeInTheDocument();
+    expect(within(panel).queryByText("Saved in the app")).not.toBeInTheDocument();
+  });
+
+  it("pins teams active or benched", async () => {
+    const { calls } = installApi();
+    renderAt("/teams");
+    await screen.findByRole("heading", { level: 1, name: "Teams" });
+    const group = screen.getByRole("group", { name: "How Furina Double Hydro National is chosen" });
+    expect(within(group).getByRole("button", { name: "Auto" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(within(group).getByRole("button", { name: "Keep benched" }));
+    await waitFor(() =>
+      expect(calls).toContainEqual(
+        expect.objectContaining({
+          method: "PUT",
+          url: "/api/settings/teams/hypercarry-vaporize",
+          body: { manual_override: true, active: false },
+        }),
+      ),
+    );
+    expect(within(group).getByRole("button", { name: "Keep benched" })).toHaveAttribute("aria-pressed", "true");
+
+    fireEvent.change(screen.getByRole("combobox", { name: "How Imaginarium Mono Pyro is chosen" }), {
+      target: { value: "active" },
+    });
+    await waitFor(() =>
+      expect(calls).toContainEqual(
+        expect.objectContaining({
+          url: "/api/settings/teams/theater-mono-pyro",
+          body: { manual_override: true, active: true },
+        }),
+      ),
+    );
+    expect(screen.getAllByText(/doesn't change the plan yet/).length).toBeGreaterThan(0);
+  });
+
+  it("shows no settings controls on the read-only demo", async () => {
+    const { calls } = installApi({ dashboard: dashboard({ mode: "demo", read_only: true, has_ingested: false }) });
+    renderAt("/roster/10000089");
+    await screen.findByRole("heading", { level: 1, name: "Furina" });
+    expect(screen.getByText(/The demo is read-only/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save changes" })).not.toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: /Set this build myself/ })).toBeDisabled();
+    cleanup();
+
+    installApi({ dashboard: dashboard({ mode: "demo", read_only: true, has_ingested: false }) });
+    renderAt("/teams");
+    await screen.findByRole("heading", { level: 1, name: "Teams" });
+    expect(screen.queryByRole("group", { name: /is chosen/ })).not.toBeInTheDocument();
+    expect(calls.some((c) => c.method === "PUT")).toBe(false);
   });
 });
 

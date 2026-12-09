@@ -14,6 +14,8 @@ import type {
   MetaDataV1,
   MetaIngestResponse,
   MetaResponse,
+  SettingsImportResponse,
+  SettingsResponse,
   SnapshotV1,
   SyncLogsResponse,
   TicksResponse,
@@ -1026,6 +1028,125 @@ describe("Worker API, D1 & R2 integration", () => {
     expect((await put(["not", "an", "object"])).status).toBe(400);
   });
 
+  describe("user settings (M13 stage 1)", () => {
+    const put = (path: string, body: unknown, headers: Record<string, string> = {}) =>
+      SELF.fetch(`http://localhost${path}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", ...headers },
+        body: JSON.stringify(body),
+      });
+    const getSettings = async () =>
+      (await (await SELF.fetch("http://localhost/api/settings")).json()) as SettingsResponse;
+    const arlecchino = {
+      manual_override: true,
+      building: true,
+      priority: 1,
+      target_level: 90,
+      target_normal: 10,
+      target_skill: 9,
+      target_burst: 9,
+      ascended_at_cap: false,
+    };
+
+    it("stores character settings, team pins and collections, and lists them", async () => {
+      expect(await getSettings()).toEqual({ characters: [], teams: [], collections: [], read_only: false });
+
+      const saved = await put("/api/settings/characters/10000096", arlecchino);
+      expect(saved.status).toBe(200);
+      expect(await saved.json()).toMatchObject({ hoyo_id: 10000096, ...arlecchino });
+
+      // Saving again replaces the row rather than adding one.
+      await put("/api/settings/characters/10000096", { ...arlecchino, priority: 2 });
+      expect((await put("/api/settings/teams/arle-vape", { manual_override: true, active: false })).status).toBe(200);
+      const collectedAt = "2026-12-09T10:00:00.000Z";
+      expect((await put("/api/collections", { item_key: "item:100055", collected_at: collectedAt })).status).toBe(200);
+
+      const settings = await getSettings();
+      expect(settings.characters).toHaveLength(1);
+      expect(settings.characters[0]).toMatchObject({ hoyo_id: 10000096, priority: 2, manual_override: true });
+      expect(settings.teams).toEqual([
+        expect.objectContaining({ team_key: "arle-vape", manual_override: true, active: false }),
+      ]);
+      expect(settings.collections).toEqual([{ item_key: "item:100055", collected_at: collectedAt }]);
+
+      // Unticking clears the collection.
+      await put("/api/collections", { item_key: "item:100055", collected_at: null });
+      expect((await getSettings()).collections).toEqual([]);
+    });
+
+    it("includes settings in the live dashboard and empty settings in demo mode", async () => {
+      await put("/api/settings/characters/10000096", arlecchino);
+      const demo = (await (await SELF.fetch("http://localhost/api/dashboard")).json()) as DashboardResponse;
+      expect(demo.mode).toBe("demo");
+      expect(demo.settings).toEqual({ characters: [], teams: [], collections: [] });
+
+      await SELF.fetch("http://localhost/api/ingest", {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify(makeSnapshot()),
+      });
+      const live = (await (await SELF.fetch("http://localhost/api/dashboard")).json()) as DashboardResponse;
+      expect(live.mode).toBe("live");
+      expect(live.settings?.characters).toEqual([expect.objectContaining({ hoyo_id: 10000096 })]);
+    });
+
+    it("rejects malformed settings writes with 400", async () => {
+      const bad = [
+        put("/api/settings/characters/abc", arlecchino),
+        put("/api/settings/characters/0", arlecchino),
+        put("/api/settings/characters/10000096", { ...arlecchino, priority: 0 }),
+        put("/api/settings/characters/10000096", { ...arlecchino, target_level: 91 }),
+        put("/api/settings/characters/10000096", { ...arlecchino, target_skill: 9.5 }),
+        put("/api/settings/characters/10000096", { ...arlecchino, building: "yes" }),
+        put("/api/settings/characters/10000096", { manual_override: true }),
+        put("/api/settings/teams/bad%20key", { manual_override: true, active: true }),
+        put("/api/settings/teams/ok-key", { manual_override: true }),
+        put("/api/collections", { item_key: "Lamp Grass", collected_at: null }),
+        put("/api/collections", { item_key: "name:Small Lamp Grass", collected_at: null }),
+        put("/api/collections", { item_key: "item:1", collected_at: "yesterday" }),
+        put("/api/collections", { item_key: "item:1", collected_at: "2099-01-01T00:00:00Z" }),
+        put("/api/collections", ["not", "an", "object"]),
+      ];
+      expect((await Promise.all(bad)).map((r) => r.status)).toEqual(bad.map(() => 400));
+      expect(await getSettings()).toEqual({ characters: [], teams: [], collections: [], read_only: false });
+
+      const big = await put("/api/settings/teams/ok-key", { manual_override: true, active: true, pad: "x".repeat(3000) });
+      expect(big.status).toBe(413);
+    });
+
+    it("imports settings in bulk with the ingest token only", async () => {
+      const payload = {
+        characters: [{ hoyo_id: 10000096, ...arlecchino }],
+        teams: [{ team_key: "neuv-taser", manual_override: true, active: true }],
+        collections: [{ item_key: "name:small lamp grass", collected_at: "2026-12-08T22:00:00Z" }],
+      };
+      expect((await put("/api/settings", payload)).status).toBe(401);
+      expect((await put("/api/settings", payload, { Authorization: "Bearer wrong" })).status).toBe(401);
+
+      const res = await put("/api/settings", payload, authHeaders());
+      expect(res.status).toBe(200);
+      expect(((await res.json()) as SettingsImportResponse).counts).toEqual({
+        characters: 1,
+        teams: 1,
+        collections: 1,
+      });
+      // Importing the same data again changes nothing but the timestamps.
+      await put("/api/settings", payload, authHeaders());
+      const settings = await getSettings();
+      expect(settings.characters).toHaveLength(1);
+      expect(settings.collections).toEqual([
+        { item_key: "name:small lamp grass", collected_at: "2026-12-08T22:00:00.000Z" },
+      ]);
+
+      const dupes = await put(
+        "/api/settings",
+        { characters: [payload.characters[0], payload.characters[0]] },
+        authHeaders(),
+      );
+      expect(dupes.status).toBe(400);
+    });
+  });
+
   it("locks a demo. hostname to the demo snapshot and refuses every write", async () => {
     const ingest = await SELF.fetch("http://localhost/api/ingest", {
       method: "POST",
@@ -1077,7 +1198,25 @@ describe("Worker API, D1 & R2 integration", () => {
         headers: authHeaders(),
         body: JSON.stringify(makeValidMeta()),
       }),
+      SELF.fetch("http://demo.example.com/api/settings/teams/any-team", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ manual_override: true, active: true }),
+      }),
+      SELF.fetch("http://demo.example.com/api/settings", {
+        method: "PUT",
+        headers: authHeaders(),
+        body: JSON.stringify({ characters: [] }),
+      }),
+      SELF.fetch("http://demo.example.com/api/collections", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ item_key: "item:1", collected_at: null }),
+      }),
     ]);
-    expect(writes.map((r) => r.status)).toEqual([403, 403, 403]);
+    expect(writes.map((r) => r.status)).toEqual([403, 403, 403, 403, 403, 403]);
+
+    const settings = (await (await SELF.fetch("http://demo.example.com/api/settings")).json()) as SettingsResponse;
+    expect(settings).toEqual({ characters: [], teams: [], collections: [], read_only: true });
   });
 });
