@@ -244,7 +244,7 @@ describe("Teams and Log", () => {
   });
 });
 
-describe("Settings stored in the app (M13)", () => {
+describe("Settings stored in the app", () => {
   it("lets a build be set by hand and saves it to the API", async () => {
     const { calls } = installApi();
     renderAt("/roster/10000089");

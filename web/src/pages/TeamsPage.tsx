@@ -75,7 +75,7 @@ const PIN_LABEL: Record<TeamPin, string> = {
   bench: "Keep benched",
 };
 
-/** How this team gets chosen: by auto-pilot, or pinned active or benched (M13, stored in D1). */
+/** How this team gets chosen: by auto-pilot, or pinned active or benched (stored in D1). */
 function TeamPinControl({
   team,
   compact = false,

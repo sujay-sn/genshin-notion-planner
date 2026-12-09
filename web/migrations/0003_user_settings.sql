@@ -1,4 +1,4 @@
--- M13 stage 1: everything the user sets lives in D1 (DESIGN.md section 16, M13 plan).
+-- Everything the user sets in the app lives in D1 rather than Notion.
 -- Booleans are 0/1. Nullable numbers mean "not set"; the planner falls back to auto-pilot.
 
 -- Per-character build settings, keyed by HoYo ID. Building, priority and the targets only

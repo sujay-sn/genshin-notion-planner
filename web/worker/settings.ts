@@ -8,7 +8,7 @@ import type {
 } from "../src/types/snapshot.ts";
 import { HttpValidationError } from "./validate.ts";
 
-/* M13 stage 1: settings, team pins and collection times live in D1 (DESIGN.md section 16). */
+/* Settings, team pins and collection times the user sets in the app, stored in D1. */
 
 export const MAX_SETTINGS_BODY_BYTES = 2_048;
 export const MAX_SETTINGS_IMPORT_BYTES = 256_000;

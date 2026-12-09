@@ -9,8 +9,8 @@ import type {
 } from "../types/snapshot.ts";
 
 /*
- * M13: settings the user sets live in D1. gplanner starts reading them in stage 4; until
- * then it still plans from Notion, so the app has to say a saved change isn't used yet.
+ * Settings the user sets live in D1. Until gplanner reads them it still plans from Notion,
+ * so the app has to say a saved change isn't used yet.
  * Flip this when `gplanner run` reads GET /api/settings.
  */
 export const PLANNER_READS_APP_SETTINGS = false;
@@ -18,7 +18,7 @@ export const PLANNER_READS_APP_SETTINGS = false;
 export function settingsTakeEffectNote(): string {
   return PLANNER_READS_APP_SETTINGS
     ? "Saved. The plan picks this up on your next gplanner run."
-    : "Saved here. The planner still reads Notion until the M13 switch-over, so this doesn't change the plan yet.";
+    : "Saved here. The planner still reads Notion for now, so this doesn't change the plan yet.";
 }
 
 export const EMPTY_USER_SETTINGS: UserSettings = { characters: [], teams: [], collections: [] };

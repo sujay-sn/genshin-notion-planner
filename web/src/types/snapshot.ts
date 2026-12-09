@@ -431,11 +431,11 @@ export interface DashboardResponse {
   ingested_at: string | null;
   snapshot: SnapshotV1;
   sync_logs: SyncLogEntry[];
-  /** Everything the user set in the app (M13). Absent from older Workers. */
+  /** Everything the user set in the app. Absent from older Workers. */
   settings?: UserSettings;
 }
 
-/* ---------- user settings (M13: D1 is the source of truth) ---------- */
+/* ---------- user settings (D1 is the source of truth) ---------- */
 
 /** The editable part of a character's settings. */
 export interface CharacterSettingsInput {

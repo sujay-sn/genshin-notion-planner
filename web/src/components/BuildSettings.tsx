@@ -97,7 +97,7 @@ function autoSummary(char: CharacterEntrySnapshot): string {
 }
 
 /**
- * The character's settings, stored in D1 (M13). Auto-pilot owns building, priority and the
+ * The character's settings, stored in D1. Auto-pilot owns building, priority and the
  * targets until "Set this build myself" is on; "Ascended at cap" always applies.
  */
 export function BuildSettingsPanel({ char }: { char: CharacterEntrySnapshot }) {

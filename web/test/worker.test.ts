@@ -1028,7 +1028,7 @@ describe("Worker API, D1 & R2 integration", () => {
     expect((await put(["not", "an", "object"])).status).toBe(400);
   });
 
-  describe("user settings (M13 stage 1)", () => {
+  describe("user settings", () => {
     const put = (path: string, body: unknown, headers: Record<string, string> = {}) =>
       SELF.fetch(`http://localhost${path}`, {
         method: "PUT",
