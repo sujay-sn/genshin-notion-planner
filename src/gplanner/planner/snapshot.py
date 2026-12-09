@@ -10,7 +10,7 @@ Materials are identified by ``item_key`` and characters by ``hoyo_id``.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime
 from typing import Any
 
@@ -18,6 +18,7 @@ from gplanner.clock import Clock
 from gplanner.meta.schema import MetaData
 from gplanner.models import (
     CharacterSnapshot,
+    CostPurpose,
     DailyNotes,
     FarmCharacter,
     FarmMaterial,
@@ -71,7 +72,104 @@ def _serialize_notes(
     }
 
 
-def _serialize_step(step: ResinStep) -> dict[str, Any]:
+def _merge_purposes(purposes: Iterable[CostPurpose]) -> list[dict[str, Any]]:
+    """Purposes summed per step (kind, current, target), in the order first seen."""
+    merged: dict[tuple[str, int, int], int] = {}
+    for p in purposes:
+        step = (p.kind, p.current, p.target)
+        merged[step] = merged.get(step, 0) + p.quantity
+    return [
+        {"kind": kind, "current": current, "target": target, "quantity": quantity}
+        for (kind, current, target), quantity in merged.items()
+    ]
+
+
+class _Reasons:
+    """Why a run or pickup is planned: per character, the team and what it levels up.
+
+    Steps name their materials and characters, so the lookups go by name.
+    """
+
+    def __init__(
+        self,
+        needs: Sequence[FarmNeed],
+        materials: Sequence[FarmMaterial],
+        characters: Sequence[FarmCharacter],
+        team_by_page: Mapping[str, str],
+    ) -> None:
+        self._mat_page_by_name = {_norm(m.name): m.page_id for m in materials}
+        self._char_by_name = {_norm(c.name): c for c in characters}
+        self._team_by_page = team_by_page
+        self._purposes: dict[tuple[str, str], list[CostPurpose]] = {}
+        self._quantity: dict[tuple[str, str], int] = {}
+        for need in needs:
+            if need.quantity <= 0:
+                continue
+            key = (need.character_page, need.material_page)
+            self._purposes.setdefault(key, []).extend(need.purposes)
+            self._quantity[key] = self._quantity.get(key, 0) + need.quantity
+
+    def for_characters(
+        self, characters: Iterable[FarmCharacter], material_names: Iterable[str]
+    ) -> list[dict[str, Any]]:
+        mat_pages = [
+            page
+            for page in (self._mat_page_by_name.get(_norm(n)) for n in material_names)
+            if page is not None
+        ]
+        reasons = []
+        for char in characters:
+            purposes: list[CostPurpose] = []
+            quantity = 0
+            for page in mat_pages:
+                purposes.extend(self._purposes.get((char.page_id, page), ()))
+                quantity += self._quantity.get((char.page_id, page), 0)
+            reasons.append(
+                {
+                    "name": char.name,
+                    "hoyo_id": char.hoyo_id,
+                    "team": self._team_by_page.get(char.page_id),
+                    "quantity": quantity,
+                    "purposes": _merge_purposes(purposes),
+                }
+            )
+        return reasons
+
+    def for_names(
+        self, names: Iterable[str], material_names: Iterable[str]
+    ) -> list[dict[str, Any]]:
+        chars = [
+            self._char_by_name.get(_norm(name)) or FarmCharacter(page_id="", name=name)
+            for name in names
+        ]
+        return self.for_characters(chars, material_names)
+
+
+def _team_by_character(
+    characters: Sequence[FarmCharacter],
+    teams: Sequence[FarmTeam],
+    recommendations: RecommendationPlan | None,
+) -> dict[str, str]:
+    """Each character's active team name, by character page. First active team wins."""
+    result: dict[str, str] = {}
+    if recommendations is not None and recommendations.teams:
+        page_by_id = {c.hoyo_id: c.page_id for c in characters if c.hoyo_id is not None}
+        for team in recommendations.teams:
+            if not team.active:
+                continue
+            for slot in team.slots:
+                page = page_by_id.get(slot.assigned_hoyo_id)
+                if page is not None:
+                    result.setdefault(page, team.name)
+    else:
+        for farm_team in teams:
+            if farm_team.active:
+                for page in farm_team.member_pages:
+                    result.setdefault(page, farm_team.name)
+    return result
+
+
+def _serialize_step(step: ResinStep, reasons: _Reasons | None = None) -> dict[str, Any]:
     return {
         "tier": step.tier,
         "category": step.category,
@@ -87,12 +185,17 @@ def _serialize_step(step: ResinStep) -> dict[str, Any]:
         "materials": list(step.materials),
         "short_by_total": step.short_by_total,
         "characters": list(step.characters),
+        "reasons": (
+            reasons.for_names(step.characters, step.materials) if reasons is not None else []
+        ),
         "icon": step.icon,
         "notes": step.notes,
     }
 
 
-def _serialize_overworld_task(clock: Clock, task: OverworldTask) -> dict[str, Any]:
+def _serialize_overworld_task(
+    clock: Clock, task: OverworldTask, reasons: _Reasons | None = None
+) -> dict[str, Any]:
     mat = task.material
     return {
         "page_id": None,
@@ -106,6 +209,9 @@ def _serialize_overworld_task(clock: Clock, task: OverworldTask) -> dict[str, An
         "map_link": mat.map_link,
         "icon": mat.icon,
         "characters": [c.name for c in task.characters],
+        "reasons": (
+            reasons.for_characters(task.characters, (mat.name,)) if reasons is not None else []
+        ),
         "back_at_utc": (
             clock.now_utc(task.back_at).isoformat(timespec="seconds")
             if task.back_at is not None
@@ -114,7 +220,9 @@ def _serialize_overworld_task(clock: Clock, task: OverworldTask) -> dict[str, An
     }
 
 
-def _serialize_resin_plan(clock: Clock, resin_plan: ResinPlan) -> dict[str, Any]:
+def _serialize_resin_plan(
+    clock: Clock, resin_plan: ResinPlan, reasons: _Reasons | None = None
+) -> dict[str, Any]:
     budget = resin_plan.budget
     return {
         "budget": {
@@ -132,9 +240,9 @@ def _serialize_resin_plan(clock: Clock, resin_plan: ResinPlan) -> dict[str, Any]
         "total_condensed": resin_plan.total_condensed,
         "deferred_weekly_bosses": list(resin_plan.deferred_weekly_bosses),
         "notes": list(resin_plan.notes),
-        "steps": [_serialize_step(step) for step in resin_plan.steps],
+        "steps": [_serialize_step(step, reasons) for step in resin_plan.steps],
         "overworld_tasks": [
-            _serialize_overworld_task(clock, task) for task in resin_plan.overworld_tasks
+            _serialize_overworld_task(clock, task, reasons) for task in resin_plan.overworld_tasks
         ],
     }
 
@@ -345,11 +453,13 @@ def _needs_by_character(
     """
     mats_by_page = {m.page_id: m for m in materials}
     totals: dict[str, dict[str, int]] = {}
+    purposes: dict[tuple[str, str], list[CostPurpose]] = {}
     for need in needs:
         if need.quantity <= 0 or need.material_page not in mats_by_page:
             continue
         per_char = totals.setdefault(need.character_page, {})
         per_char[need.material_page] = per_char.get(need.material_page, 0) + need.quantity
+        purposes.setdefault((need.character_page, need.material_page), []).extend(need.purposes)
 
     result: dict[str, list[dict[str, Any]]] = {}
     for char_page, by_material in totals.items():
@@ -363,6 +473,7 @@ def _needs_by_character(
                     "name": mat.name,
                     "quantity": quantity,
                     "material_short_by": mat.short_by,
+                    "purposes": _merge_purposes(purposes.get((char_page, mat_page), ())),
                 }
             )
         entries.sort(key=lambda e: (-(e["material_short_by"] or 0), e["name"]))
@@ -526,6 +637,9 @@ def build_snapshot(
         serialized_teams = [_serialize_recommended_team(t) for t in recommendations.teams]
     else:
         serialized_teams = [_serialize_farm_team(t, chars_by_page) for t in teams]
+    reasons = _Reasons(
+        needs, materials, characters, _team_by_character(characters, teams, recommendations)
+    )
 
     return {
         "schema_version": SNAPSHOT_SCHEMA_VERSION,
@@ -537,7 +651,7 @@ def build_snapshot(
         "local_tz": local_tz,
         "respawn_hours": respawn_hours,
         "notes": _serialize_notes(clock, now, notes),
-        "resin_plan": _serialize_resin_plan(clock, resin_plan),
+        "resin_plan": _serialize_resin_plan(clock, resin_plan, reasons),
         "meta": _serialize_meta(meta),
         "teams": serialized_teams,
         "characters": _serialize_characters(

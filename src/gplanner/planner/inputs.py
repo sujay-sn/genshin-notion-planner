@@ -27,6 +27,7 @@ from gplanner.models import (
     BuildTarget,
     CharacterSetting,
     CharacterSnapshot,
+    CostPurpose,
     FarmCharacter,
     FarmMaterial,
     FarmNeed,
@@ -194,15 +195,35 @@ def farm_needs(
     targets: Sequence[BuildTarget],
     costs: Mapping[str, Sequence[MaterialCost]],
 ) -> list[FarmNeed]:
-    """One need per character and material, summed, for the characters you're building."""
+    """One need per character and material, summed, for the characters you're building.
+
+    Each need keeps what the material is for (level, each talent, weapon), merged
+    when the same step shows up twice.
+    """
     result: list[FarmNeed] = []
     for target in targets:
         totals: dict[str, int] = {}
+        purposes: dict[str, dict[tuple[str, int, int], int]] = {}
         for cost in costs.get(target.page_id, ()):
             if cost.quantity > 0:
                 key = material_key(cost.item_id, cost.name)
                 totals[key] = totals.get(key, 0) + cost.quantity
-        result.extend(FarmNeed(target.page_id, key, qty) for key, qty in totals.items())
+                merged = purposes.setdefault(key, {})
+                for p in cost.purposes:
+                    step = (p.kind, p.current, p.target)
+                    merged[step] = merged.get(step, 0) + p.quantity
+        result.extend(
+            FarmNeed(
+                target.page_id,
+                key,
+                qty,
+                tuple(
+                    CostPurpose(kind, current, goal, amount)
+                    for (kind, current, goal), amount in purposes[key].items()
+                ),
+            )
+            for key, qty in totals.items()
+        )
     return result
 
 

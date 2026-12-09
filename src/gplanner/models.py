@@ -200,15 +200,36 @@ class CostRequest:
         return self.level_target <= self.level_current and not self.talents and not self.has_weapon
 
 
+COST_PURPOSE_KINDS: tuple[str, ...] = ("level", "normal", "skill", "burst", "weapon")
+
+
+@dataclass(frozen=True)
+class CostPurpose:
+    """What part of a material's cost pays for: a level, one talent or the weapon.
+
+    ``kind`` is one of ``COST_PURPOSE_KINDS``; ``current`` and ``target`` are the
+    levels the calculator was asked for.
+    """
+
+    kind: str
+    current: int
+    target: int
+    quantity: int
+
+
 @dataclass(frozen=True)
 class MaterialCost:
-    """One material from the calculator, summed over level, talents, and weapon."""
+    """One material from the calculator, summed over level, talents, and weapon.
+
+    ``purposes`` keeps the split behind ``quantity`` when the calculator gave it.
+    """
 
     item_id: int
     name: str
     quantity: int
     icon: str | None = None
     lacking: int | None = None
+    purposes: tuple[CostPurpose, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -481,11 +502,12 @@ class ArtifactDomain:
 
 @dataclass(frozen=True)
 class FarmNeed:
-    """One Needs row: a character needs some of a material."""
+    """One Needs row: a character needs some of a material, and what for."""
 
     character_page: str
     material_page: str
     quantity: int
+    purposes: tuple[CostPurpose, ...] = ()
 
 
 # Settings made in the web app

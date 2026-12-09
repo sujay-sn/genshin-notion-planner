@@ -12,6 +12,7 @@ from gplanner.models import (
     AppSettings,
     CharacterSetting,
     CharacterSnapshot,
+    CostPurpose,
     FarmNeed,
     Material,
     MaterialCollection,
@@ -232,16 +233,32 @@ def test_needs_and_materials_work_out_shortages_and_respawns(clock: Clock) -> No
     )
     costs = {
         "char:10000089": (
-            MaterialCost(101238, "Lakelight Lily", 30),
-            MaterialCost(101238, "Lakelight Lily", 16),
+            MaterialCost(
+                101238,
+                "Lakelight Lily",
+                30,
+                purposes=(CostPurpose("level", 80, 90, 30),),
+            ),
+            MaterialCost(
+                101238,
+                "Lakelight Lily",
+                16,
+                purposes=(CostPurpose("level", 80, 90, 10), CostPurpose("weapon", 1, 90, 6)),
+            ),
             MaterialCost(202, "Mora", 0),
         ),
         "char:10000031": (MaterialCost(101238, "Lakelight Lily", 10),),
     }
     needs = farm_needs(targets, costs)
+    # Repeat costs sum, and so do their purposes, step by step.
     assert sorted(needs, key=lambda n: n.character_page) == [
         FarmNeed("char:10000031", "item:101238", 10),
-        FarmNeed("char:10000089", "item:101238", 46),
+        FarmNeed(
+            "char:10000089",
+            "item:101238",
+            46,
+            (CostPurpose("level", 80, 90, 40), CostPurpose("weapon", 1, 90, 6)),
+        ),
     ]
 
     materials = [

@@ -27,11 +27,13 @@ from gplanner.hoyolab.client import (
     base_talents_from_detail,
     parse_batch_result,
     parse_drop_days,
+    total_costs,
 )
 from gplanner.models import (
     ArtifactSnapshot,
     ArtifactStat,
     CharacterSnapshot,
+    CostPurpose,
     CostRequest,
     DailyNotes,
     MaterialCost,
@@ -452,12 +454,44 @@ def test_fetch_cost_sends_levels_and_talent_group_ids() -> None:
             {"id": 4139, "level_current": 6, "level_target": 8},
         ],
     }
-    # Summed across level and talents; zero quantities dropped.
+    # Summed across level and talents; zero quantities dropped. Each material
+    # keeps how much of it went to the level and to each talent.
+    level = ("level", 70, 90)
+    skill = ("skill", 6, 9)
+    icon = "https://example.invalid/i.png"
     assert costs == (
-        MaterialCost(90100001, "Fixture Coin", 350000, icon="https://example.invalid/i.png"),
-        MaterialCost(90100002, "Fixture Specialty", 46, icon="https://example.invalid/i.png"),
-        MaterialCost(90100003, "Fixture Drop I", 24, icon="https://example.invalid/i.png"),
+        MaterialCost(
+            90100001,
+            "Fixture Coin",
+            350000,
+            icon=icon,
+            purposes=(CostPurpose(*level, 100000), CostPurpose(*skill, 250000)),
+        ),
+        MaterialCost(
+            90100002, "Fixture Specialty", 46, icon=icon, purposes=(CostPurpose(*level, 46),)
+        ),
+        MaterialCost(
+            90100003,
+            "Fixture Drop I",
+            24,
+            icon=icon,
+            purposes=(CostPurpose(*level, 18), CostPurpose(*skill, 6)),
+        ),
     )
+
+
+def test_total_costs_matches_talents_by_order_without_group_ids() -> None:
+    result = genshin.models.CalculatorResult(**compute_result())
+    costs = total_costs(result, request())
+    coin = next(c for c in costs if c.item_id == 90100001)
+    assert CostPurpose("skill", 6, 9, 250000) in coin.purposes
+
+
+def test_total_costs_without_a_request_keeps_no_purposes() -> None:
+    result = genshin.models.CalculatorResult(**compute_result())
+    costs = total_costs(result)
+    assert [c.quantity for c in costs] == [350000, 46, 24]
+    assert all(c.purposes == () for c in costs)
 
 
 def test_fetch_cost_without_talents_skips_the_details_request() -> None:
@@ -701,8 +735,17 @@ def test_fetch_batch_costs_sends_uid_region_weapon_and_parses_live_shortages() -
     assert result.has_user_info is True
     assert result.available == {90100010: 42}
     assert result.per_character[90000001][0] == MaterialCost(
-        90100001, "Mora", 150000, icon="https://example.invalid/mora.png"
+        90100001,
+        "Mora",
+        150000,
+        icon="https://example.invalid/mora.png",
+        purposes=(
+            CostPurpose("level", 80, 90, 100000),
+            CostPurpose("weapon", 70, 90, 50000),
+        ),
     )
+    books = next(c for c in result.per_character[90000001] if c.item_id == 90100005)
+    assert books.purposes == (CostPurpose("skill", 6, 8, books.quantity),)
     book = result.sources[90100005]
     assert book.material_source == "MT_DUNGEON"
     assert book.domain_name == "Steeple of Fixture"
@@ -760,7 +803,13 @@ def test_fetch_cost_sets_weapon_and_sums_weapon_consume() -> None:
     assert payload["weapon"] == {"id": 11521, "level_current": 70, "level_target": 90}
     assert any(
         c
-        == MaterialCost(90100020, "Fixture Weapon Mat", 6, icon="https://example.invalid/wmat.png")
+        == MaterialCost(
+            90100020,
+            "Fixture Weapon Mat",
+            6,
+            icon="https://example.invalid/wmat.png",
+            purposes=(CostPurpose("weapon", 70, 90, 6),),
+        )
         for c in costs
     )
     assert any(c.item_id == 90100001 and c.quantity == 400000 for c in costs)
