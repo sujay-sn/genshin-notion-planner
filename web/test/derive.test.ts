@@ -23,7 +23,9 @@ import {
   teamBottleneck,
   teamMembers,
   todayTaskKeys,
+  respawnAt,
 } from "../src/lib/derive.ts";
+import { isValidMaterialKey, itemKeyOf, materialKey } from "../src/lib/materialKey.ts";
 import type { CharacterEntrySnapshot, SnapshotV1 } from "../src/types/snapshot.ts";
 
 const DEMO = demoSnapshot as SnapshotV1;
@@ -145,6 +147,31 @@ describe("free pickups", () => {
   });
 });
 
+describe("material keys", () => {
+  it("match gplanner's material_key, case for case", () => {
+    // Same inputs and outputs as tests/test_snapshot.py::test_material_key_prefers_item_id_and_cleans_names.
+    expect(materialKey(101217, "Kalpalata Lotus")).toBe("item:101217");
+    expect(materialKey(null, "  Small   Lamp Grass ")).toBe("name:small lamp grass");
+    expect(materialKey(0, "Windwheel\tAster")).toBe("name:windwheel aster");
+    expect(materialKey(null, "Bad\u0000Name")).toBe("name:badname");
+    expect(materialKey(null, "   ")).toBe("name:unknown");
+    expect(materialKey(null, "x".repeat(300))).toBe(`name:${"x".repeat(128)}`);
+  });
+
+  it("validates keys the same way the Worker does, every time", () => {
+    for (let i = 0; i < 3; i++) {
+      expect(isValidMaterialKey("item:104331")).toBe(true);
+      expect(isValidMaterialKey("name:small lamp grass")).toBe(true);
+      expect(isValidMaterialKey("name:Small Lamp Grass")).toBe(false);
+      expect(isValidMaterialKey("name:bad\u0007bell")).toBe(false);
+      expect(isValidMaterialKey("item:0")).toBe(false);
+    }
+    expect(itemKeyOf({ item_id: 7, name: "Seven" })).toBe("item:7");
+    expect(itemKeyOf({ item_key: "name:given", item_id: 7, name: "Seven" })).toBe("name:given");
+    expect(itemKeyOf({ item_key: "garbage", item_id: null, name: "Seven" })).toBe("name:seven");
+  });
+});
+
 describe("server days", () => {
   it("names weekdays and shifts days across month ends", () => {
     expect(serverWeekday("2026-12-08")).toBe("Tue");
@@ -212,7 +239,22 @@ describe("tasks and teams", () => {
     const keys = todayTaskKeys(DEMO);
     expect(keys).toHaveLength(DEMO.resin_plan.steps.length + DEMO.resin_plan.overworld_tasks.length);
     expect(keys[0]).toBe(`run:${DEMO.resin_plan.steps[0].key}`);
-    expect(keys).toContain("pickup:demo-mat-05");
+    expect(keys).toContain("pickup:item:101238");
+  });
+
+  it("works out respawn times from the snapshot and the app's own record", () => {
+    const now = Date.parse("2026-12-08T00:00:00Z");
+    // Snapshot timer still running, nothing collected in the app.
+    expect(respawnAt("2026-12-08T06:00:00Z", null, 48, now)).toBe("2026-12-08T06:00:00.000Z");
+    // Collected in the app after the snapshot: the later time wins.
+    expect(respawnAt("2026-12-08T06:00:00Z", "2026-12-07T12:00:00Z", 48, now)).toBe(
+      "2026-12-09T12:00:00.000Z",
+    );
+    // Both in the past means it's back.
+    expect(respawnAt("2026-12-07T06:00:00Z", "2026-12-05T00:00:00Z", 48, now)).toBeNull();
+    // No respawn hours: the app's record can't say anything on its own.
+    expect(respawnAt(null, "2026-12-07T23:00:00Z", null, now)).toBeNull();
+    expect(respawnAt("not a date", "also not", 48, now)).toBeNull();
   });
 
   it("puts active teams first, then readiness", () => {

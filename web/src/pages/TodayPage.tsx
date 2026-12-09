@@ -18,12 +18,16 @@ import {
   longServerDate,
   resetsSince,
   pickupTaskKey,
+  respawnAt,
   runTaskKey,
   serverWeekdayName,
   type StepAvailability,
   stepAvailability,
   todayTaskKeys,
+  tracksRespawn,
 } from "../lib/derive.ts";
+import { itemKeyOf } from "../lib/materialKey.ts";
+import { findCollection } from "../lib/settings.ts";
 import { charArtStyle, claimCharArt } from "../lib/transitions.ts";
 import { buildOverworldTasks, type BudgeterOverworldTask } from "../lib/resinBudgeter.ts";
 import {
@@ -287,11 +291,14 @@ function PickupRow({
   task,
   done,
   onToggle,
+  respawn,
   tz,
 }: {
   task: BudgeterOverworldTask;
   done: boolean;
   onToggle: () => void;
+  /** When it's back, or null when it's there now (or the timer is unknown). */
+  respawn: string | null;
   tz: string;
 }) {
   const { index } = usePlanner();
@@ -306,7 +313,7 @@ function PickupRow({
           {task.shortBy !== null ? <span className="pickup-need">{task.shortBy} needed</span> : null}
           <span>
             {pickupWhere(task)}
-            {task.backAtUtc ? `. Respawns ${formatInTimeZone(task.backAtUtc, tz)}` : ""}
+            {respawn ? `. Respawns ${formatInTimeZone(respawn, tz)}` : ""}
           </span>
         </p>
       </div>
@@ -332,7 +339,8 @@ function PickupRow({
 /* ---------- page ---------- */
 
 export function TodayPage() {
-  const { snapshot, characters, ticks, setTick, isDemo } = usePlanner();
+  const { snapshot, characters, ticks, setTick, isDemo, readOnly, settings, recordCollection } =
+    usePlanner();
   const focus = focusCharacter(characters);
   useScene(focus);
   const now = useNow(30_000);
@@ -454,14 +462,26 @@ export function TodayPage() {
                 </div>
                 <ul className="pickup-list">
                   {group.tasks.map((task) => {
-                    const key = pickupTaskKey(task.pageId || task.name);
+                    const key = pickupTaskKey(task.itemKey);
+                    const timed = tracksRespawn(task);
+                    const collectedAt = timed
+                      ? (findCollection(settings, task.itemKey)?.collected_at ?? null)
+                      : null;
+                    const toggle = () => {
+                      const done = !ticks[key];
+                      setTick(key, done);
+                      if (timed && !readOnly) {
+                        void recordCollection(task.itemKey, done ? new Date().toISOString() : null);
+                      }
+                    };
                     return (
                       <PickupRow
                         key={key}
                         task={task}
                         tz={snapshot.local_tz}
+                        respawn={respawnAt(task.backAtUtc, collectedAt, snapshot.respawn_hours, now)}
                         done={Boolean(ticks[key])}
-                        onToggle={() => setTick(key, !ticks[key])}
+                        onToggle={toggle}
                       />
                     );
                   })}
@@ -480,7 +500,7 @@ export function TodayPage() {
           </div>
           <ul className="open-strip">
             {alsoOpen.map((mat) => (
-              <li key={mat.page_id || mat.name}>
+              <li key={itemKeyOf(mat)}>
                 <Img src={mat.icon} alt="" />
                 <span>
                   <span className="open-name">{mat.name}</span>

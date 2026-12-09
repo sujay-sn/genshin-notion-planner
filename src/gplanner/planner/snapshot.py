@@ -6,7 +6,7 @@ goes through ``Clock``. Never emits cookies, tokens, or ``GENSHIN_UID``.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any
 
@@ -17,6 +17,7 @@ from gplanner.models import (
     DailyNotes,
     FarmCharacter,
     FarmMaterial,
+    FarmNeed,
     FarmTeam,
 )
 from gplanner.planner.daily import DailyPage
@@ -65,6 +66,21 @@ def _serialize_notes(
     }
 
 
+MAX_NAME_KEY_LENGTH = 128
+
+
+def material_key(item_id: int | None, name: str) -> str:
+    """A stable key for a material: ``item:<HoYo item ID>``, or ``name:<clean lowercase name>``.
+
+    The web app keys pickup ticks and collection times by it, and the Worker accepts exactly
+    this shape (trimmed, lowercase, printable, at most 128 characters after ``name:``).
+    """
+    if item_id is not None and item_id > 0:
+        return f"item:{item_id}"
+    cleaned = "".join(ch for ch in " ".join(name.split()).lower() if ch.isprintable())
+    return f"name:{cleaned[:MAX_NAME_KEY_LENGTH].strip() or 'unknown'}"
+
+
 def _serialize_step(step: ResinStep) -> dict[str, Any]:
     return {
         "tier": step.tier,
@@ -90,6 +106,7 @@ def _serialize_overworld_task(clock: Clock, task: OverworldTask) -> dict[str, An
     mat = task.material
     return {
         "page_id": mat.page_id,
+        "item_key": material_key(mat.item_id, mat.name),
         "item_id": mat.item_id,
         "name": mat.name,
         "type": mat.type,
@@ -326,10 +343,47 @@ def _serialize_recommendation(ev: CharacterEvaluation | None) -> dict[str, Any] 
     }
 
 
+def _needs_by_character(
+    needs: Sequence[FarmNeed],
+    materials: Sequence[FarmMaterial],
+) -> dict[str, list[dict[str, Any]]]:
+    """Each character's material needs, keyed by material and summed, most short first.
+
+    ``material_short_by`` is the account-wide shortage of that material, not this
+    character's share of it.
+    """
+    mats_by_page = {m.page_id: m for m in materials}
+    totals: dict[str, dict[str, int]] = {}
+    for need in needs:
+        if need.quantity <= 0 or need.material_page not in mats_by_page:
+            continue
+        per_char = totals.setdefault(need.character_page, {})
+        per_char[need.material_page] = per_char.get(need.material_page, 0) + need.quantity
+
+    result: dict[str, list[dict[str, Any]]] = {}
+    for char_page, by_material in totals.items():
+        entries = []
+        for mat_page, quantity in by_material.items():
+            mat = mats_by_page[mat_page]
+            entries.append(
+                {
+                    "item_key": material_key(mat.item_id, mat.name),
+                    "item_id": mat.item_id,
+                    "name": mat.name,
+                    "quantity": quantity,
+                    "material_short_by": mat.short_by,
+                }
+            )
+        entries.sort(key=lambda e: (-(e["material_short_by"] or 0), e["name"]))
+        result[char_page] = entries
+    return result
+
+
 def _serialize_characters(
     characters: Sequence[FarmCharacter],
     roster: Sequence[CharacterSnapshot],
     recommendations: RecommendationPlan | None,
+    needs_by_page: Mapping[str, list[dict[str, Any]]] | None = None,
 ) -> list[dict[str, Any]]:
     roster_by_id: dict[int, CharacterSnapshot] = {s.hoyo_id: s for s in roster}
     roster_by_name: dict[str, CharacterSnapshot] = {_norm(s.name): s for s in roster}
@@ -392,6 +446,7 @@ def _serialize_characters(
             "cover": fc.cover if fc is not None else None,
             "roster": _serialize_roster_entry(snap),
             "recommendation": _serialize_recommendation(ev),
+            "needs": list((needs_by_page or {}).get(fc.page_id, [])) if fc is not None else [],
         }
 
     for fc in characters:
@@ -437,6 +492,7 @@ def _serialize_materials(materials: Sequence[FarmMaterial]) -> list[dict[str, An
     return [
         {
             "page_id": mat.page_id,
+            "item_key": material_key(mat.item_id, mat.name),
             "item_id": mat.item_id,
             "name": mat.name,
             "type": mat.type,
@@ -468,6 +524,8 @@ def build_snapshot(
     recommendations: RecommendationPlan | None = None,
     meta: MetaData | None = None,
     warnings: Sequence[str] = (),
+    needs: Sequence[FarmNeed] = (),
+    respawn_hours: int | None = None,
 ) -> dict[str, Any]:
     """Build the JSON-serializable daily snapshot payload for M11a / ``snapshot.json``."""
     now_utc = clock.now_utc(now)
@@ -486,11 +544,14 @@ def build_snapshot(
         "is_server_monday": resin_plan.is_server_monday,
         "next_reset_utc": clock.next_reset_utc(now).isoformat(timespec="seconds"),
         "local_tz": local_tz,
+        "respawn_hours": respawn_hours,
         "notes": _serialize_notes(clock, now, notes),
         "resin_plan": _serialize_resin_plan(clock, resin_plan),
         "meta": _serialize_meta(meta),
         "teams": serialized_teams,
-        "characters": _serialize_characters(characters, roster, recommendations),
+        "characters": _serialize_characters(
+            characters, roster, recommendations, _needs_by_character(needs, materials)
+        ),
         "materials": _serialize_materials(materials),
         "warnings": [str(w) for w in warnings],
     }

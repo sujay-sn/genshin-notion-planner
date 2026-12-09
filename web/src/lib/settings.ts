@@ -2,6 +2,7 @@ import type {
   CharacterEntrySnapshot,
   CharacterSettings,
   CharacterSettingsInput,
+  MaterialCollection,
   TeamSettings,
   TeamSettingsInput,
   TeamSnapshot,
@@ -9,8 +10,8 @@ import type {
 } from "../types/snapshot.ts";
 
 /*
- * M13: settings the user sets live in D1. gplanner starts reading them in stage 4; until
- * then it still plans from Notion, so the app has to say a saved change isn't used yet.
+ * Settings the user sets live in D1. Until gplanner reads them it still plans from Notion,
+ * so the app has to say a saved change isn't used yet.
  * Flip this when `gplanner run` reads GET /api/settings.
  */
 export const PLANNER_READS_APP_SETTINGS = false;
@@ -18,7 +19,7 @@ export const PLANNER_READS_APP_SETTINGS = false;
 export function settingsTakeEffectNote(): string {
   return PLANNER_READS_APP_SETTINGS
     ? "Saved. The plan picks this up on your next gplanner run."
-    : "Saved here. The planner still reads Notion until the M13 switch-over, so this doesn't change the plan yet.";
+    : "Saved here. The planner still reads Notion for now, so this doesn't change the plan yet.";
 }
 
 export const EMPTY_USER_SETTINGS: UserSettings = { characters: [], teams: [], collections: [] };
@@ -135,4 +136,29 @@ export function saveCharacterSettings(
 
 export function saveTeamSettings(key: string, input: TeamSettingsInput): Promise<TeamSettings | null> {
   return putJson<TeamSettings>(`/api/settings/teams/${encodeURIComponent(key)}`, input);
+}
+
+export interface CollectionUpdate {
+  item_key: string;
+  /** null clears the record (the pickup was unticked). */
+  collected_at: string | null;
+}
+
+export function findCollection(settings: UserSettings, itemKey: string): MaterialCollection | null {
+  return settings.collections.find((row) => row.item_key === itemKey) ?? null;
+}
+
+export function withCollection(settings: UserSettings, update: CollectionUpdate): UserSettings {
+  const rest = settings.collections.filter((row) => row.item_key !== update.item_key);
+  return {
+    ...settings,
+    collections:
+      update.collected_at === null
+        ? rest
+        : [...rest, { item_key: update.item_key, collected_at: update.collected_at }],
+  };
+}
+
+export function saveCollection(update: CollectionUpdate): Promise<CollectionUpdate | null> {
+  return putJson<CollectionUpdate>("/api/collections", update);
 }

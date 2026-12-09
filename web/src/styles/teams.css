@@ -183,7 +183,7 @@ a.portrait:hover {
   padding: var(--s-3);
 }
 
-/* ---------- team pins (M13) ---------- */
+/* ---------- team pins ---------- */
 
 .pin-segmented {
   margin-block-end: var(--s-4);

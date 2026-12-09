@@ -21,6 +21,7 @@ import {
   type CheckItem,
 } from "../lib/derive.ts";
 import { getCharacterInitials } from "../lib/elements.ts";
+import { itemKeyOf } from "../lib/materialKey.ts";
 import { CHAR_ART_NAME, rememberViewedCharacter } from "../lib/transitions.ts";
 
 const TALENT_LABELS = ["Normal attack", "Skill", "Burst"] as const;
@@ -180,6 +181,8 @@ export function CharacterPage() {
   );
   const runs = (snapshot?.resin_plan.steps ?? []).filter((s) => s.characters.includes(char.name));
   const pickups = (snapshot?.resin_plan.overworld_tasks ?? []).filter((t) => t.characters.includes(char.name));
+  const needs = char.needs ?? [];
+  const iconByKey = new Map((snapshot?.materials ?? []).map((m) => [itemKeyOf(m), m.icon]));
 
   return (
     <article className="dossier" style={elementVar(roster?.element)}>
@@ -356,6 +359,29 @@ export function CharacterPage() {
           </section>
         ) : null}
 
+        {needs.length > 0 ? (
+          <section className="panel" aria-labelledby="needs-heading">
+            <h2 id="needs-heading">Materials for this build</h2>
+            <ul className="mini-list needs-list">
+              {needs.map((need) => {
+                const short = need.material_short_by ?? 0;
+                return (
+                  <li key={need.item_key}>
+                    <Img src={iconByKey.get(need.item_key) ?? null} alt="" />
+                    <span>
+                      <span className="need-name">{need.name}</span>
+                      <span className="num"> ×{need.quantity.toLocaleString()}</span>
+                      {short > 0 ? (
+                        <span className="muted"> · short {short.toLocaleString()} overall</span>
+                      ) : null}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        ) : null}
+
         {runs.length + pickups.length > 0 ? (
           <section className="panel" aria-labelledby="farm-heading">
             <h2 id="farm-heading">Farming today</h2>
@@ -369,7 +395,7 @@ export function CharacterPage() {
                 </li>
               ))}
               {pickups.map((p) => (
-                <li key={p.page_id || p.name}>
+                <li key={itemKeyOf(p)}>
                   <Img src={p.icon} alt="" />
                   <span>
                     {p.name} from {p.source}

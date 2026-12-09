@@ -86,7 +86,7 @@ export function computeMaterialKey(
   if (mat.item_id !== null && Number.isInteger(mat.item_id)) {
     return String(mat.item_id);
   }
-  const pageId = mat.page_id.trim();
+  const pageId = (mat.page_id ?? "").trim();
   if (pageId) {
     return pageId;
   }

@@ -166,7 +166,7 @@
   background: linear-gradient(90deg, var(--gold-deep), var(--gold));
 }
 
-/* ---------- build settings (M13) ---------- */
+/* ---------- build settings ---------- */
 
 .settings-panel {
   container: settings / inline-size;

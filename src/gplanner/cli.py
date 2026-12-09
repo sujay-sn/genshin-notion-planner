@@ -919,6 +919,8 @@ async def _daily(
                 recommendations=recommendation_plan,
                 meta=meta_data,
                 warnings=warnings,
+                needs=needs,
+                respawn_hours=settings.specialty_respawn_hours,
             )
             if dry_run:
                 if settings.web_ingest_url is not None and not no_ingest:

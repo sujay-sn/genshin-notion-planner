@@ -67,6 +67,7 @@ function installApi(api: FakeApi = {}) {
           : { team_key: key, ...body, updated_at },
       );
     }
+    if (url === "/api/collections" && method === "PUT") return json(JSON.parse(String(init?.body)));
     if (url.startsWith("/api/sync-logs")) return json({ logs: api.syncLogs ?? [] });
     return json({ error: "not found" }, 404);
   });
@@ -244,7 +245,7 @@ describe("Teams and Log", () => {
   });
 });
 
-describe("Settings stored in the app (M13)", () => {
+describe("Settings stored in the app", () => {
   it("lets a build be set by hand and saves it to the API", async () => {
     const { calls } = installApi();
     renderAt("/roster/10000089");
@@ -345,6 +346,106 @@ describe("Settings stored in the app (M13)", () => {
     await screen.findByRole("heading", { level: 1, name: "Teams" });
     expect(screen.queryByRole("group", { name: /is chosen/ })).not.toBeInTheDocument();
     expect(calls.some((c) => c.method === "PUT")).toBe(false);
+  });
+});
+
+describe("Pickups and build materials", () => {
+  const LILY = "item:101238";
+
+  it("records a gathered specialty and shows when it respawns", async () => {
+    const { calls } = installApi({ dashboard: dashboard({ snapshot: { ...DEMO, respawn_hours: 48 } }) });
+    renderAt("/");
+    const row = (await screen.findByText("Lakelight Lily")).closest("li")!;
+    // The snapshot's own timer has run out, so nothing to wait for yet.
+    expect(row).not.toHaveTextContent("Respawns");
+
+    fireEvent.click(within(row).getByRole("button", { name: "Mark Lakelight Lily as done" }));
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        method: "PUT",
+        url: "/api/collections",
+        body: { item_key: LILY, collected_at: expect.any(String) },
+      }),
+    );
+    expect(calls).toContainEqual(
+      expect.objectContaining({ url: "/api/ticks", body: expect.objectContaining({ key: `pickup:${LILY}` }) }),
+    );
+    expect(row).toHaveTextContent("Respawns");
+
+    fireEvent.click(within(row).getByRole("button", { name: "Mark Lakelight Lily as not done" }));
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        method: "PUT",
+        url: "/api/collections",
+        body: { item_key: LILY, collected_at: null },
+      }),
+    );
+    expect(row).not.toHaveTextContent("Respawns");
+  });
+
+  it("only restarts timers for local specialties", async () => {
+    const { calls } = installApi();
+    renderAt("/");
+    fireEvent.click(await screen.findByRole("button", { name: "Mark Energy Nectar as done" }));
+    await waitFor(() => expect(calls.some((c) => c.url === "/api/ticks" && c.method === "PUT")).toBe(true));
+    expect(calls.some((c) => c.url === "/api/collections")).toBe(false);
+  });
+
+  it("works from material keys when the snapshot has no page IDs", async () => {
+    const keyed: SnapshotV1 = {
+      ...DEMO,
+      materials: DEMO.materials.map((m) => ({ ...m, page_id: null })),
+      resin_plan: {
+        ...DEMO.resin_plan,
+        overworld_tasks: DEMO.resin_plan.overworld_tasks.map((t) => ({ ...t, page_id: null })),
+      },
+    };
+    const { calls } = installApi({ dashboard: dashboard({ snapshot: keyed }) });
+    renderAt("/");
+    fireEvent.click(await screen.findByRole("button", { name: "Mark Lakelight Lily as done" }));
+    await waitFor(() =>
+      expect(calls).toContainEqual(
+        expect.objectContaining({ url: "/api/ticks", body: expect.objectContaining({ key: `pickup:${LILY}` }) }),
+      ),
+    );
+    cleanup();
+
+    installApi({ dashboard: dashboard({ snapshot: keyed }) });
+    renderAt("/log");
+    expect(await screen.findByRole("heading", { level: 2, name: "Materials" })).toBeInTheDocument();
+  });
+
+  it("lists what a build still needs on the character page", async () => {
+    const withNeeds: SnapshotV1 = {
+      ...DEMO,
+      characters: DEMO.characters.map((c) =>
+        c.hoyo_id === 10000089
+          ? {
+              ...c,
+              needs: [
+                { item_key: LILY, item_id: 101238, name: "Lakelight Lily", quantity: 46, material_short_by: 12 },
+                { item_key: "name:mystery ore", item_id: null, name: "Mystery Ore", quantity: 3, material_short_by: 0 },
+              ],
+            }
+          : c,
+      ),
+    };
+    installApi({ dashboard: dashboard({ snapshot: withNeeds }) });
+    renderAt("/roster/10000089");
+    await screen.findByRole("heading", { level: 1, name: "Furina" });
+    const panel = screen.getByRole("heading", { level: 2, name: "Materials for this build" }).closest("section")!;
+    const items = within(panel).getAllByRole("listitem");
+    expect(items).toHaveLength(2);
+    expect(items[0]).toHaveTextContent("Lakelight Lily ×46 · short 12 overall");
+    expect(items[1]).toHaveTextContent("Mystery Ore ×3");
+    expect(items[1]).not.toHaveTextContent("short");
+  });
+
+  it("leaves the panel out when the snapshot has no needs", async () => {
+    installApi();
+    renderAt("/roster/10000031");
+    await screen.findByRole("heading", { level: 1, name: "Fischl" });
+    expect(screen.queryByRole("heading", { name: "Materials for this build" })).not.toBeInTheDocument();
   });
 });
 

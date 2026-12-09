@@ -30,7 +30,7 @@ from gplanner.models import (
 from gplanner.planner.classify import load_artifact_domains
 from gplanner.planner.daily import build_daily
 from gplanner.planner.recommend import recommend
-from gplanner.planner.snapshot import SNAPSHOT_SCHEMA_VERSION, build_snapshot
+from gplanner.planner.snapshot import SNAPSHOT_SCHEMA_VERSION, build_snapshot, material_key
 
 ROOT = Path(__file__).parent.parent
 EVERY_DAY = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
@@ -179,12 +179,15 @@ def test_snapshot_standalone_daily_shape_and_null_notes(clock: Clock) -> None:
         materials=mats,
         teams=teams,
         warnings=page.warnings,
+        needs=needs,
+        respawn_hours=48,
     )
 
     encoded = json.dumps(snap)
     decoded = json.loads(encoded)
 
     assert decoded["schema_version"] == SNAPSHOT_SCHEMA_VERSION == 1
+    assert decoded["respawn_hours"] == 48
     assert decoded["generated_at"] == "2026-11-26T19:00:00+00:00"
     assert decoded["server_day"] == "2026-11-26"
     assert decoded["title"] == "Thu 26 Nov"
@@ -209,6 +212,15 @@ def test_snapshot_standalone_daily_shape_and_null_notes(clock: Clock) -> None:
             "cover": "https://example.invalid/nahida-cover.png",
             "roster": None,
             "recommendation": None,
+            "needs": [
+                {
+                    "item_key": "item:101217",
+                    "item_id": 101217,
+                    "name": "Kalpalata Lotus",
+                    "quantity": 12,
+                    "material_short_by": 12,
+                }
+            ],
         }
     ]
     assert len(decoded["teams"]) == 1
@@ -219,8 +231,69 @@ def test_snapshot_standalone_daily_shape_and_null_notes(clock: Clock) -> None:
     assert decoded["resin_plan"]["budget"]["is_estimated"] is True
     assert len(decoded["resin_plan"]["overworld_tasks"]) == 1
     assert decoded["resin_plan"]["overworld_tasks"][0]["back_at_utc"] == "2026-11-26T21:30:00+00:00"
+    assert decoded["resin_plan"]["overworld_tasks"][0]["item_key"] == "item:101217"
     assert len(decoded["materials"]) == 2
     assert decoded["materials"][0]["item_id"] == 101217
+    assert [m["item_key"] for m in decoded["materials"]] == ["item:101217", "item:104332"]
+
+
+def test_material_key_prefers_item_id_and_cleans_names() -> None:
+    assert material_key(101217, "Kalpalata Lotus") == "item:101217"
+    assert material_key(None, "  Small   Lamp Grass ") == "name:small lamp grass"
+    assert material_key(0, "Windwheel\tAster") == "name:windwheel aster"
+    assert material_key(None, "Bad\x00Name") == "name:badname"
+    assert material_key(None, "   ") == "name:unknown"
+    long_key = material_key(None, "x" * 300)
+    assert long_key == "name:" + "x" * 128
+
+
+def test_snapshot_sums_repeat_needs_and_skips_unknown_materials(clock: Clock) -> None:
+    chars = (
+        FarmCharacter("char-a", "Alpha", hoyo_id=1),
+        FarmCharacter("char-b", "Beta", hoyo_id=2),
+    )
+    mats = (
+        FarmMaterial("mat-x", "Xeno Crystal", "Common enemy drop", item_id=11, short_by=3),
+        FarmMaterial("mat-y", "Yellow Lily", "Local specialty", short_by=0),
+    )
+    needs = (
+        FarmNeed("char-a", "mat-y", 4),
+        FarmNeed("char-a", "mat-x", 2),
+        FarmNeed("char-a", "mat-x", 5),
+        FarmNeed("char-a", "mat-gone", 9),
+        FarmNeed("char-b", "mat-x", 0),
+    )
+    page = build_daily(clock, NOW, notes=None, materials=mats, characters=chars, needs=needs)
+    snap = build_snapshot(
+        clock,
+        NOW,
+        local_tz="America/New_York",
+        notes=None,
+        page=page,
+        resin_plan=page.resin_plan,
+        characters=chars,
+        materials=mats,
+        needs=needs,
+    )
+    by_name = {c["name"]: c for c in snap["characters"]}
+    assert by_name["Alpha"]["needs"] == [
+        {
+            "item_key": "item:11",
+            "item_id": 11,
+            "name": "Xeno Crystal",
+            "quantity": 7,
+            "material_short_by": 3,
+        },
+        {
+            "item_key": "name:yellow lily",
+            "item_id": None,
+            "name": "Yellow Lily",
+            "quantity": 4,
+            "material_short_by": 0,
+        },
+    ]
+    assert by_name["Beta"]["needs"] == []
+    assert snap["respawn_hours"] is None
 
 
 def test_snapshot_full_run_merges_roster_recommendations_meta_and_excludes_secrets(

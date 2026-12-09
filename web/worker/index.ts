@@ -544,7 +544,7 @@ app.put("/api/ticks", async (c) => {
   return c.json(body, 200);
 });
 
-/* ---------- user settings (M13 stage 1) ---------- */
+/* ---------- user settings ---------- */
 
 app.get("/api/settings", async (c) => {
   const settings: UserSettings = isDemoHost(c) ? EMPTY_SETTINGS : await readSettings(c.env.DB);
@@ -552,7 +552,7 @@ app.get("/api/settings", async (c) => {
   return c.json(body, 200);
 });
 
-// Bulk import for `gplanner migrate-settings` (stage 3). Bearer-protected like ingest.
+// Bulk import for the one-time copy of settings out of Notion. Bearer-protected like ingest.
 app.put("/api/settings", requireBearerAuth, async (c) => {
   const now = new Date();
   const data = validateSettingsImport(
