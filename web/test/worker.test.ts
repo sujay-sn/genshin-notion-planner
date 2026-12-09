@@ -424,7 +424,9 @@ describe("Worker API, D1 & R2 integration", () => {
 
   it("keeps each team's account potential through ingest and rejects values outside 0-100", async () => {
     const [first, ...rest] = DEMO_SNAPSHOT.teams;
-    const payload = makeSnapshot({ teams: [{ ...first, account_potential: 77 }, ...rest] });
+    const payload = makeSnapshot({
+      teams: [{ ...first, account_potential: 77, state: "satisfied" }, ...rest],
+    });
     const res = await SELF.fetch("http://localhost/api/ingest", {
       method: "POST",
       headers: authHeaders(),
@@ -434,8 +436,20 @@ describe("Worker API, D1 & R2 integration", () => {
     const dash = (await (await SELF.fetch("http://localhost/api/dashboard")).json()) as DashboardResponse;
     const [stored, older] = dash.snapshot.teams;
     expect(stored.account_potential).toBe(77);
-    // Older snapshots don't carry it, and it stays absent rather than turning into 0.
+    expect(stored.state).toBe("satisfied");
+    // Older snapshots don't carry these, and they stay absent rather than getting a default.
     expect(older.account_potential).toBeUndefined();
+    expect(older.state).toBeUndefined();
+
+    const badState = makeSnapshot({
+      teams: [{ ...first, state: "resting" }, ...rest],
+    } as unknown as Partial<SnapshotV1>);
+    const rejectedState = await SELF.fetch("http://localhost/api/ingest", {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify(badState),
+    });
+    expect(rejectedState.status).toBe(400);
 
     const bad = makeSnapshot({ teams: [{ ...first, account_potential: 140 }, ...rest] });
     const rejected = await SELF.fetch("http://localhost/api/ingest", {
@@ -1213,10 +1227,26 @@ describe("Worker API, D1 & R2 integration", () => {
       const settings = await getSettings();
       expect(settings.characters).toHaveLength(1);
       expect(settings.characters[0]).toMatchObject({ hoyo_id: 10000096, priority: 2, manual_override: true });
+      // An older client that doesn't send `satisfied` leaves the team not satisfied.
       expect(settings.teams).toEqual([
-        expect.objectContaining({ team_key: "arle-vape", manual_override: true, active: false }),
+        expect.objectContaining({
+          team_key: "arle-vape",
+          manual_override: true,
+          active: false,
+          satisfied: false,
+        }),
       ]);
       expect(settings.collections).toEqual([{ item_key: "item:100055", collected_at: collectedAt }]);
+
+      expect(
+        (await put("/api/settings/teams/arle-vape", { manual_override: true, active: false, satisfied: true }))
+          .status,
+      ).toBe(200);
+      expect((await getSettings()).teams).toEqual([expect.objectContaining({ satisfied: true })]);
+      expect(
+        (await put("/api/settings/teams/arle-vape", { manual_override: true, active: false, satisfied: "yes" }))
+          .status,
+      ).toBe(400);
 
       // Unticking clears the collection.
       await put("/api/collections", { item_key: "item:100055", collected_at: null });

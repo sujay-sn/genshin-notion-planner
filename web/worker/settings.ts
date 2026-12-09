@@ -122,6 +122,8 @@ export function validateTeamSettingsInput(raw: unknown, path = "body"): TeamSett
   return {
     manual_override: asBool(obj, "manual_override", path),
     active: asBool(obj, "active", path),
+    // Optional so older exports and clients still import; missing means not satisfied.
+    satisfied: obj.satisfied === undefined ? false : asBool(obj, "satisfied", path),
   };
 }
 
@@ -213,6 +215,7 @@ interface TeamRow {
   team_key: string;
   manual_override: number;
   active: number;
+  satisfied: number;
   updated_at: string;
 }
 
@@ -236,6 +239,7 @@ function toTeam(row: TeamRow): TeamSettings {
     team_key: row.team_key,
     manual_override: row.manual_override === 1,
     active: row.active === 1,
+    satisfied: row.satisfied === 1,
     updated_at: row.updated_at,
   };
 }
@@ -255,11 +259,12 @@ const UPSERT_CHARACTER = `INSERT INTO character_settings (
     ascended_at_cap = excluded.ascended_at_cap,
     updated_at = excluded.updated_at`;
 
-const UPSERT_TEAM = `INSERT INTO team_settings (team_key, manual_override, active, updated_at)
-  VALUES (?1, ?2, ?3, ?4)
+const UPSERT_TEAM = `INSERT INTO team_settings (team_key, manual_override, active, satisfied, updated_at)
+  VALUES (?1, ?2, ?3, ?4, ?5)
   ON CONFLICT (team_key) DO UPDATE SET
     manual_override = excluded.manual_override,
     active = excluded.active,
+    satisfied = excluded.satisfied,
     updated_at = excluded.updated_at`;
 
 const UPSERT_COLLECTION = `INSERT INTO material_collections (item_key, collected_at) VALUES (?1, ?2)
@@ -295,7 +300,13 @@ function teamStatement(
 ): D1PreparedStatement {
   return db
     .prepare(UPSERT_TEAM)
-    .bind(key, input.manual_override ? 1 : 0, input.active ? 1 : 0, updatedAt);
+    .bind(
+      key,
+      input.manual_override ? 1 : 0,
+      input.active ? 1 : 0,
+      input.satisfied ? 1 : 0,
+      updatedAt,
+    );
 }
 
 export async function readSettings(db: D1Database): Promise<UserSettings> {

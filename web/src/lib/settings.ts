@@ -70,16 +70,19 @@ export function sameCharacterSettings(a: CharacterSettingsInput, b: CharacterSet
   );
 }
 
-export type TeamPin = "auto" | "active" | "bench";
+export type TeamPin = "auto" | "active" | "bench" | "satisfied";
 
 export function teamPin(saved: TeamSettings | null): TeamPin {
+  if (saved?.satisfied) return "satisfied";
   if (!saved || !saved.manual_override) return "auto";
   return saved.active ? "active" : "bench";
 }
 
+/** Resume is "active": a satisfied team goes back to being built. */
 export function teamPinInput(pin: TeamPin): TeamSettingsInput {
-  if (pin === "auto") return { manual_override: false, active: false };
-  return { manual_override: true, active: pin === "active" };
+  if (pin === "auto") return { manual_override: false, active: false, satisfied: false };
+  if (pin === "satisfied") return { manual_override: true, active: false, satisfied: true };
+  return { manual_override: true, active: pin === "active", satisfied: false };
 }
 
 export function findCharacterSettings(

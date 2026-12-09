@@ -261,6 +261,11 @@ a.portrait:hover {
   margin-block-end: var(--s-4);
 }
 
+.bench-note {
+  margin-block: calc(-1 * var(--s-2)) var(--s-4);
+  max-inline-size: 62ch;
+}
+
 .bench ul {
   container: bench / inline-size;
   margin: 0;

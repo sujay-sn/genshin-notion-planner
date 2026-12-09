@@ -66,9 +66,15 @@ def overrides_from_settings(
         for row in app.characters
         if row.manual_override
     }
-    active = frozenset(t.team_key for t in app.teams if t.manual_override and t.active)
-    benched = frozenset(t.team_key for t in app.teams if t.manual_override and not t.active)
+    pinned = [t for t in app.teams if t.manual_override and not t.satisfied]
+    active = frozenset(t.team_key for t in pinned if t.active)
+    benched = frozenset(t.team_key for t in pinned if not t.active)
     return characters, active, benched
+
+
+def satisfied_teams_from_settings(app: AppSettings) -> frozenset[str]:
+    """Teams you marked good enough for now. Auto-pilot leaves them and their characters be."""
+    return frozenset(t.team_key for t in app.teams if t.satisfied)
 
 
 def _settings_by_id(app: AppSettings) -> dict[int, CharacterSetting]:

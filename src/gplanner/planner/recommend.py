@@ -37,6 +37,10 @@ MAX_AUTOPILOT_TALENT = 9
 MIN_PRIORITY_TALENT = 8
 ABYSS_TEAM_SLOTS = 2
 EXPANDED_TEAM_SLOTS = 3
+TEAM_STATE_BUILDING = "building"
+TEAM_STATE_SATISFIED = "satisfied"
+TEAM_STATE_BENCH = "bench"
+TEAM_STATES: tuple[str, ...] = (TEAM_STATE_BUILDING, TEAM_STATE_SATISFIED, TEAM_STATE_BENCH)
 ARTIFACT_SLOTS: tuple[str, ...] = ("flower", "plume", "sands", "goblet", "circlet")
 # Artifacts count as done for now only on 5-star pieces at +20; this account is late game.
 ARTIFACT_TARGET_RARITY = 5
@@ -200,6 +204,8 @@ class TeamRecommendation:
     icon_url: str | None
     # Percent of the team's full strength this account's constellations and weapons reach.
     account_potential: int = 0
+    # "building", "satisfied" (good enough for now) or "bench".
+    state: str = "bench"
 
 
 @dataclass(frozen=True)
@@ -1256,8 +1262,14 @@ def recommend(
     manual_overrides: Mapping[int, ManualCharacterOverride] = MappingProxyType({}),
     forced_active_team_keys: AbstractSet[str] = frozenset(),
     forced_inactive_team_keys: AbstractSet[str] = frozenset(),
+    satisfied_team_keys: AbstractSet[str] = frozenset(),
 ) -> RecommendationPlan:
-    """Match ``meta`` against ``roster`` and run progressive 2 -> 3 auto-pilot."""
+    """Match ``meta`` against ``roster`` and run progressive 2 -> 3 auto-pilot.
+
+    A satisfied team is good enough for now: it isn't built, doesn't take one of the
+    building slots, and keeps its characters to itself, so no other team may use them.
+    Satisfied wins over a pin.
+    """
     ordered_roster = sorted(roster, key=lambda c: (c.name.casefold(), c.hoyo_id))
     roster_by_id: dict[int, CharacterSnapshot] = {char.hoyo_id: char for char in ordered_roster}
     meta_by_hoyo_id: dict[int, MetaCharacter | None] = {}
@@ -1285,11 +1297,7 @@ def recommend(
 
         intrinsic_art_by_id[char.hoyo_id] = _evaluate_artifacts(char, mc, in_team=mc is not None)
 
-    def _build_team(
-        team_obj: MetaTeam,
-        *,
-        excluded_ids: AbstractSet[int] = frozenset(),
-    ) -> _CandidateTeam | None:
+    def _build_raw(team_obj: MetaTeam, excluded_ids: AbstractSet[int]) -> _CandidateTeam | None:
         return _build_candidate_team(
             team_obj,
             ordered_roster,
@@ -1303,6 +1311,30 @@ def recommend(
             excluded_hoyo_ids=excluded_ids,
         )
 
+    # Satisfied teams first: they keep their characters, in meta order if two overlap.
+    satisfied_cands: dict[str, _CandidateTeam] = {}
+    locked_ids: set[int] = set()
+    for team in meta.teams:
+        if team.key not in satisfied_team_keys:
+            continue
+        cand = _build_raw(team, frozenset(locked_ids))
+        if cand is not None:
+            satisfied_cands[team.key] = cand
+            locked_ids.update(cand.member_hoyo_ids)
+    frozen_locked = frozenset(locked_ids)
+    # Teams auto-pilot may not pick: benched by a pin, or satisfied.
+    blocked_keys = frozenset(forced_inactive_team_keys) | frozenset(satisfied_cands)
+    forced_active_team_keys = frozenset(forced_active_team_keys) - frozenset(satisfied_cands)
+
+    def _build_team(
+        team_obj: MetaTeam,
+        *,
+        excluded_ids: AbstractSet[int] = frozenset(),
+    ) -> _CandidateTeam | None:
+        if team_obj.key in satisfied_cands:
+            return satisfied_cands[team_obj.key]
+        return _build_raw(team_obj, frozenset(excluded_ids) | frozen_locked)
+
     candidates: list[_CandidateTeam] = []
     for team in meta.teams:
         cand = _build_team(team)
@@ -1314,7 +1346,7 @@ def recommend(
     # Progressive auto-pilot selection
     initial_selected: list[_CandidateTeam] = []
     selected_keys: set[str] = set()
-    used_hoyo_ids: set[int] = set()
+    used_hoyo_ids: set[int] = set(frozen_locked)
 
     for cand in candidates:
         if cand.team.key in forced_active_team_keys:
@@ -1330,7 +1362,7 @@ def recommend(
             for cand in candidates
             if cand.effective_owned == 4
             and not cand.missing_required
-            and cand.team.key not in forced_inactive_team_keys
+            and cand.team.key not in blocked_keys
         ]
         best_pair_key: tuple[int, int, float, str, str, str, str] | None = None
         best_pair: tuple[_CandidateTeam, _CandidateTeam] | None = None
@@ -1372,10 +1404,7 @@ def recommend(
         while len(initial_selected) < ABYSS_TEAM_SLOTS:
             rebuilt_pool: list[_CandidateTeam] = []
             for base_cand in candidates:
-                if (
-                    base_cand.team.key in selected_keys
-                    or base_cand.team.key in forced_inactive_team_keys
-                ):
+                if base_cand.team.key in selected_keys or base_cand.team.key in blocked_keys:
                     continue
                 rebuilt = _build_team(base_cand.team, excluded_ids=used_hoyo_ids)
                 if (
@@ -1400,10 +1429,7 @@ def recommend(
     if len(initial_selected) == ABYSS_TEAM_SLOTS and all(t.is_ready for t in initial_selected):
         phase2_pool: list[_CandidateTeam] = []
         for base_cand in candidates:
-            if (
-                base_cand.team.key in selected_keys
-                or base_cand.team.key in forced_inactive_team_keys
-            ):
+            if base_cand.team.key in selected_keys or base_cand.team.key in blocked_keys:
                 continue
             rebuilt = _build_team(base_cand.team, excluded_ids=used_hoyo_ids)
             if (
@@ -1431,6 +1457,10 @@ def recommend(
     if len(final_selected) < ABYSS_TEAM_SLOTS and candidates:
         plan_notes.append(
             f"Only {len(final_selected)} non-overlapping team(s) available from owned roster."
+        )
+    for cand in satisfied_cands.values():
+        plan_notes.append(
+            f"{cand.team.name} is satisfied for now: not built, and its characters stay with it."
         )
 
     # Active character priority & role assignment in selection order
@@ -1566,7 +1596,11 @@ def recommend(
     # Teams you can't field, and weaker versions of ones you can, stay out of the plan.
     # They were still used above to settle each character's role.
     hidden_keys = _hidden_team_keys(
-        candidates, selected_keys | forced_active_team_keys | forced_inactive_team_keys
+        candidates,
+        selected_keys
+        | forced_active_team_keys
+        | forced_inactive_team_keys
+        | frozenset(satisfied_cands),
     )
     team_recs = tuple(
         TeamRecommendation(
@@ -1589,6 +1623,13 @@ def recommend(
             notes=cand.notes,
             icon_url=cand.icon_url,
             account_potential=cand.account_potential,
+            state=(
+                TEAM_STATE_BUILDING
+                if cand.team.key in selected_keys
+                else TEAM_STATE_SATISFIED
+                if cand.team.key in satisfied_cands
+                else TEAM_STATE_BENCH
+            ),
         )
         for cand in candidates
         if cand.team.key not in hidden_keys

@@ -118,6 +118,8 @@ export interface TeamSlotSnapshot {
   in_meta: boolean;
 }
 
+export type TeamState = "building" | "satisfied" | "bench";
+
 export interface TeamSnapshot {
   page_id?: string;
   key: string;
@@ -127,6 +129,8 @@ export interface TeamSnapshot {
   meta_rank: number | null;
   usage_pct: number | null;
   active: boolean;
+  /** Building, satisfied (good enough for now) or on the bench. Absent in older snapshots. */
+  state?: TeamState;
   readiness_pct: number | null;
   is_ready: boolean | null;
   /**
@@ -507,6 +511,11 @@ export interface TeamSettingsInput {
   /** While false, auto-pilot decides whether the team is active. */
   manual_override: boolean;
   active: boolean;
+  /**
+   * Good enough for now: not built, frees its slot, and keeps its characters to itself.
+   * Wins over manual_override and active while true.
+   */
+  satisfied: boolean;
 }
 
 export interface TeamSettings extends TeamSettingsInput {

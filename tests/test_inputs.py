@@ -30,6 +30,7 @@ from gplanner.planner.inputs import (
     farm_needs,
     farm_teams,
     overrides_from_settings,
+    satisfied_teams_from_settings,
 )
 from gplanner.planner.recommend import (
     CharacterEvaluation,
@@ -111,12 +112,15 @@ def test_overrides_from_settings_keeps_only_what_you_set_by_hand() -> None:
             TeamSetting("a", manual_override=True, active=True),
             TeamSetting("b", manual_override=True, active=False),
             TeamSetting("c", manual_override=False, active=True),
+            # Satisfied wins over the pin it was saved with.
+            TeamSetting("d", manual_override=True, active=False, satisfied=True),
         ),
     )
     characters, active, benched = overrides_from_settings(app)
     assert characters == {10000089: ManualCharacterOverride(building=True, target_level=90)}
     assert active == {"a"}
     assert benched == {"b"}
+    assert satisfied_teams_from_settings(app) == {"d"}
 
 
 def test_build_targets_follow_auto_pilot_unless_overridden() -> None:

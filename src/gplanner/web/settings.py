@@ -111,6 +111,7 @@ def parse_settings(body: Any) -> tuple[AppSettings, tuple[str, ...]]:
             team_key=key.strip(),
             manual_override=row.get("manual_override") is True,
             active=row.get("active") is True,
+            satisfied=row.get("satisfied") is True,
         )
 
     collections: dict[str, MaterialCollection] = {}

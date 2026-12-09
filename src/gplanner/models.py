@@ -536,6 +536,9 @@ class TeamSetting:
     team_key: str
     manual_override: bool = False
     active: bool = False
+    # Good enough for now: not built, frees its slot, keeps its characters to itself.
+    # Wins over manual_override and active.
+    satisfied: bool = False
 
 
 @dataclass(frozen=True)

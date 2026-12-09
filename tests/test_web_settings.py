@@ -105,7 +105,11 @@ def test_parse_settings_reads_rows_and_skips_bad_ones() -> None:
             {"hoyo_id": "nope"},
             {"hoyo_id": 10000052, "manual_override": "yes", "priority": 500, "target_level": 2.5},
         ],
-        "teams": [*BODY["teams"], {"team_key": "  "}],
+        "teams": [
+            *BODY["teams"],
+            {"team_key": "  "},
+            {"team_key": "taser-neuv", "manual_override": True, "active": False, "satisfied": True},
+        ],
         "collections": [*BODY["collections"], {"item_key": "item:1"}],
     }
     data, warnings = parse_settings(body)
@@ -123,7 +127,11 @@ def test_parse_settings_reads_rows_and_skips_bad_ones() -> None:
             target_talents=TalentTargets(normal=6, skill=9, burst=9),
         ),
     )
-    assert data.teams == (TeamSetting("aggravate-fischl", manual_override=True, active=False),)
+    # A row without "satisfied" (an older app) reads as not satisfied.
+    assert data.teams == (
+        TeamSetting("aggravate-fischl", manual_override=True, active=False),
+        TeamSetting("taser-neuv", manual_override=True, active=False, satisfied=True),
+    )
     assert data.collections == (MaterialCollection("item:101238", "2026-12-08T12:00:00.000Z"),)
     assert len(warnings) == 3
 

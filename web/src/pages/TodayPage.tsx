@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import type {
   MaterialReasonSnapshot,
@@ -36,7 +36,7 @@ import {
 } from "../lib/derive.ts";
 import { itemKeyOf } from "../lib/materialKey.ts";
 import { reasonText, visibleReasons } from "../lib/reasons.ts";
-import { findCollection } from "../lib/settings.ts";
+import { findCollection, findTeamSettings, teamPin, teamPinInput } from "../lib/settings.ts";
 import { charArtStyle, claimCharArt } from "../lib/transitions.ts";
 import { buildOverworldTasks, type BudgeterOverworldTask } from "../lib/resinBudgeter.ts";
 import {
@@ -220,6 +220,32 @@ function TodayHero({
 
 /* ---------- teams being built ---------- */
 
+/** Marks a building team good enough for now; the next run gives its slot to the next team. */
+function SatisfiedButton({ team }: { team: TeamSnapshot }) {
+  const { settings, readOnly, updateTeamSettings } = usePlanner();
+  const [note, setNote] = useState("");
+  if (readOnly) return null;
+  const marked = teamPin(findTeamSettings(settings, team)) === "satisfied";
+  const toggle = async () => {
+    // Undo before a run goes back to auto-pilot; Resume on the Teams page pins it active.
+    const ok = await updateTeamSettings(team.key, teamPinInput(marked ? "auto" : "satisfied"));
+    if (!ok) setNote("Couldn't save that. Check that the planner API is running.");
+    else if (marked) setNote("Back to building from the next run.");
+    else setNote("Satisfied from the next run. The next team in line takes its slot.");
+  };
+  return (
+    <div className="build-team-actions">
+      <button type="button" className="button button-quiet" aria-pressed={marked} onClick={() => void toggle()}>
+        {marked ? "Undo satisfied" : "Mark satisfied"}
+      </button>
+      {/* A live region rather than role="status": that role is the stale-plan banner's. */}
+      <p className="build-team-note" aria-live="polite">
+        {note}
+      </p>
+    </div>
+  );
+}
+
 function BuildTeamCard({ team, first }: { team: TeamSnapshot; first: boolean }) {
   const { index } = usePlanner();
   const plan = teamPlan(team, index);
@@ -250,6 +276,7 @@ function BuildTeamCard({ team, first }: { team: TeamSnapshot; first: boolean }) 
           </li>
         ))}
       </ul>
+      <SatisfiedButton team={team} />
     </li>
   );
 }

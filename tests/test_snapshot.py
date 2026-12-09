@@ -240,6 +240,7 @@ def test_snapshot_standalone_daily_shape_and_null_notes(clock: Clock) -> None:
     ]
     assert len(decoded["teams"]) == 1
     assert decoded["teams"][0]["key"] == "nahida-hyperbloom"
+    assert decoded["teams"][0]["state"] == "building"
     assert decoded["teams"][0]["members"] == [
         {"page_id": None, "hoyo_id": 10000073, "name": "Nahida"}
     ]

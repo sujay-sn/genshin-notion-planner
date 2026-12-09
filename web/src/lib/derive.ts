@@ -6,6 +6,7 @@ import type {
   SnapshotV1,
   TeamSlotSnapshot,
   TeamSnapshot,
+  TeamState,
 } from "../types/snapshot.ts";
 import { sanitizeHttpUrl } from "./elements.ts";
 import { itemKeyOf } from "./materialKey.ts";
@@ -609,6 +610,11 @@ export function splitTeamNotes(notes: string): { summary: string; hints: string[
     else prose.push(part);
   }
   return { summary: prose.join(" "), hints };
+}
+
+/** Building, satisfied or bench. Older snapshots only say whether the team is active. */
+export function teamState(team: TeamSnapshot): TeamState {
+  return team.state ?? (team.active ? "building" : "bench");
 }
 
 /** Slots the team can't do without that nobody on the roster fills: the main DPS and required slots. */

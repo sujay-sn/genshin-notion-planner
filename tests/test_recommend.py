@@ -2397,3 +2397,44 @@ def test_artifacts_are_done_for_now_on_five_star_pieces_at_twenty() -> None:
     missing = by_name["NoPlume"]
     assert "Equip Plume" in missing.build_check
     assert missing.farm_artifacts is True
+
+
+def test_satisfied_team_frees_its_slot_and_keeps_its_characters() -> None:
+    roster = tuple(
+        _snapshot(9970 + i, f"S{i}", level=70, weapon_level=70, talents=Talents(1, 6, 6))
+        for i in range(1, 13)
+    )
+    meta_chars = tuple(_meta_char(f"S{i}", hoyo_id=9970 + i) for i in range(1, 13))
+    teams = (
+        _team("team-a", ("S1", "S2", "S3", "S4"), mode="abyss", rank=1, usage_pct=50.0),
+        _team("team-b", ("S5", "S6", "S7", "S8"), mode="abyss", rank=2, usage_pct=40.0),
+        _team("team-c", ("S9", "S10", "S11", "S12"), mode="abyss", rank=3, usage_pct=30.0),
+        # Wants S1, the main DPS of team-a.
+        _team("team-borrow", ("S1", "S10", "S11", "S12"), mode="abyss", rank=4, usage_pct=60.0),
+    )
+    meta = _meta(meta_chars, teams)
+
+    before = recommend(roster, meta)
+    assert set(before.active_team_keys) == {"team-a", "team-b"}
+
+    # Satisfied wins over a pin, and the next team in line takes the slot.
+    plan = recommend(
+        roster,
+        meta,
+        forced_active_team_keys=frozenset({"team-a"}),
+        satisfied_team_keys=frozenset({"team-a"}),
+    )
+    assert set(plan.active_team_keys) == {"team-b", "team-c"}
+    states = {t.key: t.state for t in plan.teams}
+    assert states["team-a"] == "satisfied"
+    assert states["team-b"] == states["team-c"] == "building"
+    assert any("is satisfied for now" in note for note in plan.notes)
+
+    # Its characters stay with it: no other team gets them, and they aren't built.
+    other_members = {hid for t in plan.teams if t.key != "team-a" for hid in t.member_hoyo_ids}
+    assert other_members.isdisjoint({9971, 9972, 9973, 9974})
+    # A team built around a locked main DPS can't be fielded, so it drops out.
+    assert "team-borrow" not in states
+    by_id = {c.hoyo_id: c for c in plan.characters}
+    assert all(by_id[hid].building is False for hid in (9971, 9972, 9973, 9974))
+    assert by_id[9975].building is True
