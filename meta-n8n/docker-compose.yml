@@ -47,6 +47,8 @@ services:
       META_ABYSS_SOURCE_URL: ${META_ABYSS_SOURCE_URL:-https://www.prydwen.gg/genshin-impact/tier-list}
       META_THEATER_SOURCE_URL: ${META_THEATER_SOURCE_URL:-https://genshin.gg/teams/}
       META_KQM_SOURCE_URL: ${META_KQM_SOURCE_URL:-https://keqingmains.com/}
+      META_KQM_GUIDES: ${META_KQM_GUIDES:-}
+      META_KQM_GUIDE_CHARS: ${META_KQM_GUIDE_CHARS:-12000}
       META_HELPER_SOURCE_URL: ${META_HELPER_SOURCE_URL:-https://genshin-builds.com/en/teams}
       META_GAME8_TEAMS_SOURCE_URL: ${META_GAME8_TEAMS_SOURCE_URL:-https://game8.co/games/Genshin-Impact/archives/301819}
       META_PRYDWEN_CHARS_SOURCE_URL: ${META_PRYDWEN_CHARS_SOURCE_URL:-https://www.prydwen.gg/genshin-impact/characters}
