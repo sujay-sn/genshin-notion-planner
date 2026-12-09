@@ -5,13 +5,17 @@ import { usePlanner } from "../app/PlannerData.tsx";
 import { useScene } from "../app/Shell.tsx";
 import { Avatar, elementVar, Img } from "../components/Art.tsx";
 import {
+  canFieldTeam,
   characterArt,
   characterKey,
+  joinNames,
   readinessPct,
+  sharedWithActive,
   sortTeamsForDisplay,
   splitTeamNotes,
   teamBottleneck,
   teamMembers,
+  unfilledKeySlots,
   type TeamMemberView,
 } from "../lib/derive.ts";
 import { getCharacterInitials } from "../lib/elements.ts";
@@ -165,10 +169,28 @@ function ActiveTeam({ team, onPinSaved }: { team: TeamSnapshot; onPinSaved: (ok:
   );
 }
 
-function BenchRow({ team, onPinSaved }: { team: TeamSnapshot; onPinSaved: (ok: boolean) => void }) {
+/** Why a benched team is on the bench, in a few words. */
+function benchReason(team: TeamSnapshot, teams: readonly TeamSnapshot[], bottleneck: TeamMemberView | null): string {
+  const unfilled = unfilledKeySlots(team);
+  if (unfilled.length > 0) return `needs ${joinNames(unfilled.map((slot) => slot.requested_character))}`;
+  const shared = sharedWithActive(team, teams);
+  if (shared) return `shares ${joinNames(shared.names)} with ${shared.team.name}`;
+  return bottleneck ? `waiting on ${bottleneck.name}` : "";
+}
+
+function BenchRow({
+  team,
+  teams,
+  onPinSaved,
+}: {
+  team: TeamSnapshot;
+  teams: readonly TeamSnapshot[];
+  onPinSaved: (ok: boolean) => void;
+}) {
   const { index } = usePlanner();
   const members = teamMembers(team, index);
   const bottleneck = teamBottleneck(members);
+  const reason = benchReason(team, teams, bottleneck);
   const pct = team.readiness_pct ?? 0;
   return (
     <li className="bench-row">
@@ -181,7 +203,7 @@ function BenchRow({ team, onPinSaved }: { team: TeamSnapshot; onPinSaved: (ok: b
         <span>{team.name}</span>
         <span className="muted">
           {team.archetype}
-          {bottleneck ? `, waiting on ${bottleneck.name}` : ""}
+          {reason ? `, ${reason}` : ""}
         </span>
       </span>
       <span className="bench-ready" aria-label={`${pct}% ready`}>
@@ -200,6 +222,7 @@ export function TeamsPage() {
   const teams = useMemo(() => sortTeamsForDisplay(snapshot?.teams ?? []), [snapshot]);
   const active = teams.filter((t) => t.active);
   const bench = teams.filter((t) => !t.active);
+  const fieldable = teams.filter(canFieldTeam).length;
   const lead = active[0] ? teamMembers(active[0], index)[0]?.character ?? null : null;
   useScene(lead);
   const [pinNote, setPinNote] = useState("");
@@ -214,8 +237,8 @@ export function TeamsPage() {
         </h1>
         <p className="muted">
           {active.length > 0
-            ? `Your ${active.length === 1 ? "active team" : `${active.length} active teams`} for this cycle, chosen from ${teams.length} meta teams you can field.`
-            : "No team is active yet. Run gplanner recommend to pick them."}
+            ? `Your ${active.length === 1 ? "active team" : `${active.length} active teams`} for this cycle, chosen from ${fieldable} meta ${fieldable === 1 ? "team" : "teams"} you can field.`
+            : "No team is active yet. The next gplanner run picks them."}
         </p>
         <p className="pin-note" role="status">
           {pinNote}
@@ -231,7 +254,7 @@ export function TeamsPage() {
           <h2 id="bench-heading">On the bench</h2>
           <ul>
             {bench.map((team) => (
-              <BenchRow key={team.key} team={team} onPinSaved={onPinSaved} />
+              <BenchRow key={team.key} team={team} teams={teams} onPinSaved={onPinSaved} />
             ))}
           </ul>
         </section>

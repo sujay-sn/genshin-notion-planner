@@ -370,6 +370,16 @@
   color: var(--text);
 }
 
+.weapon-note {
+  margin: var(--s-4) 0 0;
+  font-size: var(--step--1);
+  max-inline-size: 52ch;
+}
+
+.weapon-note + .weapon-options {
+  margin-block-start: var(--s-2);
+}
+
 /* ---------- artifacts ---------- */
 
 .artifacts {

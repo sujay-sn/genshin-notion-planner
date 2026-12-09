@@ -4,6 +4,7 @@ import type {
   MaterialSnapshot,
   ResinStepSnapshot,
   SnapshotV1,
+  TeamSlotSnapshot,
   TeamSnapshot,
 } from "../types/snapshot.ts";
 import { sanitizeHttpUrl } from "./elements.ts";
@@ -140,7 +141,8 @@ export function describeCheck(item: CheckItem): string {
         : `${item.label} ${verb} done`;
     }
     if (/^need\b/i.test(item.label)) return item.label.replace(/^need/i, "Get");
-    if (/^fix\b/i.test(item.label)) return item.label.replace(/^fix/i, "Reroll");
+    // Main stats can't be rerolled, only swapped for another piece.
+    if (/^fix\b/i.test(item.label)) return item.label.replace(/^fix/i, "Swap");
     if (/^no artifacts$/i.test(item.label)) return "Equip artifacts";
     return item.label;
   }
@@ -535,9 +537,54 @@ export function splitTeamNotes(notes: string): { summary: string; hints: string[
   return { summary: prose.join(" "), hints };
 }
 
+/** Slots the team can't do without that nobody on the roster fills: the main DPS and required slots. */
+export function unfilledKeySlots(team: TeamSnapshot): TeamSlotSnapshot[] {
+  return team.slots.filter(
+    (slot) => slot.assigned_character === null && (slot.required || slot.role === "On-Field DPS"),
+  );
+}
+
+/** Whether the roster can field the team at all. Teams without slot detail are taken as fieldable. */
+export function canFieldTeam(team: TeamSnapshot): boolean {
+  return unfilledKeySlots(team).length === 0;
+}
+
+export interface SharedMembers {
+  team: TeamSnapshot;
+  names: string[];
+}
+
+/** The first active team that already uses some of this team's characters, and who they are. */
+export function sharedWithActive(team: TeamSnapshot, teams: readonly TeamSnapshot[]): SharedMembers | null {
+  if (team.active) return null;
+  const mine = new Map<number, string>();
+  for (const slot of team.slots) {
+    if (slot.assigned_hoyo_id !== null && slot.assigned_character !== null) {
+      mine.set(slot.assigned_hoyo_id, slot.assigned_character);
+    }
+  }
+  for (const other of teams) {
+    if (!other.active || other.key === team.key) continue;
+    const names = other.slots
+      .filter((slot) => slot.assigned_hoyo_id !== null && mine.has(slot.assigned_hoyo_id))
+      .map((slot) => mine.get(slot.assigned_hoyo_id as number) as string);
+    if (names.length > 0) return { team: other, names };
+  }
+  return null;
+}
+
+/** "Bennett", "Bennett and Kazuha", "Bennett, Kazuha and Yelan". */
+export function joinNames(names: readonly string[]): string {
+  if (names.length <= 1) return names[0] ?? "";
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
 export function sortTeamsForDisplay(teams: readonly TeamSnapshot[]): TeamSnapshot[] {
   return [...teams].sort((a, b) => {
     if (a.active !== b.active) return a.active ? -1 : 1;
+    const fa = canFieldTeam(a);
+    const fb = canFieldTeam(b);
+    if (fa !== fb) return fa ? -1 : 1;
     const ra = a.readiness_pct ?? -1;
     const rb = b.readiness_pct ?? -1;
     if (ra !== rb) return rb - ra;

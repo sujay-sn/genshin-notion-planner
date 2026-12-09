@@ -4,7 +4,11 @@ import {
   addServerDays,
   buildCharacterIndex,
   buildDailyChips,
+  canFieldTeam,
   groupPickups,
+  joinNames,
+  sharedWithActive,
+  unfilledKeySlots,
   stepAvailability,
   withMatchedSet,
   characterArt,
@@ -53,7 +57,7 @@ describe("build checklist parsing", () => {
       "Set OK · Fix Goblet · ER 117%/105% · CRIT Rate 57.5/60",
     );
     expect(describeCheck(set)).toBe("Set is done");
-    expect(describeCheck(fix)).toBe("Reroll Goblet");
+    expect(describeCheck(fix)).toBe("Swap Goblet");
     expect(describeCheck(er)).toBe("Energy Recharge 117% of 105%");
     expect(describeCheck(crit)).toBe("CRIT Rate 57.5 of 60");
     expect(describeCheck({ label: "Need 4pc Golden Troupe", ok: false })).toBe("Get 4pc Golden Troupe");
@@ -272,6 +276,31 @@ describe("tasks and teams", () => {
     expect(members[1].character).toBeNull();
     const bottleneck = teamBottleneck(members);
     if (bottleneck) expect(members).toContain(bottleneck);
+  });
+
+  it("knows which teams the roster can field and sorts the rest last", () => {
+    const monoPyro = DEMO.teams.find((t) => t.name === "Imaginarium Mono Pyro")!;
+    expect(canFieldTeam(monoPyro)).toBe(false);
+    expect(unfilledKeySlots(monoPyro).map((s) => s.requested_character)).toEqual(["Lyney"]);
+    expect(canFieldTeam(DEMO.teams[0])).toBe(true);
+
+    // A benched team you can't field goes below a less ready one you can.
+    const readyButUnfieldable = { ...monoPyro, readiness_pct: 99 };
+    const fieldable = { ...DEMO.teams[1], key: "bench-fieldable", active: false, readiness_pct: 10 };
+    const names = sortTeamsForDisplay([readyButUnfieldable, fieldable]).map((t) => t.key);
+    expect(names).toEqual(["bench-fieldable", monoPyro.key]);
+  });
+
+  it("says which active team already uses a benched team's characters", () => {
+    const nahida = DEMO.teams.find((t) => t.name === "Nahida Aggravate")!;
+    const benched = { ...nahida, key: "nahida-bench", active: false };
+    const shared = sharedWithActive(benched, DEMO.teams);
+    expect(shared?.team.name).toBe("Nahida Aggravate");
+    expect(shared?.names).toEqual(["Nahida", "Fischl", "Kaedehara Kazuha", "Zhongli"]);
+    expect(sharedWithActive(DEMO.teams[0], DEMO.teams)).toBeNull();
+    expect(joinNames(["Bennett"])).toBe("Bennett");
+    expect(joinNames(["Bennett", "Kazuha"])).toBe("Bennett and Kazuha");
+    expect(joinNames(["Bennett", "Kazuha", "Yelan"])).toBe("Bennett, Kazuha and Yelan");
   });
 
   it("splits constellation and substitute hints out of team notes", () => {
