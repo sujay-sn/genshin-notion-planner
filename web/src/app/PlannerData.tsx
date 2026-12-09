@@ -22,8 +22,10 @@ import {
   EMPTY_USER_SETTINGS,
   normalizeSettings,
   saveCharacterSettings,
+  saveCollection,
   saveTeamSettings,
   withCharacterSettings,
+  withCollection,
   withTeamSettings,
 } from "../lib/settings.ts";
 import { buildCharacterIndex, type CharacterIndex } from "../lib/derive.ts";
@@ -57,6 +59,8 @@ export interface PlannerData {
   /** Saves optimistically; resolves false (and rolls back) when the Worker refuses. */
   updateCharacterSettings: (hoyoId: number, input: CharacterSettingsInput) => Promise<boolean>;
   updateTeamSettings: (teamKey: string, input: TeamSettingsInput) => Promise<boolean>;
+  /** Records (or clears, with null) when a material was last gathered, so its timer restarts. */
+  recordCollection: (itemKey: string, collectedAt: string | null) => Promise<boolean>;
 }
 
 const EMPTY_INDEX = buildCharacterIndex([]);
@@ -176,6 +180,22 @@ export function PlannerDataProvider({ children }: { children: ReactNode }) {
     [readOnly],
   );
 
+  const recordCollection = useCallback(
+    async (itemKey: string, collectedAt: string | null) => {
+      if (readOnly) return false;
+      const before = settingsRef.current;
+      const update = { item_key: itemKey, collected_at: collectedAt };
+      setSettings(withCollection(before, update));
+      const saved = await saveCollection(update);
+      if (!saved) {
+        setSettings(before);
+        return false;
+      }
+      return true;
+    },
+    [readOnly],
+  );
+
   const characters = dashboard?.snapshot.characters;
   const index = useMemo(
     () => (characters ? buildCharacterIndex(characters) : EMPTY_INDEX),
@@ -201,6 +221,7 @@ export function PlannerDataProvider({ children }: { children: ReactNode }) {
       settings,
       updateCharacterSettings,
       updateTeamSettings,
+      recordCollection,
     }),
     [
       status,
@@ -216,6 +237,7 @@ export function PlannerDataProvider({ children }: { children: ReactNode }) {
       settings,
       updateCharacterSettings,
       updateTeamSettings,
+      recordCollection,
     ],
   );
 

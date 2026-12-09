@@ -7,6 +7,7 @@ import type {
   TeamSnapshot,
 } from "../types/snapshot.ts";
 import { sanitizeHttpUrl } from "./elements.ts";
+import { itemKeyOf } from "./materialKey.ts";
 import type { BudgeterOverworldTask } from "./resinBudgeter.ts";
 import { formatDurationCompact } from "./time.ts";
 
@@ -368,6 +369,32 @@ export function buildDailyChips(
 
 /* ---------- free pickups ---------- */
 
+/**
+ * When a local specialty is back: the later of the snapshot's own timer and the app's record
+ * of when it was last collected plus the respawn hours. Null once it's back (or unknown).
+ */
+export function respawnAt(
+  backAtUtc: string | null,
+  collectedAt: string | null,
+  respawnHours: number | null | undefined,
+  nowMs: number,
+): string | null {
+  const candidates: number[] = [];
+  const fromSnapshot = backAtUtc ? Date.parse(backAtUtc) : Number.NaN;
+  if (Number.isFinite(fromSnapshot)) candidates.push(fromSnapshot);
+  const collected = collectedAt ? Date.parse(collectedAt) : Number.NaN;
+  if (Number.isFinite(collected) && typeof respawnHours === "number" && respawnHours > 0) {
+    candidates.push(collected + respawnHours * 3_600_000);
+  }
+  const latest = Math.max(...candidates, Number.NEGATIVE_INFINITY);
+  return latest > nowMs ? new Date(latest).toISOString() : null;
+}
+
+/** Local specialties respawn on a fixed timer, so ticking one restarts it. */
+export function tracksRespawn(task: BudgeterOverworldTask): boolean {
+  return /specialt/i.test(task.type);
+}
+
 export interface PickupGroup {
   key: "gather" | "drops";
   title: string;
@@ -423,15 +450,13 @@ export function runTaskKey(stepKey: string): string {
   return `run:${stepKey}`;
 }
 
-export function pickupTaskKey(pageIdOrName: string): string {
-  return `pickup:${pageIdOrName}`;
+export function pickupTaskKey(itemKey: string): string {
+  return `pickup:${itemKey}`;
 }
 
 export function todayTaskKeys(snapshot: SnapshotV1): string[] {
   const runs = snapshot.resin_plan.steps.map((step) => runTaskKey(step.key));
-  const pickups = snapshot.resin_plan.overworld_tasks.map((task) =>
-    pickupTaskKey(task.page_id || task.name),
-  );
+  const pickups = snapshot.resin_plan.overworld_tasks.map((task) => pickupTaskKey(itemKeyOf(task)));
   return [...runs, ...pickups];
 }
 

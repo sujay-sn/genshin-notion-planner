@@ -6,6 +6,7 @@ import { Img } from "../components/Art.tsx";
 import { Icon } from "../components/Icon.tsx";
 import { focusCharacter, liveServerDay, serverWeekday } from "../lib/derive.ts";
 import { sanitizeHttpUrl } from "../lib/elements.ts";
+import { itemKeyOf } from "../lib/materialKey.ts";
 import { formatInTimeZone } from "../lib/time.ts";
 
 function farmDaysText(days: readonly string[]): string {
@@ -87,7 +88,7 @@ function MaterialsTable() {
               const map = sanitizeHttpUrl(m.map_link);
               const openToday = today !== null && m.farm_days.length < 7 && m.farm_days.includes(today);
               return (
-                <tr key={m.page_id || m.name}>
+                <tr key={itemKeyOf(m)}>
                   <th scope="row">
                     <span className="mat-cell">
                       <Img src={m.icon} alt="" />

@@ -23,6 +23,7 @@ import {
   teamBottleneck,
   teamMembers,
   todayTaskKeys,
+  respawnAt,
 } from "../src/lib/derive.ts";
 import { isValidMaterialKey, itemKeyOf, materialKey } from "../src/lib/materialKey.ts";
 import type { CharacterEntrySnapshot, SnapshotV1 } from "../src/types/snapshot.ts";
@@ -238,7 +239,22 @@ describe("tasks and teams", () => {
     const keys = todayTaskKeys(DEMO);
     expect(keys).toHaveLength(DEMO.resin_plan.steps.length + DEMO.resin_plan.overworld_tasks.length);
     expect(keys[0]).toBe(`run:${DEMO.resin_plan.steps[0].key}`);
-    expect(keys).toContain("pickup:demo-mat-05");
+    expect(keys).toContain("pickup:item:101238");
+  });
+
+  it("works out respawn times from the snapshot and the app's own record", () => {
+    const now = Date.parse("2026-12-08T00:00:00Z");
+    // Snapshot timer still running, nothing collected in the app.
+    expect(respawnAt("2026-12-08T06:00:00Z", null, 48, now)).toBe("2026-12-08T06:00:00.000Z");
+    // Collected in the app after the snapshot: the later time wins.
+    expect(respawnAt("2026-12-08T06:00:00Z", "2026-12-07T12:00:00Z", 48, now)).toBe(
+      "2026-12-09T12:00:00.000Z",
+    );
+    // Both in the past means it's back.
+    expect(respawnAt("2026-12-07T06:00:00Z", "2026-12-05T00:00:00Z", 48, now)).toBeNull();
+    // No respawn hours: the app's record can't say anything on its own.
+    expect(respawnAt(null, "2026-12-07T23:00:00Z", null, now)).toBeNull();
+    expect(respawnAt("not a date", "also not", 48, now)).toBeNull();
   });
 
   it("puts active teams first, then readiness", () => {

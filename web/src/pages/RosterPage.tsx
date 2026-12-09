@@ -166,7 +166,7 @@ export function RosterPage() {
       ) : (
         <ul className="tile-grid">
           {shown.map((char) => (
-            <RosterTile key={char.page_id ?? characterKey(char)} char={char} />
+            <RosterTile key={characterKey(char)} char={char} />
           ))}
         </ul>
       )}

@@ -2,6 +2,7 @@ import type {
   CharacterEntrySnapshot,
   CharacterSettings,
   CharacterSettingsInput,
+  MaterialCollection,
   TeamSettings,
   TeamSettingsInput,
   TeamSnapshot,
@@ -135,4 +136,29 @@ export function saveCharacterSettings(
 
 export function saveTeamSettings(key: string, input: TeamSettingsInput): Promise<TeamSettings | null> {
   return putJson<TeamSettings>(`/api/settings/teams/${encodeURIComponent(key)}`, input);
+}
+
+export interface CollectionUpdate {
+  item_key: string;
+  /** null clears the record (the pickup was unticked). */
+  collected_at: string | null;
+}
+
+export function findCollection(settings: UserSettings, itemKey: string): MaterialCollection | null {
+  return settings.collections.find((row) => row.item_key === itemKey) ?? null;
+}
+
+export function withCollection(settings: UserSettings, update: CollectionUpdate): UserSettings {
+  const rest = settings.collections.filter((row) => row.item_key !== update.item_key);
+  return {
+    ...settings,
+    collections:
+      update.collected_at === null
+        ? rest
+        : [...rest, { item_key: update.item_key, collected_at: update.collected_at }],
+  };
+}
+
+export function saveCollection(update: CollectionUpdate): Promise<CollectionUpdate | null> {
+  return putJson<CollectionUpdate>("/api/collections", update);
 }
