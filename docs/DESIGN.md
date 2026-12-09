@@ -1,74 +1,79 @@
 # Genshin Notion Planner: Design
 
-**Version:** 3 (December 2026)
+**Version:** 4 (December 2026)
 **Owner:** Sujay
-**Status:** M0–M11a implemented, remediated (`D-01`–`D-22`), & verified locally (M0–M8 live; M9–M11a offline + dry-run + local `web/` & `meta-n8n` verified); `M11b` Cloudflare deployment **not started** (nothing is hosted on Cloudflare yet; `web/` and `meta-n8n/` run locally only)
+**Status:** M0–M12 implemented and verified locally. M13 (the web app as the interface, D1 as the source of truth, Notion as an optional copy) is done apart from a live check of the Notion copy. `M11b` Cloudflare deployment **not started**: nothing is hosted on Cloudflare yet, and `web/` and `meta-n8n/` run locally only.
 
 ## 1. What this is
 
-A Python tool that keeps a Notion planner in sync with a Genshin Impact account (AR 59, Asia server). It pulls the character roster, equipped artifacts, and live material shortages from HoYoLAB, matches your owned roster against the current meta (fetched weekly by a self-hosted n8n pipeline on Cloudflare Containers), works out which teams and characters to build, and writes a visual, resin-efficient daily page saying exactly what to farm today, for whom, and where. The official Teyvat Interactive Map is embedded in the daily page, so "where" is one tap away.
+A Python tool and a small web app that plan what to farm today on a Genshin Impact account (AR 59, Asia server). `gplanner run` pulls the character roster, equipped artifacts and live material shortages from HoYoLAB, matches the roster against the current meta (fetched weekly by a self-hosted n8n pipeline), works out which teams and characters to build, and plans the day: where to spend resin, and which free pickups to grab on the way. The plan goes to the web app.
 
-Notion is the interface. The script does the bookkeeping and optimization. By default the planner runs on auto-pilot from the meta and your owned roster, with a per-character manual override whenever you want to steer things yourself.
+The web app is the interface. It shows the plan, and it's where you set your own builds, pin teams and tick things off. D1, behind the app's Worker, holds everything you set, and each run plans from it in memory. By default the planner runs on auto-pilot from the meta and your roster, with a per-character override in the app whenever you want to steer things yourself.
+
+Notion is optional. When it's set up, each run copies the same plan into five Notion databases and a daily page, one way (section 6). Edits made there are overwritten by the next run.
 
 ## 2. Requirements
 
 ### What it does
 
-1. **Roster & build sync.** Every owned character in Notion, with level, ascension, constellation, base talents, equipped weapon, equipped artifacts (sets, main stats, substats), live stats, and visual card assets (avatar icon, namecard banner cover, build sheet).
-2. **Meta & team matching (M8–M9).** A weekly n8n workflow on Cloudflare Containers aggregates current endgame usage and community build guides into `meta.json` in Cloudflare R2. The planner matches `meta.json` against your owned roster to surface your strongest buildable teams (`Teams` database) and auto-prioritize characters and cost-effective targets (level, talents, weapon, artifact set), unless you lock a character with `Manual override`.
+1. **Roster & build sync.** Every owned character, with level, ascension, constellation, base talents, equipped weapon, equipped artifacts (sets, main stats, substats), live stats, and character art, shown on the app's Roster and Character pages.
+2. **Meta & team matching (M8–M9).** A weekly n8n workflow aggregates current endgame usage and community build guides into `meta.json` in Cloudflare R2. The planner matches it against your owned roster to surface your strongest buildable teams and to pick which characters to build and their cost-effective targets (level, talents, weapon, artifact set), unless you set a build yourself in the app.
 3. **Zero-manual-entry needs (M3, upgraded in M6).** For each character being built, exact material costs *and* live in-game shortages (`lack_num`) via HoYoLAB's `v3/batch_compute`, covering character level, talents, and weapons across all regions.
-4. **Resin-efficient daily page (M4, upgraded in M10).** Created after each server reset: live resin and when it fills, commissions, expeditions, a **resin-budgeted daily action plan** (allocating ~180 resin across Monday weekly boss discounts → day-locked weapon/talent domains → bosses/ley lines → shared artifact domains, with exact run/Condensed counts and domain banners), plus separate 0-resin overworld routes linked to the map.
+4. **Resin-efficient daily plan (M4, upgraded in M10).** Worked out after each server reset: live resin and when it fills, commissions, expeditions, a **resin-budgeted action plan** (allocating ~180 resin across Monday weekly boss discounts → day-locked weapon/talent domains → bosses/ley lines → shared artifact domains, with exact run/Condensed counts), plus 0-resin overworld pickups linked to the map. It's the app's Today page, and the Notion daily page when the copy is on.
 5. **Weekly section.** On the server's Monday: weekly boss discounts left, prioritized weekly boss drops, reputation bounties, and Parametric Transformer status.
-6. **Map.** The official interactive map embedded in the daily page, plus per-material English links that open the right harvest route.
+6. **Map.** Per-material English links that open the right harvest route, and the official interactive map embedded in the Notion daily page.
+7. **Your settings (M13).** Builds, priorities, targets, *Already ascended*, team pins, daily ticks and specialty pickups are set in the web app and stored in D1. The next run plans from them.
 
 ### What it must get right
 
-- **Idempotent runs.** Running anything twice changes nothing the second time.
-- **Never overwrite your edits.** Every Notion property and page region is owned by either the script or you (section 6.2). Auto-pilot writes only to characters where `Manual override` is unchecked.
+- **Idempotent runs.** Running anything twice changes nothing the second time. A second Notion copy with nothing new makes no writes.
+- **One place for your edits.** Everything you set lives in D1 and is changed in the app. Auto-pilot fills in only what you haven't set yourself. Notion is a copy, so an edit made there is overwritten (section 6.2).
 - **Server time is the truth for game logic.** Display times are converted to Boston time (section 7).
 - **Secrets stay out of git.** Cookies, tokens and raw captures never get committed.
-- **Breakage stays small.** HoYoLAB APIs and community meta sources are unofficial. When one changes, the run degrades to cached data and says so instead of failing outright (section 11).
+- **Breakage stays small.** HoYoLAB APIs and community meta sources are unofficial. When one changes, the run degrades to cached data and says so instead of failing outright (section 11). A Notion problem is only ever a warning.
 
 ### Scale and constraints
 
-One user, one account, a few runs a day, a roster under about 150 characters. Load doesn't matter. The real constraint is Notion's API limit of about three requests per second on average, which a run of this size stays well under. The local stack is Python 3.11+, since genshin.py is Python and async. The weekly meta collector runs on Cloudflare (Workers Paid plan: self-hosted n8n on Cloudflare Containers + external Postgres + R2 + Access).
+One user, one account, a few runs a day, a roster under about 150 characters. Load doesn't matter. With the Notion copy on, Notion's API limit of about three requests per second is the tightest constraint, and a run this size stays well under it, since writes are paced. The local stack is Python 3.11+, since genshin.py is Python and async. The web app and the weekly meta collector are built for Cloudflare (Workers Paid plan: Workers, D1, R2, self-hosted n8n on Cloudflare Containers with external Postgres, and Access).
 
 ## 3. Architecture
 
 ```mermaid
 flowchart LR
-    subgraph cf["Cloudflare Platform (Local via cf dev / Docker first, then Custom Subdomains)"]
+    subgraph cf["Cloudflare platform (local via wrangler / Docker first, then custom subdomains)"]
         n8n["Self-hosted n8n<br/>n8n.yourdomain<br/>Cloudflare Container"] <--> pg[("Postgres<br/>local Docker -> Neon")]
-        n8n --> r2[("R2<br/>meta.json + snapshots")]
-        web["Web App & API<br/>genshin.yourdomain<br/>Workers + Static Assets"] <--> d1[("D1<br/>roster, teams, plans, logs")]
+        n8n --> r2[("R2<br/>meta.json + large snapshots")]
+        web["Web app & API<br/>genshin.yourdomain<br/>Workers + Static Assets"] <--> d1[("D1<br/>settings, collections, ticks,<br/>snapshots, sync logs")]
         web <--> r2
     end
 
-    sched["Daily Trigger<br/>Local Task Scheduler<br/>(or CF Container Cron in M11b)"] --> cli
+    sched["Daily trigger<br/>Local Task Scheduler<br/>(or CF Container Cron in M11b)"] --> cli
 
     subgraph repo["Repo: gplanner"]
-        cli["CLI"] --> planner["planner<br/>recommend, needs,<br/>resin budget, daily"]
-        clock["clock<br/>server day, resets"] --> planner
+        cli["CLI: run"] --> planner["planner<br/>inputs, recommend, needs,<br/>resin budget, daily, snapshot"]
+        clock["clock<br/>server day, resets, respawns"] --> planner
         hoyo["hoyolab/client<br/>genshin.py"] --> planner
         mapc["hoyolab/map<br/>label tree, game_item"] --> planner
         ambrc["ambr/<br/>domains, sets, assets"] --> planner
         metac["meta/<br/>meta.json loader"] --> planner
-        data[("data/*.yaml<br/>fallback overrides")] --> planner
-        planner --> nrepo["notion/repo<br/>Sink 1: Notion"]
-        planner --> push["web sync<br/>Sink 2: D1/R2 API"]
+        settings["web/settings<br/>your settings, ticks"] --> planner
+        data[("data/*.yaml<br/>overrides")] --> planner
+        planner --> push["web/client<br/>snapshot push"]
+        planner -.-> mirror["notion/mirror<br/>optional copy"]
         mapc <--> cache[(".cache/")]
         ambrc <--> cache
         metac <--> cache
+        settings <--> cache
     end
 
     hl[("HoYoLAB APIs")] --> hoyo
     ml[("Map static APIs")] --> mapc
     al[("Project Amber<br/>gi.yatta.moe")] --> ambrc
     web -.->|GET /api/meta.json| metac
-    push -.->|POST /api/ingest| web
-    nrepo <--> notion[("Notion<br/>Teams, Characters,<br/>Materials, Needs, Daily Log")]
-    you(("You")) --> notion
-    you --> web
+    web -->|GET /api/settings, /api/ticks| settings
+    push -->|POST /api/ingest| web
+    mirror -.->|one way| notion[("Notion copy<br/>Characters, Teams, Materials,<br/>Needs, Daily Log")]
+    you(("You")) --> web
     notion -.->|daily page embeds| embed["Official map"]
 ```
 
@@ -80,21 +85,21 @@ Ten pieces, each with one job:
 | `hoyolab/map.py` | Map categories, character-to-map links, English harvest routes, map version | Map static APIs |
 | `ambr/` *(M6)* | Patch-cached static game DB: weapon/artifact domains, unowned items, domain banners, namecard covers | `gi.yatta.moe` |
 | `meta/` *(M8)* | Fetches, validates, and caches `meta.json` (local `META_FILE` during dev, Worker URL in prod) | Local file / Cloudflare API |
-| `clock.py` | Server day, next reset, local display times | Nothing |
-| `planner/` | Pure logic: meta-to-roster matching, needs, classification, resin budgeting, daily & build-card content, structured `snapshot.json` | Nothing |
-| `notion/` | Sink 1: schema setup, upserts, visual icons/covers, build cards, daily page diffing | Notion |
-| `src/gplanner/web/` *(M11a)* | Sink 2 Python client: validates and pushes `snapshot.json` (`POST /api/ingest`) with Bearer auth (`WEB_INGEST_URL` / `WEB_INGEST_TOKEN`) & retries | `web/` Worker API |
+| `clock.py` | Server day, next reset, specialty respawns, local display times | Nothing |
+| `planner/` | Pure logic: your settings into build targets, meta-to-roster matching, needs, classification, resin budgeting, daily & build-card content, structured `snapshot.json` | Nothing |
+| `src/gplanner/web/` *(M11a, M13)* | Reads your settings and the day's ticks from the Worker (`GET /api/settings`, with a cached copy, and `GET /api/ticks`) and pushes `snapshot.json` (`POST /api/ingest`), with Bearer auth (`WEB_INGEST_URL` / `WEB_INGEST_TOKEN`) and retries | `web/` Worker API |
+| `notion/` | The optional one-way copy: schema setup (`init-notion`) and writing the plan into the five databases, build cards and the daily page (`mirror.py`) | Notion |
 | `meta-n8n/` *(M8)* | Local Docker Compose (dev) + Cloudflare Container config (prod) for self-hosted n8n + exportable weekly workflow JSON | Local Postgres / Neon / R2 |
-| `web/` *(M11)* | Sink 2: React + Vite + TypeScript (Cloudflare Vite plugin on Workers + Hono API) backed by D1 & R2 (`wrangler`/`vite` locally, `genshin.<yourdomain>` in prod) | D1 / R2 / Cloudflare Access |
+| `web/` *(M11–M13)* | The interface: React + Vite + TypeScript (Cloudflare Vite plugin on Workers + Hono API) backed by D1 & R2 (`wrangler`/`vite` locally, `genshin.<yourdomain>` in prod). Shows the plan and stores your settings, collections and ticks | D1 / R2 / Cloudflare Access |
 
-Only `hoyolab/`, `ambr/`, `meta/`, `notion/`, and `web/` make network calls inside Python. `planner/` and `clock.py` work on the project's own models in `models.py` and make no network calls, which keeps them easy to test. One pure planning engine powers both **Notion** (personal interactive checklist & notes) and the **Web App** (interactive resin simulator, live countdowns, visual Genshin cards, Sync Now / health logs, and a public portfolio demo mode).
+Only `hoyolab/`, `ambr/`, `meta/`, `notion/`, and `web/` make network calls inside Python. `planner/` and `clock.py` work on the project's own models in `models.py` and make no network calls, which keeps them easy to test. One pure planning engine feeds the web app (Today, Roster, Character, Teams and Log pages, live countdowns, ticks and the public demo) and, when it's on, the Notion copy.
 
 ### Local-first development & deployment strategy
 
 Every milestone is built and verified **100% locally on your PC first**, using the exact same schemas and runtimes as production, and promoted to Cloudflare only once the entire end-to-end build works cleanly:
 
 1. **Local build & verification (M6–M11a):**
-   - `gplanner` runs in `.venv` with offline `pytest` + live `--dry-run` / Notion checks.
+   - `gplanner` runs in `.venv` with offline `pytest` + live `--dry-run` checks.
    - `meta-n8n/` runs locally via Docker Compose (n8n + Postgres), writing `meta.json` to a local path (`META_FILE`).
    - `web/` runs locally via `wrangler dev` / `vite dev` (or `cf dev`), simulating Workers, D1, and R2 on `localhost`, and receives snapshots from local `gplanner`.
 2. **Staged Cloudflare deployment (M11b):**
@@ -128,13 +133,13 @@ Methods, confirmed against genshin.py 1.7.32:
 - **`v3/batch_compute` with top-level `uid` and `region` (`os_asia`):** `genshin.py`'s built-in `batch_calculator()` omits `uid`/`region` and gets `has_user_info: False`. Passing top-level `uid` and `region` flips `has_user_info` to `True` and returns real live bag shortages (`overall_consume[].lack_num`), craftable lower-tier inventory (`available_material`), material icons (`icon`), and `overall_material_consume` with `material_source` (`MT_DUNGEON`, `MT_MONSTER`, `MT_WEEKLY_DUNGEON`, `MT_WORLD`, `MT_SPECIAL`), `dungeon_calendar.dungeon_name` + `drop_day` (weekdays `0=Mon..6=Sun`), and `monster` name/icon. This eliminates manual `Owned` entry and manual domain schedules across all regions (including Natlan, Nod-Krai, and Snezhnaya), and also supports weapon upgrade costs (`weapon_consume`).
 - **Full-roster equipped artifacts & stats:** `get_genshin_detailed_characters(uid)` returns `artifacts` (`DetailArtifact`: set, slot, rarity, level, `main_stat`, `sub_stats`, `icon`) and live stats (`selected_properties`, `extra_properties`) for every owned character—not just the 12 in the Enka showcase.
 
-The cost request uses `add_talent` rather than `with_current_talents`. That helper picks talents by position without skipping passives, and it takes current levels from the response. With `add_talent`, current levels come from Notion, so the request alone settles the answer. In M3 only character level and talents are costed; M6 adds weapon target costing through the same batch endpoint. For the Traveler, the calculator is also sent the element.
+The cost request uses `add_talent` rather than `with_current_talents`. That helper picks talents by position without skipping passives, and it takes current levels from the response. With `add_talent`, current levels come from the roster, so the request alone settles the answer. In M3 only character level and talents are costed; M6 adds weapon target costing through the same batch endpoint. For the Traveler, the calculator is also sent the element.
 
 Some genshin.py calls change account settings by default, and the client avoids them. `get_genshin_notes` turns Real-Time Notes on unless it gets `autoauth=False`. `get_calculator_characters(sync=True)` turns calculator sync on with no way to opt out, so it isn't used. On the first request in each process genshin.py also downloads character names from public sources (gi.yatta.moe, Enka and Dimbreath on GitHub). No account data goes with that request.
 
 What HoYoLAB doesn't give directly:
 
-- **Character ascension.** Only weapon ascension is reported, and the raw data has no hidden field (question 8). The client works out the lowest ascension consistent with the level. At a level cap (20, 40, 50, 60, 70, 80) the character may already have ascended, so the value is flagged as ambiguous. Your "Ascended at cap" checkbox settles it (section 6.1).
+- **Character ascension.** Only weapon ascension is reported, and the raw data has no hidden field (question 8). The client works out the lowest ascension consistent with the level. At a level cap (20, 40, 50, 60, 70, 80) the character may already have ascended, so the value is flagged as ambiguous. Your *Already ascended* setting in the app settles it (section 6.1).
 - **Which talent is which.** Talents you can level have `skill_type` 1. Characters with an alternate sprint have four of them, with the sprint third, so the client reads the first as normal, the second as skill and the last as burst.
 - **Base talent levels.** Character detail levels include constellation bonuses (question 8), but targets and the calculator work on base levels. The client takes the bonuses off itself rather than making one calculator request per character. For each unlocked C3 and C5, it finds the talent whose name appears in the constellation's effect text and subtracts 3. When a longer talent name contains a shorter one, only the longer counts as named. A character goes to the calculator instead, one request, in these cases: an unlocked C3 or C5 names no talent or more than one; the constellation data disagrees with the constellation count; a level would drop below 1; or the character doesn't have 3 or 4 levelable talents. The dry run notes each one. Talents are left out of the sync, with a warning, only when the calculator fails too, for example because calculator sync is off. The live run on 28 Nov 2026 matched the calculator for all 22 C3+ characters (question 9).
 
@@ -223,6 +228,8 @@ Each material the calculator returns gets a type, a source, farm days, an icon, 
 
 ## 6. Notion workspace
 
+Notion is optional. When `NOTION_TOKEN` and the data source IDs are set, each `run` copies the plan here, one way, after it has pushed the snapshot (section 8, step 8). Without them nothing in this section is used, and the run makes no Notion request. Every property below is written by the script, from the plan and your app settings (section 6.2). The Owner column says where each value comes from.
+
 ### 6.1 Databases
 
 `init-notion` creates all five databases (`Characters`, `Materials`, `Needs`, `Daily Log`, and `Teams` in M9) under `NOTION_PARENT_PAGE_ID` and writes each data source ID to `.env` as soon as that database exists. It's safe to run again: databases whose ID is set are skipped, existing databases gain any newly added schema properties without touching existing ones, and the Materials finishing steps (naming the Needs relation, then the rollup and formulas) only add what's missing. `init-notion --dry-run` prints what it would create. `init-notion --check` confirms every property is still there with the right type, and names any that isn't. `run` checks all of them before it copies the plan, and skips the copy with a warning if anything is wrong. The first real run on 28 Nov 2026 settled the API details the docs left open:
@@ -255,7 +262,7 @@ That run created 66 Characters rows, and a second sync-roster made zero writes.
 
 Default auto-pilot build targets (when `Manual override` is off): **Character target level honoring `meta_char.stop_points.target_level`** (`80` or `90`, defaulting to Lv `90` when `meta_char` is absent on a team slot) and **Weapon Lv 90** on all active characters, with **resin-efficient talent stop-points** (key talents to 8–9, skipping unused Normal Attacks).
 
-**Character Build Card page body (M7, updated in `D-09`):** Everything above a script `divider` block is script-owned and updated in place/diffed cleanly; anything you write below the divider is yours and untouched. Inside `gplanner run`, Build Cards run **after `recommend`** (using fresh Notion `Building` flags, targets, `RecommendationPlan` `valid_weapons`/`build_check`, `MetaCharacter`, `AmbrData`, and `data/artifact_domains.yaml`); standalone `gplanner sync-roster` / `--all-cards` also loads cached/configured meta and `artifact_domains.yaml` best-effort so manual runs produce the same complete 5-section card: (1) character portrait & header, (2) equipped weapon callout + **Recommended Weapon** callout banner (top 1–2 valid weapons with Ambr icon), (3) talent priority (`skill > burst > normal`), base → target levels, and 3 talent icons, (4) equipped set callout, **Target Build** summary (top set, sands/goblet/circlet, ER threshold), **Build Check**, artifact bullets, and key stats, and (5) **Farm Domain** callout banner (with Ambr set icon).
+**Character Build Card page body (M7, updated in `D-09`):** Everything above a script `divider` block is the script's and is diffed and updated in place; anything you write below the divider is yours and untouched (section 6.2). The copy writes a card for every character being built, after the roster and plan properties, from the same in-memory plan: build targets, the recommendation's `valid_weapons` and `build_check`, the `MetaCharacter`, `AmbrData` and `data/artifact_domains.yaml`. Each card has five sections: (1) character portrait & header, (2) equipped weapon callout + **Recommended Weapon** callout banner (top 1–2 valid weapons with Ambr icon), (3) talent priority (`skill > burst > normal`), base → target levels, and 3 talent icons, (4) equipped set callout, **Target Build** summary (top set, sands/goblet/circlet, ER threshold), **Build Check**, artifact bullets, and key stats, and (5) **Farm Domain** callout banner (with Ambr set icon).
 
 **Teams (M9):** one row per recommended meta team matched against your owned roster (100% owned first, then 3/4 owned with best owned substitute). Page `icon` is the main DPS avatar.
 
@@ -290,7 +297,7 @@ Ascension is the lowest value consistent with the level, since HoYoLAB doesn't r
 | Map link | URL (harvest route if one exists) | script |
 | Needs | relation, the reverse side of Needs.Material | Notion |
 | Needed | rollup, sum of Needs quantity | formula |
-| Owned | number *(M3–M5: you; M6+: synced from `v3/batch_compute` `num - lack_num`, including craftable lower tiers)* | script (M6+) |
+| Owned | number, from `v3/batch_compute` `num - lack_num`, including craftable lower tiers | script |
 | Short by | formula, max(Needed minus Owned, 0) *(matches HoYoLAB `lack_num` in M6+)* | formula |
 | Last collected | date, from ticking the pickup in the app | script |
 | Back at | formula, Last collected plus respawn hours | formula |
@@ -306,7 +313,7 @@ Type is one of Talent book, Weapon material, Local specialty, Common enemy drop,
 | Material | relation | script |
 | Quantity | number | script |
 
-A Notion relation can't carry a quantity on its own, and that's why this table exists. A needs sync changes a character's rows only when their needs have changed. Rows that are no longer needed are moved to the trash, not deleted, so they can be restored from Notion.
+A Notion relation can't carry a quantity on its own, and that's why this table exists. The copy changes a character's rows only when their needs have changed, and a character whose calculator request failed keeps the rows it had. Rows that are no longer needed are moved to the trash, not deleted, so they can be restored from Notion.
 
 **Daily Log:** one page per server day.
 
@@ -446,26 +453,30 @@ genshin-notion-planner/
 │   │   ├── __init__.py
 │   │   ├── client.py
 │   │   └── schema.py
-│   ├── notion/
+│   ├── notion/                 # the optional one-way copy
 │   │   ├── build_card.py
 │   │   ├── client.py
+│   │   ├── daily.py
+│   │   ├── mirror.py
+│   │   ├── needs.py
 │   │   ├── props.py
 │   │   ├── recommend.py
-│   │   ├── schema.py
 │   │   ├── repo.py
-│   │   ├── needs.py
-│   │   └── daily.py
+│   │   └── schema.py
 │   ├── planner/
 │   │   ├── build_card.py
-│   │   ├── needs.py
 │   │   ├── classify.py
 │   │   ├── daily.py
+│   │   ├── inputs.py
+│   │   ├── keys.py
+│   │   ├── needs.py
 │   │   ├── recommend.py
 │   │   ├── resin.py
 │   │   └── snapshot.py
 │   └── web/
 │       ├── __init__.py
-│       └── client.py
+│       ├── client.py
+│       └── settings.py
 ├── data/
 │   ├── artifact_domains.yaml
 │   ├── domain_schedule.yaml
@@ -473,7 +484,7 @@ genshin-notion-planner/
 ├── tools/
 │   ├── har_summary.py
 │   └── schedule_windows.ps1
-├── web/                        # M11a React + Vite + Hono Workers app (D1, R2, migrations)
+├── web/                        # the interface: React + Vite + Hono Workers app (D1, R2, migrations)
 ├── docs/
 │   ├── DESIGN.md
 │   └── endpoints.md
@@ -488,6 +499,7 @@ genshin-notion-planner/
 │   ├── test_config.py
 │   ├── test_daily.py
 │   ├── test_hoyolab_client.py
+│   ├── test_inputs.py
 │   ├── test_live_hoyolab.py
 │   ├── test_live_needs.py
 │   ├── test_map.py
@@ -498,15 +510,19 @@ genshin-notion-planner/
 │   ├── test_needs.py
 │   ├── test_network_guard.py
 │   ├── test_notion_daily.py
+│   ├── test_notion_mirror.py
 │   ├── test_notion_needs.py
 │   ├── test_notion_props.py
 │   ├── test_notion_recommend.py
 │   ├── test_notion_repo.py
 │   ├── test_notion_schema.py
 │   ├── test_recommend.py
+│   ├── test_remediation_acceptance.py
 │   ├── test_resin.py
 │   ├── test_snapshot.py
 │   ├── test_web_ingest.py
+│   ├── test_web_settings.py
+│   ├── conftest.py
 │   └── fake_notion.py
 ├── .github/workflows/
 │   └── ci.yml
@@ -545,19 +561,21 @@ RESET_HOUR=4
 SPECIALTY_RESPAWN_HOURS=48
 ```
 
-`NOTION_PARENT_PAGE_ID` is the page the databases are created under (`Characters`, `Materials`, `Needs`, `Daily Log`, plus `Teams` in M9). Connect the integration to it before running `init-notion`. The `NOTION_DS_*` keys hold data source IDs, not database IDs. Under Notion API 2025-09-03 a database is a container, and pages, queries and relations all address its data source. `init-notion` writes each ID as soon as that database exists. If a run stops partway, the next run picks up where it left off instead of creating duplicates.
+Only the HoYoLAB keys and `GENSHIN_UID` are needed to plan. `WEB_INGEST_URL` and `WEB_INGEST_TOKEN` connect the run to the web app, which is where the plan shows up and where your settings come from; without them the run still writes `snapshot.json`, on auto-pilot alone. Every `NOTION_*` key is optional, and with `NOTION_TOKEN` unset the run makes no Notion request at all.
+
+For the Notion copy, `NOTION_PARENT_PAGE_ID` is the page the databases are created under (`Characters`, `Materials`, `Needs`, `Daily Log`, plus `Teams` in M9). Connect the integration to it before running `init-notion`. The `NOTION_DS_*` keys hold data source IDs, not database IDs. Under Notion API 2025-09-03 a database is a container, and pages, queries and relations all address its data source. `init-notion` writes each ID as soon as that database exists. If a run stops partway, the next run picks up where it left off instead of creating duplicates.
 
 `META_URL` and `META_TOKEN` (M8) point to the Cloudflare Worker endpoint serving raw `meta.json` from R2 (`GET /api/meta.json`; `Authorization: Bearer <META_TOKEN>` when `META_TOKEN` is set on the Worker, with `meta_token` excluded from `repr` and redacted from errors). On the upload side, `meta-n8n` `PUT`s `meta.json` to `/api/meta/upload` (or `POST`/`PUT /api/meta`) with `META_R2_UPLOAD_TOKEN` (falling back to `WEB_INGEST_TOKEN` if unset). `META_FILE` is an optional local path override for offline development or manual snapshots; when set in `.env`, relative paths resolve against the project root, while `gplanner sync-meta --file PATH` resolves relative to the current working directory. When both `META_FILE` and `META_URL` are unset, `gplanner` automatically falls back to `meta-n8n/output/meta.json` if present (emitting no warning) before falling back to `.cache/meta/`. Validated snapshots are cached atomically under `.cache/meta/<version>/meta.json`. Local Compose credentials for the n8n pipeline live separately in `meta-n8n/.env` (uncommitted).
 
 `SNAPSHOT_FILE` (M10) is an optional local path for the structured `snapshot.json` export produced by `gplanner run`, defaulting to `out/snapshot.json` in the project folder. When set in `.env`, relative paths resolve against the project root, while `--snapshot-file PATH` resolves relative to the current working directory (`--no-snapshot` skips writing it). The file never contains cookies, tokens, or `GENSHIN_UID`.
 
-`WEB_INGEST_URL` and `WEB_INGEST_TOKEN` (M11a) configure Sink 2 (`src/gplanner/web/`). When `WEB_INGEST_URL` is set (bare origin or explicit `/api/ingest` path), `gplanner run` automatically pushes `snapshot.json` to `POST /api/ingest` after writing it locally (skipping on `--no-ingest`, `--no-snapshot`, or `--dry-run`, and emitting a non-fatal warning if the sink fails). The same host serves your settings to the run (`GET /api/settings`, section 8). `gplanner push-web [--file PATH | --snapshot-file PATH] [--dry-run]` pushes a local snapshot standalone. `WEB_INGEST_TOKEN` is sent as `Authorization: Bearer <WEB_INGEST_TOKEN>`, excluded from `Settings.__repr__`, and redacted from error messages and logs.
+`WEB_INGEST_URL` and `WEB_INGEST_TOKEN` (M11a) connect the run to the web app (`src/gplanner/web/`). When `WEB_INGEST_URL` is set (bare origin or explicit `/api/ingest` path), `gplanner run` automatically pushes `snapshot.json` to `POST /api/ingest` after writing it locally (skipping on `--no-ingest`, `--no-snapshot`, or `--dry-run`, and emitting a non-fatal warning if the sink fails). The same host serves your settings to the run (`GET /api/settings`, section 8). `gplanner push-web [--file PATH | --snapshot-file PATH] [--dry-run]` pushes a local snapshot standalone. `WEB_INGEST_TOKEN` is sent as `Authorization: Bearer <WEB_INGEST_TOKEN>`, excluded from `Settings.__repr__`, and redacted from error messages and logs.
 
 On the `web/` Worker & Dashboard side (`web/worker/` and `web/src/components/`):
 - **D1 & R2 persistence:** `D1_MAX_PAYLOAD_BYTES = 900_000` stores compact `snapshots.payload_json` inline in D1 when `<= 900 KB` and leaves `payload_json = NULL` (serving full payloads from R2) for larger real-account snapshots while staying safely under D1's row/SQL headroom.
 - **Meta & Sync Logs:** `GET /api/meta` returns `{ source: "r2" | "snapshot" | "none", meta }` (`"none"` and `null` when neither R2 nor active/demo snapshot holds meta); `POST`/`PUT /api/meta` (and `/api/meta/upload`) records `status: "ok"` and best-effort `status: "error"` rows in `sync_logs` (`source: "api-meta"`), matching `POST /api/ingest`.
 - **Web UI (M12, `web/src/app/`, `web/src/pages/`, `web/src/styles/`):** a routed app (react-router data router) built around one question, "what do I do today?". **Today** (`/`) leads with the live server weekday, resin (capped warning), the reset countdown, daily chips (commissions, expeditions, teapot, transformer), then *Spend your resin* run cards, *Free pickups* (split into *Gather*, local specialties with their map routes, and *Enemy drops*, each sorted by how many builds need the item) and *Also open today*. On phones the focus character becomes a head-and-shoulders crop beside the day name, tucked behind the resin plate, and on desktop the art is capped to the copy's height, so the first run sits near the fold. Each run and pickup has a tick. **Roster** (`/roster`, Building/Everyone + element + search kept in the URL) shows official HoYoLAB cutouts (`roster.display_image`) as character tiles; **Character** (`/roster/:charKey`, keyed by HoYo ID) turns `build_check` into a plain-language "N things left" checklist (a passed set check names the meta option the artifacts satisfy from `recommendation.matched_set`, calling it a meta alternative when it isn't the first listed set, and the set line then reads "Best in slot"; snapshots without the field read as before), then talents, weapon, artifacts, stats, today's farming and teams. **Teams** (`/teams`) features active teams as four full portraits with the slowest build flagged, and benches the rest. **Log** (`/log`) holds the detail that used to lead the page: snapshot facts and warnings, the full materials table and sync history. The look is "liquid glass" over the focus character's world: the namecard (`cover`) is screen-blended behind the page with an element-coloured aura and dims as you scroll (CSS scroll-driven animation, static fallback); glass panels refract it with an SVG displacement filter in Chromium and fall back to frosted blur elsewhere, and honour `prefers-reduced-transparency` / `prefers-reduced-motion`. Text that sits straight on the namecard (page summaries, the date line, the character page's tags) carries a dark halo, and the backdrop is shaded under the nav, so a bright namecard can't wash it out. Opening a character morphs its art with a same-document View Transition. Fonts are Marcellus (display) and Manrope (UI). When the snapshot is older than its `next_reset_utc`, the reset countdown projects to the next daily reset and the Today page works out the live server day, with a banner naming the day the plan was made for (live data only; the demo never shows it). Runs whose domain is closed on the live server day (from their materials' `farm_days`) are greyed out with the day they reopen, can't be ticked and drop out of the task count, and the daily chips are projected past the reset (commissions back to 0, sent expeditions ready to collect, the transformer counted down from `generated_at`) under a note saying they're worked out from the earlier sync.
-- **Daily ticks (M12):** `daily_ticks` (D1 migration `0002`) stores `(server_day, task_key)` for ticked runs (`run:<step key>`) and pickups (`pickup:<item key>`). `GET /api/ticks?day=` lists them and `PUT /api/ticks {day, key, done}` sets or clears one (strict day/key validation, 2 KB body cap). The browser keeps a `localStorage` copy per server day and only talks to the API when the dashboard isn't read-only. Ticks are app-only for now; writing them back to Notion is later work (section 17).
+- **Daily ticks (M12):** `daily_ticks` (D1 migration `0002`) stores `(server_day, task_key)` for ticked runs (`run:<step key>`) and pickups (`pickup:<item key>`). `GET /api/ticks?day=` lists them and `PUT /api/ticks {day, key, done}` sets or clears one (strict day/key validation, 2 KB body cap). The browser keeps a `localStorage` copy per server day and only talks to the API when the dashboard isn't read-only. When the Notion copy is on, the run ticks the matching to-dos on the daily page from them (section 6.2).
 - **User settings (M13 stage 1):** D1 migration `0003` adds `character_settings`, `team_settings` and `material_collections` (section 16, M13 plan). `GET /api/settings` lists them, and `GET /api/dashboard` includes them as `settings` (empty on the demo). `PUT /api/settings/characters/:hoyoId`, `PUT /api/settings/teams/:teamKey` and `PUT /api/collections` write one row each (strict validation, 2 KB body cap, `null` clears a collection), and the Bearer-protected `PUT /api/settings` upserts a bulk import of up to 300 rows per list, rejecting duplicates. The Character page's *Build settings* panel ("Set this build myself", then Building, a priority number, level and talent targets; "Already ascended at level N" only at a cap level) saves with a Save button, and the Teams page pins each team Auto, Keep active or Keep benched. Saves are optimistic and roll back with a message if the Worker refuses.
 - **Demo host (M12):** the Worker treats a request as the demo when its hostname starts with `demo.` or the Worker var `DEMO_ONLY=1` is set. On the demo host, `GET /api/dashboard` and `/api/snapshot/latest` always return the bundled `DEMO_SNAPSHOT` without reading D1, `/api/sync-logs` is empty, and every non-`GET`/`HEAD`/`OPTIONS` `/api/*` request gets `403`. The live dashboard reports `read_only: false`.
 
@@ -584,7 +602,7 @@ The day's plan should get written even when parts of a run fail, with a warning 
 | Map data shape changed | Same as above, and the error is logged with the endpoint name. |
 | `META_URL` / `META_FILE` unreachable or invalid | Degrade to the newest valid `.cache/meta/<version>/meta.json` with a warning (`gplanner sync-meta` exits 0 on old cache, or 1 if no valid cache exists). |
 | Weekly n8n workflow LLM or schema check fails | Workflow throws before writing or uploading `meta.json`, leaving the previous snapshot untouched. |
-| Notion 429 | notion-client waits for the time Notion's Retry-After header says, then retries. |
+| Notion 429 (copy only) | notion-client waits for the time Notion's Retry-After header says, then retries. |
 | Notion property missing or renamed | The copy stops before any write and names the property, as a warning. `init-notion --check` explains how to fix it. The plan, snapshot and push aren't affected. |
 | Any other Notion failure (unreachable, an API error part-way) | A warning, never a failed run: the plan and snapshot were already written. The next run copies everything again, and only what differs gets written. |
 | App ticks unreadable when copying to Notion | The daily to-dos keep the ticks Notion already has, with a warning. |
@@ -595,6 +613,7 @@ The day's plan should get written even when parts of a run fail, with a warning 
 - **`classify.py` and `needs.py`:** fixtures built from real responses with personal data removed. `tools/har_summary.py` helps check the structure first.
 - **`daily.py`:** given Materials and a server day, the farm list and page blocks come out as expected.
 - **`notion/`:** tested against `tests/fake_notion.py`, an in-memory client that keeps schemas and pages and records every call. It checks idempotency (a second run makes zero writes), that an edit made in Notion is overwritten, and that the roster sync and the plan write only their own properties. It also mimics the API details the docs leave open: Notion's own name for a reverse relation, and a create response without the data source list.
+- **The run:** `tests/test_cli.py` drives `gplanner run` end to end with fake HoYoLAB, map, Amber and app settings, and fails on any Notion client unless a test turns the copy on. `tests/test_inputs.py` covers turning your settings into build targets.
 - **CI** runs tests and lint only. It never touches live APIs.
 
 ## 13. Scheduling
@@ -616,13 +635,13 @@ GitHub Actions is worth trying once the local run is reliable (`cron: "10 20 * *
 
 | Decision | Chosen | Alternative | Why |
 |---|---|---|---|
-| Storage | Notion only | SQLite plus Notion | Fewer moving parts. Fine at this scale. Revisit if runs get slow. |
+| Storage (M13) | D1 behind the Worker for everything you set, the plan worked out in memory each run, and Notion as an optional one-way copy | Notion as the working database, or two-way sync between Notion and D1 | Until M13 every step read its inputs back from Notion and everything was keyed by page IDs, so an editable app would have meant syncing each setting between two writers. One writer and one source of truth removes that, and the copy still gives Notion pages to anyone who wants them. |
 | HoYoLAB access | genshin.py behind an adapter | Own client | Maintained and released monthly. The adapter keeps a break contained. |
 | Inventory & shortages (M6) | HoYoLAB `v3/batch_compute` (`uid` + `region`) | Manual `Owned` entry or screen scanner (GOOD) | Verified live on 2 Dec 2026: returns exact `lack_num` (including craftable lower tiers), `drop_day`, bosses, and icons with zero manual entry. |
 | Static game DB & visual assets (M6–M7) | `seriaati/ambr` (`gi.yatta.moe`) + HoYoLAB/Enka CDN URLs | Self-hosting images or hand-maintained YAML | All three CDNs load cleanly in Notion with no Referer; patch-cached `ambr` supplies domains, artifact sets, namecard covers, and unowned items. |
 | Equipped artifacts (M6) | HoYoLAB `get_genshin_detailed_characters` | Enka.Network (`enka-py`) | HoYoLAB returns full equipped artifacts and stats for all 66 owned characters, not just the 12-character Showcase. |
 | Weekly meta pipeline (M8) | Self-hosted n8n on Cloudflare Containers + external Postgres + R2 + Access | Hardcoded YAML or scraping inside local `gplanner` | Decouples messy weekly web/LLM meta aggregation from the deterministic daily Python run; keeps HoYoLAB cookies local; leverages Workers Paid plan and produces a reusable workflow platform. |
-| Auto-pilot vs. ownership (M9) | Auto-pilot with per-character `Manual override` checkbox | Pure advisory or silent overwrite | Zero-friction auto-pilot by default while keeping section 6.2's hard guarantee that manual edits are never clobbered. |
+| Auto-pilot vs. your settings (M9, M13) | Auto-pilot by default, with *Set this build myself* per character and Auto / Keep active / Keep benched per team, set in the app | Pure advisory or silent overwrite | No setup needed to get a plan, and what you set by hand is never replaced by auto-pilot. |
 | Team & build defaults (M9) | Progressive 2 Abyss teams → 3rd Stygian Onslaught / Theater team once Ready; Lv 80/90 char (`stop_points.target_level`) & Lv 90 weapon + resin-efficient talents (8–9, skip unused NAs) | Fixed 1/2/3 teams or hardcoded Lv 90 | Balances endgame Spiral Abyss efficiency first, expands automatically for wider endgame modes, respects meta character stop-points, and avoids wasted Normal Attack books. |
 | Web App stack (M11) | React + Vite + TypeScript (Cloudflare Vite plugin on Workers) + Hono API + D1 + R2 | Next.js (vinext) or Astro | Fast SPA interactivity for Genshin build cards and live resin simulation with lightweight Hono API routes on Workers. |
 | Web App access (M12) | One private app behind Cloudflare Access, plus a separate locked `demo.` host for the portfolio | One public read-only site with Access-gated controls | There is one real user. Splitting hosts keeps real snapshot data, ticks and writes off the public URL entirely, while the demo still shows the full UI on bundled data. |
@@ -630,7 +649,7 @@ GitHub Actions is worth trying once the local run is reliable (`cron: "10 20 * *
 | Map size on the daily page | Synced copy of a block you size once, plain embed if unset | Daily Log template | The API applies templates asynchronously, with no completion signal short of a webhook, and won't take blocks in the same request (question 2). |
 | Farm list & resin plan | Written by the script | Notion filtered view | Correct server day, DST-safe, and resin-budgeted. Notion formulas can't do that cleanly. |
 | Domain days | `v3/batch_compute` + `ambr` (`dailyDungeon` preferred for weekday rotations) for Mastery/Forgery; `data/artifact_domains.yaml` for Domain of Blessing | Hand-maintained YAML only | Automatic across Natlan, Nod-Krai, Snezhnaya, and weapon/talent domains (resisting event `drop_day` anomalies), while `artifact_domains.yaml` fills the Domain of Blessing gap cleanly. |
-| Scheduler | Local Task Scheduler for HoYoLAB/Notion; Cloudflare n8n for weekly meta | Everything in cloud | Keeps HoYoLAB cookies off cloud IPs (no Geetest captcha risk) while running weekly public meta scraping in the cloud. |
+| Scheduler | Local Task Scheduler for HoYoLAB (and the Notion copy); Cloudflare n8n for weekly meta | Everything in cloud | Keeps HoYoLAB cookies off cloud IPs (no Geetest captcha risk) while running weekly public meta scraping in the cloud. |
 
 ## 15. Open questions
 
@@ -677,9 +696,9 @@ GitHub Actions is worth trying once the local run is reliable (`cron: "10 20 * *
 | M9 | Done *(remediated, offline verified)* | Pure `planner/recommend.py` matching `meta.json` against owned roster (constellations, weapons, artifacts, missing ER/benchmark flagging, weapon rarity/level readiness, `stop_points.target_level`, `missing_required`/On-Field DPS playability gate); `Teams` database; progressive auto-pilot (2 Abyss teams → 3rd Stygian Onslaught/Theater team once Ready) setting Lv 80/90 char & Lv 90 weapon & resin-efficient talent targets in `Characters` while honoring `Manual override`; post-recommend Build Cards + `gplanner recommend` & `gplanner run` integration *(verified offline via `pytest`, `FakeNotion`, cached `meta.json`/`ambr` regression tests, and `--dry-run` CLI checks)* | System ranks your top buildable meta teams, auto-populates build priorities and stop-points, and never overwrites `Manual override` rows |
 | M10 | Done *(remediated, offline verified)* | Pure `planner/resin.py` dynamic daily resin budgeter (`current + regen before reset`, Condensed equivalents; Monday weekly bosses only when drops are lacked → two-pass priority-respecting bounded allocator with `FAIR_PASS1_CHAR_RESIN_CAP = 80` across day-locked domains, bosses, and ley lines → shared artifact domains via `data/artifact_domains.yaml` including post-Natlan domains + 0-resin overworld routes), weapon costing (`v2/compute` & `v3/batch_compute`) + `< 3★` placeholder skip notes, `MT_MONSTER` / `ambr_domain.days` classification fixes, rendered on `Daily Log` (`Today's Resin Plan` & `0-Resin Overworld Tasks`) + pure `planner/snapshot.py` structured `snapshot.json` export wired into `daily` & `run` *(verified offline via `pytest`, `FakeNotion`, and `--dry-run` CLI checks)* | Daily Log shows a complete dynamic-resin run-by-run action plan (with Condensed counts & domain banners) + 0-resin map routes matching today's server day and live shortages |
 | M11a | Done *(remediated, local verified)* | **Local Web App, Hono API & `gplanner` Ingest Sink (`web/`, `src/gplanner/web/`):** React + Vite + TypeScript (Cloudflare Vite plugin on Workers) + Hono API + D1 (`D1_MAX_PAYLOAD_BYTES = 900_000`) + R2 running locally (`wrangler`/`vite` dev); visual Genshin build cards (readiness bar, ER/EM-prioritized stats, deterministic sort), meta teams, live reset/resin countdowns & live stale-snapshot detection, interactive resin budgeter (deferred bosses, step notes, icons), materials tracker (`Event / None` & shortage sort), sync logs (including `api-meta` errors), public demo mode, `WEB_INGEST_URL` / `WEB_INGEST_TOKEN` config, `POST /api/ingest` sink from `gplanner daily`/`run` (`--no-ingest`), `gplanner push-web`, and aligned Worker meta routes (`PUT`/`POST /api/meta/upload` & `/api/meta`, raw `GET /api/meta.json`, `GET /api/meta` `"none"` fallback) | Full end-to-end build (`gplanner` + local n8n + Notion + local `web/` app) runs and passes locally with zero cloud deploy yet |
-| M11b | **Not started** | **Staged Cloudflare Deployment:** Deploy `web/` to `genshin.<yourdomain>` (D1 + R2 + Access), deploy `meta-n8n/` to `n8n.<yourdomain>` (Cloudflare Containers + Neon Postgres + Access), and run the HoYoLAB cloud-IP check to either promote `gplanner` to a Cloudflare Container Cron or keep it as a lightweight local ingest collector | Both custom subdomains live over HTTPS, weekly n8n updates R2, daily sync updates D1 + Notion cleanly, and public showcase mode works for portfolio viewing |
+| M11b | **Not started** | **Staged Cloudflare Deployment:** Deploy `web/` to `genshin.<yourdomain>` (D1 + R2 + Access), deploy `meta-n8n/` to `n8n.<yourdomain>` (Cloudflare Containers + Neon Postgres + Access), and run the HoYoLAB cloud-IP check to either promote `gplanner` to a Cloudflare Container Cron or keep it as a lightweight local ingest collector | Both custom subdomains live over HTTPS, weekly n8n updates R2, the daily run updates D1 (and the Notion copy when it's on) cleanly, and public showcase mode works for portfolio viewing |
 | M12 | Done *(local verified)* | **Web UI overhaul, daily ticks & demo host (`web/`):** routed Today / Roster / Character / Teams / Log pages (section 10), liquid-glass shell over official character art, mobile tab bar, View Transitions, live server-day + projected reset for stale snapshots, `daily_ticks` + `GET`/`PUT /api/ticks`, and a locked demo host (`demo.` hostname or `DEMO_ONLY=1` serves only the bundled demo snapshot, skips D1 reads, and answers `403` to every write) | Today is the landing page and works on phone and desktop with real art; ticks persist per server day in D1; demo host refuses writes; worker + UI tests, typecheck and build pass |
-| M13 | In progress *(stages 1–2, 4 and 5 done, 3 skipped)* | **D1 as the source of truth, Notion as an optional mirror:** settings, collections and ticks live in D1 and are edited in the web app; `gplanner run` reads settings from the Worker and plans in memory with no Notion reads; Notion, when configured, is written one way from the same plan (plan below) | Every setting is edited in the web and stored in D1, the real account's `gplanner run` makes no Notion request with Notion off and matches the last Notion-based run, Notion (when on) mirrors the plan and overwrites edits made there; pytest, ruff, web typecheck, tests and build pass |
+| M13 | Done apart from the live Notion check *(stages 1–2 and 4–6 done, 3 skipped)* | **D1 as the source of truth, Notion as an optional mirror:** settings, collections and ticks live in D1 and are edited in the web app; `gplanner run` reads settings from the Worker and plans in memory with no Notion reads; Notion, when configured, is written one way from the same plan (plan below) | Every setting is edited in the web and stored in D1, the real account's `gplanner run` makes no Notion request with Notion off and matches the last Notion-based run, Notion (when on) mirrors the plan and overwrites edits made there; pytest, ruff, web typecheck, tests and build pass |
 
 ### M13 plan: D1 as the source of truth
 
@@ -736,7 +755,7 @@ flowchart LR
    - The mirror runs only when `NOTION_TOKEN` and the data source IDs are set; `--no-notion` skips it. The existing writers take the in-memory models. Every Notion property becomes script-owned: settings are written from D1, daily to-dos are ticked from D1 ticks, and each daily page opens with a callout saying it's a mirror and changes belong in the app. A mirror failure is a warning on the run, never a failed run.
    - Section 6.2 and the CLAUDE.md ownership rule are rewritten in this stage's commit (question 14).
    - Done when: with Notion on, pages look as they do today and an edit made in Notion is overwritten by the next run; with Notion off, a run makes no Notion request.
-6. **Docs and cleanup.** Sections 1–3, 6, 8, 10, 11 and 14 rewritten for "the web app is the interface, D1 is the source of truth"; Notion settings marked optional in `.env.example` and the README; section 17's web write-back item closed.
+6. **Docs and cleanup.** *Done 9 Dec 2026.* Sections 1–3, 6, 8, 10, 11 and 14 rewritten for "the web app is the interface, D1 is the source of truth"; Notion settings marked optional in `.env.example` and the README; section 17's web write-back item closed.
 
 **Risks.**
 - *The plan drifts.* Moving the merge logic out of `notion/` could change results without anyone noticing. The stage 4 parity test is there to catch that before `run` switches over.
@@ -750,8 +769,6 @@ flowchart LR
 - Optional GOOD-format scanner import (only if unequipped bag weapons/artifacts are needed for weapon/artifact swap recommendations).
 - A ping when resin is close to full.
 - An exploration-by-region view, if the embed doesn't cover it.
-- Moving storage to SQLite if Notion gets slow.
-- Web app write-back to Notion (M12 follow-up): ticks, `Building`, `Priority`, `Manual override` and team pins edited in the app, written through the script-owned/user-owned rules in section 6.2.
 - Verify the Cloudflare Access JWT (`Cf-Access-Jwt-Assertion`) on `PUT /api/ticks` and other writes in the Worker, so a request that skips Access is refused even if `workers_dev` is ever turned back on.
 - An official-art pipeline in `gplanner` that caches HD splash art into a private R2 bucket (focal-point crops and palette per character), kept out of git, so the app doesn't hotlink CDNs.
 - A richer scrubbed demo fixture with `display_image` cutouts, so the public demo shows character art.
