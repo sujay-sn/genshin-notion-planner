@@ -94,6 +94,16 @@ Without the web app keys, `run` plans on auto-pilot and only writes `out/snapsho
 
 The meta pipeline has its own setup in [meta-n8n/README.md](meta-n8n/README.md). The planner reads the meta from `META_URL` or `META_FILE`, and falls back to the pipeline's local output in `meta-n8n/output/meta.json`.
 
+### Optional: a daily run on Windows
+
+You can keep running `gplanner run` by hand. If you'd rather have it run itself every day, register a Task Scheduler task:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\schedule_windows.ps1
+```
+
+It runs at 4:10 PM local time, after the server reset all year. `-At` picks another time and `-Unregister` removes the task. Each run appends to `logs/run.log`.
+
 ### Tests
 
 ```bash
@@ -116,6 +126,7 @@ Tests never touch the network. The few that call real APIs are marked `@pytest.m
 | [web/](web/) | The React app, the Hono Worker and the D1 migrations |
 | [meta-n8n/](meta-n8n/) | The weekly meta pipeline: n8n workflow, JSON schema and Docker Compose setup |
 | [data/](data/) | Hand-kept game data: domain days, artifact domains and material overrides |
+| [tools/schedule_windows.ps1](tools/schedule_windows.ps1) | Optional: registers a daily Task Scheduler run |
 | [tools/har_summary.py](tools/har_summary.py) | Turns a browser HAR capture into the scrubbed endpoint notes in [docs/endpoints.md](docs/endpoints.md) |
 | [docs/DESIGN.md](docs/DESIGN.md) | The full design |
 

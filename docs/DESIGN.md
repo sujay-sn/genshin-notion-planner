@@ -47,7 +47,7 @@ flowchart LR
         web <--> r2
     end
 
-    sched["Daily trigger<br/>Local Task Scheduler<br/>(or CF Container Cron in M11b)"] --> cli
+    sched["Run by hand<br/>(optional Task Scheduler,<br/>or CF Container Cron in M11b)"] --> cli
 
     subgraph repo["Repo: gplanner"]
         cli["CLI: run"] --> planner["planner<br/>inputs, recommend, needs,<br/>resin budget, daily, snapshot"]
@@ -618,7 +618,7 @@ The day's plan should get written even when parts of a run fail, with a warning 
 
 ## 13. Scheduling
 
-`run` goes once a day on Windows Task Scheduler, at 4:10 PM local time. `tools/schedule_windows.ps1` registers the task, and `-Unregister` removes it.
+By default you run `gplanner run` yourself whenever you want a fresh plan. A daily run on Windows Task Scheduler is optional: `tools/schedule_windows.ps1` registers one at 4:10 PM local time, `-At` picks another time and `-Unregister` removes it. Nothing else depends on it, so leaving it unregistered changes nothing. The rest of this section describes the task for when it is registered.
 
 Task Scheduler triggers on local time. A fixed 3:05 PM trigger would fire an hour before the reset all through daylight saving time, so the trigger is 4:10 PM, after the reset under both EST (3 PM) and EDT (4 PM). Runs are idempotent, so the extra hour in winter costs nothing. Windows PowerShell's `New-ScheduledTaskTrigger` can write the start time in UTC, which would tick "Synchronize across time zones" and fire at 21:10 UTC all year (5:10 PM in summer). The script overwrites it with the local time and no offset.
 
