@@ -170,6 +170,16 @@ def _best_char_priority_key(characters: Sequence[FarmCharacter]) -> tuple[int, i
     return (1 if best.priority is None else 0, best.priority or 0, best.name)
 
 
+def _wants_artifact_resin(char: FarmCharacter) -> bool:
+    """Done levelling and still short of artifacts that resin can get.
+
+    Levelling a piece to +20 and stat targets don't need resin, so they don't count.
+    """
+    if char.build_status != "Needs Artifacts" or not char.recommended_set.strip():
+        return False
+    return char.farm_artifacts is not False
+
+
 def _merge_characters(
     mats: Sequence[FarmMaterial],
     users_by_material: Mapping[str, tuple[FarmCharacter, ...]],
@@ -758,7 +768,7 @@ def plan_resin_budget(
         # Deduplicate characters by page_id while preserving deterministic order
         eligible_art_chars: dict[str, FarmCharacter] = {}
         for char in artifact_pool:
-            if char.build_status == "Needs Artifacts" and char.recommended_set.strip():
+            if _wants_artifact_resin(char):
                 eligible_art_chars[char.page_id] = char
 
         # Domain key -> metadata for ranking

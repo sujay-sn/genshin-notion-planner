@@ -37,6 +37,10 @@ MAX_AUTOPILOT_TALENT = 9
 MIN_PRIORITY_TALENT = 8
 ABYSS_TEAM_SLOTS = 2
 EXPANDED_TEAM_SLOTS = 3
+ARTIFACT_SLOTS: tuple[str, ...] = ("flower", "plume", "sands", "goblet", "circlet")
+# Artifacts count as done for now only on 5-star pieces at +20; this account is late game.
+ARTIFACT_TARGET_RARITY = 5
+ARTIFACT_TARGET_LEVEL = 20
 VALID_BUILD_STATUSES: tuple[str, ...] = ("Ready", "Needs Artifacts", "Building", "Queued")
 TIER_SCORES: dict[str, int] = {"S+": 5, "S": 4, "A": 3, "B": 2, "C": 1}
 ROLE_PRIORITY: dict[str, int] = {
@@ -111,10 +115,20 @@ class ArtifactCheckResult:
     summary: str
     # The meta set option the equipped artifacts satisfy ("" when none does).
     matched_set: str = ""
+    # All five pieces equipped, every one 5-star and at +20.
+    pieces_ok: bool = True
+    # Something resin can fix: a missing piece, a 4-star, the wrong set or main stat.
+    # Levelling a piece to +20 is not, and stat targets are left for later.
+    needs_farming: bool = False
 
     @property
     def is_ready(self) -> bool:
-        return self.set_ok and self.main_stats_ok and self.er_ok and self.benchmarks_ok
+        """Done for now: the right set and main stats on five 5-star pieces at +20.
+
+        ER, CRIT and other stat targets are "perfect later": they show, but don't hold
+        the character back.
+        """
+        return self.set_ok and self.main_stats_ok and self.pieces_ok
 
 
 @dataclass(frozen=True)
@@ -148,6 +162,9 @@ class CharacterEvaluation:
     manual_override: bool = False
     # The meta set option the equipped artifacts satisfy ("" when none does).
     matched_set: str = ""
+    # The artifacts need something resin can get: a missing or 4-star piece, the set, or a
+    # main stat. Levelling to +20 and stat targets don't count.
+    farm_artifacts: bool = False
 
 
 @dataclass(frozen=True)
@@ -585,6 +602,20 @@ def _evaluate_artifacts(
     set_ok = matched_option is not None
 
     by_slot = {_normalize_slot(a.slot): a for a in char.artifacts}
+    missing_pieces = [slot.title() for slot in ARTIFACT_SLOTS if slot not in by_slot]
+    four_star = [
+        slot.title()
+        for slot in ARTIFACT_SLOTS
+        if slot in by_slot and by_slot[slot].rarity < ARTIFACT_TARGET_RARITY
+    ]
+    under_levelled = [
+        slot.title()
+        for slot in ARTIFACT_SLOTS
+        if slot in by_slot
+        and by_slot[slot].rarity >= ARTIFACT_TARGET_RARITY
+        and by_slot[slot].level < ARTIFACT_TARGET_LEVEL
+    ]
+    pieces_ok = not (missing_pieces or four_star or under_levelled)
     bad_slots: list[str] = []
     for slot in ("sands", "goblet", "circlet"):
         wanted = getattr(meta_char.main_stats, slot)
@@ -640,6 +671,12 @@ def _evaluate_artifacts(
             "Set OK" if set_ok else f"Need {top_set_label}",
             "Main stats OK" if main_stats_ok else f"Fix {', '.join(bad_slots)}",
         ]
+        if missing_pieces:
+            parts.append(f"Equip {', '.join(missing_pieces)}")
+        if four_star:
+            parts.append(f"Replace 4★ {', '.join(four_star)} with 5★")
+        if under_levelled:
+            parts.append(f"Level {', '.join(under_levelled)} to +{ARTIFACT_TARGET_LEVEL}")
         if er_current is not None:
             parts.append(f"ER {round(er_current)}%/{round(er_target)}%")
         elif er_target > 100.0 + 1e-6:
@@ -656,6 +693,8 @@ def _evaluate_artifacts(
         er_target=er_target,
         summary=summary,
         matched_set=_format_set_pieces(matched_option) if matched_option is not None else "",
+        pieces_ok=pieces_ok,
+        needs_farming=not set_ok or not main_stats_ok or bool(missing_pieces or four_star),
     )
 
 
@@ -686,10 +725,11 @@ def _compute_readiness_score(
     talent_part = 0.30 * talent_progress
 
     if in_meta:
+        # Stat targets are "perfect later", so they don't count towards readiness.
         artifact_score = (
             (0.10 if artifact_check.set_ok else 0.0)
             + (0.10 if artifact_check.main_stats_ok else 0.0)
-            + (0.05 if (artifact_check.er_ok and artifact_check.benchmarks_ok) else 0.0)
+            + (0.05 if artifact_check.pieces_ok else 0.0)
         )
     else:
         artifact_score = 0.25 if len(char.artifacts) >= 5 else 0.05 * len(char.artifacts)
@@ -1515,6 +1555,7 @@ def recommend(
                 priority=priority,
                 manual_override=is_manual,
                 matched_set=art.matched_set,
+                farm_artifacts=art.needs_farming,
             )
         )
 

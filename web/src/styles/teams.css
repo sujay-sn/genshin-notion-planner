@@ -245,6 +245,11 @@ a.portrait:hover {
   margin-inline-end: 0.35em;
 }
 
+/* Stat targets that can wait: shown, but quieter than the work that's left. */
+.plan-line.is-later {
+  color: var(--text-3);
+}
+
 /* ---------- bench ---------- */
 
 .bench {

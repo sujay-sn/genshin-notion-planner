@@ -169,6 +169,11 @@ function TeamBuildPlan({ team }: { team: TeamSnapshot }) {
                 <span className="plan-kind">Artifacts</span> {work.artifacts.join(", ")}
               </p>
             ) : null}
+            {work.later.length > 0 ? (
+              <p className="plan-line is-later">
+                <span className="plan-kind">Perfect later</span> {work.later.join(", ")}
+              </p>
+            ) : null}
           </li>
         ))}
       </ol>

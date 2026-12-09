@@ -95,6 +95,8 @@ export interface CheckItem {
   unit?: string;
   /** Extra context for a passed check, e.g. which meta set option the artifacts satisfy. */
   detail?: string;
+  /** A stat target (ER, CRIT, EM...): "perfect later", so it never holds a build back. */
+  later?: boolean;
 }
 
 const RATIO_RE = /^(.*?)\s+([\d.?]+)(%?)\s*\/\s*([\d.]+)(%?)$/;
@@ -211,7 +213,7 @@ export function remainingWork(char: CharacterEntrySnapshot): CheckItem[] {
     parseBuildCheck(char.build_check || rec?.build_check),
     rec?.matched_set,
     rec?.recommended_set || char.recommended_set,
-  );
+  ).map((item) => (item.target !== undefined ? { ...item, later: true } : item));
   return [...items, ...checks];
 }
 
@@ -220,26 +222,31 @@ const GUARANTEED_LABELS = new Set(["Level", "Weapon level", ...TALENT_WORK.map((
 export interface CharacterPlan {
   /** Level, talents and weapon: "Level 80 → 90", "Skill 4 → 8", "Weapon 20 → 90". */
   guaranteed: string[];
-  /** Artifact set, main stats and stat targets still to reach. */
+  /** Artifact set, main stats and pieces still to get or level. */
   artifacts: string[];
-  /** How many items are left in all. */
+  /** Stat targets to perfect later. They don't count as left. */
+  later: string[];
+  /** How many items are left in all, not counting "perfect later". */
   left: number;
 }
 
-/** What's left on a character's build, split into guaranteed materials and artifacts. */
+/** What's left on a character's build: guaranteed materials, artifacts, and what can wait. */
 export function characterPlan(char: CharacterEntrySnapshot): CharacterPlan {
   const guaranteed: string[] = [];
   const artifacts: string[] = [];
+  const later: string[] = [];
   for (const item of remainingWork(char)) {
     if (item.ok) continue;
-    if (GUARANTEED_LABELS.has(item.label) && item.current !== undefined && item.target !== undefined) {
+    if (item.later) {
+      later.push(describeCheck(item));
+    } else if (GUARANTEED_LABELS.has(item.label) && item.current !== undefined && item.target !== undefined) {
       const name = item.label === "Weapon level" ? "Weapon" : item.label;
       guaranteed.push(`${name} ${item.current} → ${item.target}`);
     } else {
       artifacts.push(describeCheck(item));
     }
   }
-  return { guaranteed, artifacts, left: guaranteed.length + artifacts.length };
+  return { guaranteed, artifacts, later, left: guaranteed.length + artifacts.length };
 }
 
 export function formatNumber(value: number): string {
@@ -668,7 +675,7 @@ export function teamPlan(team: TeamSnapshot, index: CharacterIndex): TeamPlan {
     member,
     plan: member.character
       ? characterPlan(member.character)
-      : { guaranteed: [], artifacts: [], left: 0 },
+      : { guaranteed: [], artifacts: [], later: [], left: 0 },
     pct: member.character ? readinessPct(member.character) : null,
   }));
   return { members, left: members.reduce((sum, m) => sum + m.plan.left, 0) };

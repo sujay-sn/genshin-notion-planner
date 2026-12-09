@@ -168,6 +168,7 @@ def farm_characters(
                 build_status=ev.build_status if ev is not None else None,
                 recommended_set=ev.recommended_set if ev is not None else "",
                 build_check=ev.build_check if ev is not None else "",
+                farm_artifacts=ev.farm_artifacts if ev is not None else None,
             )
         )
     return result

@@ -126,6 +126,24 @@
   border-block-start: 1px solid var(--line);
 }
 
+/* Stat targets that can wait sit under their own label, quieter than the work left. */
+.checklist-label {
+  margin-block-start: var(--s-4);
+  padding-block-start: var(--s-4);
+  border-block-start: 1px solid var(--line);
+  color: var(--text-3);
+  font-size: var(--step--1);
+  font-weight: 650;
+}
+
+.checklist-label + .checklist {
+  margin-block-start: var(--s-2);
+}
+
+.checklist.is-later {
+  opacity: 0.75;
+}
+
 .check {
   display: grid;
   grid-template-columns: 22px minmax(0, 1fr) minmax(60px, 120px);

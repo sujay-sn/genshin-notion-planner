@@ -475,6 +475,8 @@ class FarmCharacter:
     build_status: str | None = None
     recommended_set: str = ""
     build_check: str = ""
+    # Whether resin should go to artifacts for them. None means "go by build_status".
+    farm_artifacts: bool | None = None
 
 
 @dataclass(frozen=True)

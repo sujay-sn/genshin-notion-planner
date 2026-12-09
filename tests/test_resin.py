@@ -774,6 +774,40 @@ def test_tier4_shared_artifact_domain_beats_single_and_filters_strongbox(clock: 
     assert "wanderer's troupe" in NON_DOMAIN_ARTIFACT_SETS
 
 
+def test_tier4_skips_characters_whose_artifacts_only_need_levelling(clock: Clock) -> None:
+    domains = load_artifact_domains(ROOT / "data" / "artifact_domains.yaml")
+    levelling_only = FarmCharacter(
+        "c1",
+        "Levelling",
+        building=False,
+        build_status="Needs Artifacts",
+        recommended_set="4pc Emblem of Severed Fate",
+        farm_artifacts=False,
+    )
+    plan = plan_resin_budget(
+        clock,
+        THU_20H_BEFORE_RESET,
+        notes=None,
+        materials=(),
+        characters=(levelling_only,),
+        needs=(),
+        artifact_domains=domains,
+    )
+    assert plan.steps == ()
+
+    # Older inputs without the flag still go by build status.
+    plan = plan_resin_budget(
+        clock,
+        THU_20H_BEFORE_RESET,
+        notes=None,
+        materials=(),
+        characters=(replace(levelling_only, farm_artifacts=None),),
+        needs=(),
+        artifact_domains=domains,
+    )
+    assert [s.category for s in plan.steps] == ["artifact_domain"]
+
+
 def test_tier4_unmapped_set_fallback_and_no_active_teams_fallback(clock: Clock) -> None:
     chars = (
         FarmCharacter(

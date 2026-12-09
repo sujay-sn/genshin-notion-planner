@@ -698,8 +698,9 @@ def test_artifact_stat_aliases_er_benchmarks_and_build_statuses() -> None:
     assert "ER 135%/160%" in by_id[9002].build_check
     assert "Elemental Mastery 650/800" in by_id[9002].build_check
 
-    assert by_id[9003].build_status == "Needs Artifacts"
-    assert by_id[9003].artifacts_ready is False
+    # An unknown ER is a stat target, "perfect later": it doesn't hold the build back.
+    assert by_id[9003].build_status == "Ready"
+    assert by_id[9003].artifacts_ready is True
     assert by_id[9003].build_check == "Set OK · Main stats OK · ER ?/180%"
 
     assert by_id[9004].build_status == "Building"
@@ -1159,12 +1160,13 @@ def test_d14_missing_er_and_missing_stat_benchmarks() -> None:
     assert by_id[9701].artifacts_ready is True
     assert by_id[9701].build_check == "Set OK · Main stats OK"
 
-    assert by_id[9702].build_status == "Needs Artifacts"
-    assert by_id[9702].artifacts_ready is False
+    # Missing ER or stat targets show in the check but are "perfect later".
+    assert by_id[9702].build_status == "Ready"
+    assert by_id[9702].artifacts_ready is True
     assert "ER ?/160%" in by_id[9702].build_check
 
-    assert by_id[9703].build_status == "Needs Artifacts"
-    assert by_id[9703].artifacts_ready is False
+    assert by_id[9703].build_status == "Ready"
+    assert by_id[9703].artifacts_ready is True
     assert "EM ?/800" in by_id[9703].build_check
 
 
@@ -1686,18 +1688,17 @@ def test_flat_threshold_benchmark_stat_mapping() -> None:
     plan = recommend(roster, _meta(meta_chars, (team,)))
     by_name = {c.name: c for c in plan.characters}
 
-    assert by_name["HpPass"].artifacts_ready is True
-    assert by_name["HpFail"].artifacts_ready is False
+    # Stat targets are "perfect later": shown in the check, never blocking "done for now".
+    assert all(c.artifacts_ready for c in plan.characters)
+    assert by_name["HpPass"].build_check == "Set OK · Main stats OK · ER 130%/120%"
     assert "HP 32000/35000" in by_name["HpFail"].build_check
 
-    assert by_name["AtkPass"].artifacts_ready is True
-    assert by_name["AtkFail"].artifacts_ready is False
+    assert by_name["AtkPass"].build_check == "Set OK · Main stats OK · ER 130%/120%"
     assert "ATK 3100/3500" in by_name["AtkFail"].build_check
 
-    assert by_name["DefPass"].artifacts_ready is True
+    assert by_name["DefPass"].build_check == "Set OK · Main stats OK · ER 130%/120%"
 
     # Small % threshold (< 1000) must NOT be remapped to flat Max HP
-    assert by_name["SmallPct"].artifacts_ready is False
     assert "HP% ?/50" in by_name["SmallPct"].build_check
 
 
@@ -2355,3 +2356,44 @@ def test_er_benchmark_does_not_repeat_the_er_target() -> None:
     assert check.count("ER") == 1
     assert "ER 180%/160%" in check
     assert "Energy Recharge" not in check
+
+
+def test_artifacts_are_done_for_now_on_five_star_pieces_at_twenty() -> None:
+    """4-star pieces need replacing (resin); low levels only need levelling (no resin)."""
+    good = _artifacts()
+    four_star_sands = tuple(replace(a, rarity=4) if a.slot == "Sands of Eon" else a for a in good)
+    low_level = tuple(
+        replace(a, level=16) if a.slot in ("Goblet of Eonothem", "Flower of Life") else a
+        for a in good
+    )
+    no_plume = tuple(a for a in good if a.slot != "Plume of Death")
+    names = ("Done", "FourStar", "LowLevel", "NoPlume")
+    roster = tuple(
+        _snapshot(
+            9950 + i, name, level=90, weapon_level=90, talents=Talents(1, 8, 9), artifacts=arts
+        )
+        for i, (name, arts) in enumerate(
+            zip(names, (good, four_star_sands, low_level, no_plume), strict=True)
+        )
+    )
+    meta_chars = tuple(_meta_char(name, hoyo_id=9950 + i) for i, name in enumerate(names))
+    plan = recommend(roster, _meta(meta_chars, (_team("t-pieces", names),)))
+    by_name = {c.name: c for c in plan.characters}
+
+    assert by_name["Done"].build_status == "Ready"
+    assert by_name["Done"].farm_artifacts is False
+
+    four = by_name["FourStar"]
+    assert four.build_status == "Needs Artifacts"
+    assert "Replace 4★ Sands with 5★" in four.build_check
+    assert four.farm_artifacts is True
+
+    low = by_name["LowLevel"]
+    assert low.build_status == "Needs Artifacts"
+    assert "Level Flower, Goblet to +20" in low.build_check
+    # Levelling is a to-do, not resin.
+    assert low.farm_artifacts is False
+
+    missing = by_name["NoPlume"]
+    assert "Equip Plume" in missing.build_check
+    assert missing.farm_artifacts is True
