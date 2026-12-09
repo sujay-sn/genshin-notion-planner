@@ -22,6 +22,7 @@ import {
 } from "../lib/derive.ts";
 import { getCharacterInitials } from "../lib/elements.ts";
 import { itemKeyOf } from "../lib/materialKey.ts";
+import { purposeLabels, purposesFor } from "../lib/reasons.ts";
 import { CHAR_ART_NAME, rememberViewedCharacter } from "../lib/transitions.ts";
 
 const TALENT_LABELS = ["Normal attack", "Skill", "Burst"] as const;
@@ -371,6 +372,7 @@ export function CharacterPage() {
             <ul className="mini-list needs-list">
               {needs.map((need) => {
                 const short = need.material_short_by ?? 0;
+                const forWhat = purposeLabels(need.purposes);
                 return (
                   <li key={need.item_key}>
                     <Img src={iconByKey.get(need.item_key) ?? null} alt="" />
@@ -379,6 +381,9 @@ export function CharacterPage() {
                       <span className="num"> ×{need.quantity.toLocaleString()}</span>
                       {short > 0 ? (
                         <span className="muted"> · short {short.toLocaleString()} overall</span>
+                      ) : null}
+                      {forWhat.length > 0 ? (
+                        <span className="need-for">For {forWhat.join(", ")}</span>
                       ) : null}
                     </span>
                   </li>
@@ -392,22 +397,34 @@ export function CharacterPage() {
           <section className="panel" aria-labelledby="farm-heading">
             <h2 id="farm-heading">Farming today</h2>
             <ul className="mini-list">
-              {runs.map((run) => (
-                <li key={run.key}>
-                  <Img src={run.icon} alt="" />
-                  <span>
-                    {run.source}, {run.runs} run{run.runs === 1 ? "" : "s"}
-                  </span>
-                </li>
-              ))}
-              {pickups.map((p) => (
-                <li key={itemKeyOf(p)}>
-                  <Img src={p.icon} alt="" />
-                  <span>
-                    {p.name} from {p.source}
-                  </span>
-                </li>
-              ))}
+              {runs.map((run) => {
+                const forWhat = purposesFor(run.reasons, char.name);
+                return (
+                  <li key={run.key}>
+                    <Img src={run.icon} alt="" />
+                    <span>
+                      {run.source}, {run.runs} run{run.runs === 1 ? "" : "s"}
+                      {forWhat.length > 0 ? (
+                        <span className="need-for">For {forWhat.join(", ")}</span>
+                      ) : null}
+                    </span>
+                  </li>
+                );
+              })}
+              {pickups.map((p) => {
+                const forWhat = purposesFor(p.reasons, char.name);
+                return (
+                  <li key={itemKeyOf(p)}>
+                    <Img src={p.icon} alt="" />
+                    <span>
+                      {p.name} from {p.source}
+                      {forWhat.length > 0 ? (
+                        <span className="need-for">For {forWhat.join(", ")}</span>
+                      ) : null}
+                    </span>
+                  </li>
+                );
+              })}
             </ul>
           </section>
         ) : null}

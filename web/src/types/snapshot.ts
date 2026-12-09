@@ -27,6 +27,24 @@ export interface ResinBudgetSnapshot {
   is_estimated: boolean;
 }
 
+/** One step a material pays for: the level, a talent, or the weapon. */
+export interface MaterialPurposeSnapshot {
+  kind: "level" | "normal" | "skill" | "burst" | "weapon";
+  current: number;
+  target: number;
+  quantity: number;
+}
+
+/** Why a run or pickup is planned, for one character. */
+export interface MaterialReasonSnapshot {
+  name: string;
+  hoyo_id: number | null;
+  /** The character's active team, if any. */
+  team: string | null;
+  quantity: number;
+  purposes: MaterialPurposeSnapshot[];
+}
+
 export interface ResinStepSnapshot {
   tier: number;
   category: string;
@@ -42,6 +60,8 @@ export interface ResinStepSnapshot {
   materials: string[];
   short_by_total: number | null;
   characters: string[];
+  /** Missing from snapshots made before reasons were added. */
+  reasons?: MaterialReasonSnapshot[];
   icon: string | null;
   notes: string;
 }
@@ -59,6 +79,7 @@ export interface OverworldTaskSnapshot {
   map_link: string | null;
   icon: string | null;
   characters: string[];
+  reasons?: MaterialReasonSnapshot[];
   back_at_utc: string | null;
 }
 
@@ -248,6 +269,8 @@ export interface CharacterNeedSnapshot {
   quantity: number;
   /** The account-wide shortage of this material, not this character's share. */
   material_short_by: number | null;
+  /** What the material levels up. Missing from older snapshots. */
+  purposes?: MaterialPurposeSnapshot[];
 }
 
 export interface MaterialSnapshot {

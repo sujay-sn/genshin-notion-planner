@@ -10,6 +10,7 @@ export default defineConfig({
       "test/resinBudgeter.test.ts",
       "test/components.test.tsx",
       "test/derive.test.ts",
+      "test/reasons.test.ts",
     ],
   },
 });

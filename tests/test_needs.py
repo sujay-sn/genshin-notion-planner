@@ -9,6 +9,7 @@ from typing import Any
 from gplanner.hoyolab.cost_cache import CostCache
 from gplanner.models import (
     BuildTarget,
+    CostPurpose,
     CostRequest,
     MaterialCost,
     Talents,
@@ -107,6 +108,21 @@ def test_cache_round_trip_and_new_request_misses(tmp_path: Path) -> None:
     # Only the newest answer per character is kept.
     assert cache.get(request) is None
     assert len(list((tmp_path / "calculator").iterdir())) == 1
+
+
+def test_cache_keeps_what_each_material_is_for(tmp_path: Path) -> None:
+    cache = CostCache(tmp_path)
+    request = cost_request(target()).request
+    costs = (
+        MaterialCost(
+            202,
+            "Mora",
+            3000,
+            purposes=(CostPurpose("level", 80, 90, 1000), CostPurpose("burst", 6, 8, 2000)),
+        ),
+    )
+    cache.put(request, costs)
+    assert cache.get(request) == costs
 
 
 def test_unreadable_cache_file_is_a_miss(tmp_path: Path) -> None:

@@ -18,6 +18,7 @@ from gplanner.models import (
     ArtifactStat,
     CharacterSnapshot,
     CharacterStat,
+    CostPurpose,
     DailyNotes,
     FarmCharacter,
     FarmMaterial,
@@ -145,7 +146,9 @@ def test_snapshot_standalone_daily_shape_and_null_notes(clock: Clock) -> None:
             resin_cost=20,
         ),
     )
-    needs = (FarmNeed("char-nahida", "mat-lotus", 12),)
+    needs = (
+        FarmNeed("char-nahida", "mat-lotus", 12, purposes=(CostPurpose("level", 80, 90, 12),)),
+    )
     teams = (
         FarmTeam(
             page_id="team-1",
@@ -220,8 +223,19 @@ def test_snapshot_standalone_daily_shape_and_null_notes(clock: Clock) -> None:
                     "name": "Kalpalata Lotus",
                     "quantity": 12,
                     "material_short_by": 12,
+                    "purposes": [{"kind": "level", "current": 80, "target": 90, "quantity": 12}],
                 }
             ],
+        }
+    ]
+    # The pickup says who it's for, their active team and what it levels up.
+    assert decoded["resin_plan"]["overworld_tasks"][0]["reasons"] == [
+        {
+            "name": "Nahida",
+            "hoyo_id": 10000073,
+            "team": "Hyperbloom",
+            "quantity": 12,
+            "purposes": [{"kind": "level", "current": 80, "target": 90, "quantity": 12}],
         }
     ]
     assert len(decoded["teams"]) == 1
@@ -287,6 +301,7 @@ def test_snapshot_sums_repeat_needs_and_skips_unknown_materials(clock: Clock) ->
             "name": "Xeno Crystal",
             "quantity": 7,
             "material_short_by": 3,
+            "purposes": [],
         },
         {
             "item_key": "name:yellow lily",
@@ -294,10 +309,79 @@ def test_snapshot_sums_repeat_needs_and_skips_unknown_materials(clock: Clock) ->
             "name": "Yellow Lily",
             "quantity": 4,
             "material_short_by": 0,
+            "purposes": [],
         },
     ]
     assert by_name["Beta"]["needs"] == []
     assert snap["respawn_hours"] is None
+
+
+def test_snapshot_domain_run_says_which_talents_it_levels(clock: Clock) -> None:
+    chars = (
+        FarmCharacter("char-a", "Alpha", hoyo_id=1),
+        FarmCharacter("char-b", "Beta", hoyo_id=2),
+    )
+    books = ("Teachings of Ingenuity", "Guide to Ingenuity")
+    mats = tuple(
+        FarmMaterial(
+            f"mat-{i}",
+            name,
+            "Talent book",
+            source="Steeple of Ignorance",
+            region="Sumeru",
+            farm_days=EVERY_DAY,
+            short_by=9,
+            item_id=104332 + i,
+            resin_cost=20,
+        )
+        for i, name in enumerate(books)
+    )
+    needs = (
+        FarmNeed("char-a", "mat-0", 9, purposes=(CostPurpose("skill", 1, 6, 9),)),
+        FarmNeed(
+            "char-a",
+            "mat-1",
+            30,
+            purposes=(CostPurpose("skill", 1, 6, 12), CostPurpose("burst", 4, 8, 18)),
+        ),
+        FarmNeed("char-b", "mat-1", 6, purposes=(CostPurpose("normal", 1, 6, 6),)),
+    )
+    teams = (
+        FarmTeam("team-1", "Alpha Burn", "alpha-burn", True, member_pages=("char-a",)),
+        FarmTeam("team-2", "Benched", "benched", False, member_pages=("char-b",)),
+    )
+    page = build_daily(
+        clock, NOW, notes=None, materials=mats, characters=chars, needs=needs, teams=teams
+    )
+    snap = build_snapshot(
+        clock,
+        NOW,
+        local_tz="America/New_York",
+        notes=None,
+        page=page,
+        resin_plan=page.resin_plan,
+        characters=chars,
+        materials=mats,
+        teams=teams,
+        needs=needs,
+    )
+    (step,) = [s for s in snap["resin_plan"]["steps"] if s["category"] == "talent_book"]
+    by_name = {r["name"]: r for r in step["reasons"]}
+    assert by_name["Alpha"] == {
+        "name": "Alpha",
+        "hoyo_id": 1,
+        "team": "Alpha Burn",
+        "quantity": 39,
+        "purposes": [
+            {"kind": "skill", "current": 1, "target": 6, "quantity": 21},
+            {"kind": "burst", "current": 4, "target": 8, "quantity": 18},
+        ],
+    }
+    # Only active teams are named.
+    assert by_name["Beta"]["team"] is None
+    assert by_name["Beta"]["purposes"] == [
+        {"kind": "normal", "current": 1, "target": 6, "quantity": 6}
+    ]
 
 
 def test_snapshot_full_run_merges_roster_recommendations_meta_and_excludes_secrets(

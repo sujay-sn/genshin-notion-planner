@@ -9,6 +9,8 @@ import type {
   CharacterStatSnapshot,
   DailyNotesSnapshot,
   FilteredWeaponSnapshot,
+  MaterialPurposeSnapshot,
+  MaterialReasonSnapshot,
   MaterialSnapshot,
   MetaCharacterV1,
   MetaDataV1,
@@ -376,6 +378,51 @@ function validateResinBudget(raw: unknown): ResinBudgetSnapshot {
   };
 }
 
+const PURPOSE_KINDS: readonly MaterialPurposeSnapshot["kind"][] = [
+  "level",
+  "normal",
+  "skill",
+  "burst",
+  "weapon",
+];
+
+function validatePurposes(raw: unknown, path: string): MaterialPurposeSnapshot[] {
+  if (raw === undefined || raw === null) {
+    return [];
+  }
+  return asArray(raw, path).map((entry, idx) => {
+    const pPath = `${path}[${idx}]`;
+    const obj = asRecord(entry, pPath);
+    const kind = asString(obj.kind, `${pPath}.kind`);
+    if (!(PURPOSE_KINDS as readonly string[]).includes(kind)) {
+      fail400(`${pPath}.kind: must be one of ${PURPOSE_KINDS.join(", ")}`);
+    }
+    return {
+      kind: kind as MaterialPurposeSnapshot["kind"],
+      current: asInteger(obj.current, `${pPath}.current`, 0),
+      target: asInteger(obj.target, `${pPath}.target`, 0),
+      quantity: asInteger(obj.quantity, `${pPath}.quantity`, 0),
+    };
+  });
+}
+
+function validateReasons(raw: unknown, path: string): MaterialReasonSnapshot[] {
+  if (raw === undefined || raw === null) {
+    return [];
+  }
+  return asArray(raw, path).map((entry, idx) => {
+    const rPath = `${path}[${idx}]`;
+    const obj = asRecord(entry, rPath);
+    return {
+      name: asString(obj.name, `${rPath}.name`),
+      hoyo_id: asNullableInteger(obj.hoyo_id, `${rPath}.hoyo_id`),
+      team: asNullableString(obj.team, `${rPath}.team`),
+      quantity: asInteger(obj.quantity ?? 0, `${rPath}.quantity`, 0),
+      purposes: validatePurposes(obj.purposes, `${rPath}.purposes`),
+    };
+  });
+}
+
 function validateResinStep(raw: unknown, idx: number): ResinStepSnapshot {
   const path = `resin_plan.steps[${idx}]`;
   const obj = asRecord(raw, path);
@@ -400,6 +447,7 @@ function validateResinStep(raw: unknown, idx: number): ResinStepSnapshot {
       `${path}.short_by_total`,
     ),
     characters: asStringArray(obj.characters, `${path}.characters`),
+    reasons: validateReasons(obj.reasons, `${path}.reasons`),
     icon: asNullableString(obj.icon, `${path}.icon`),
     notes: asString(obj.notes ?? "", `${path}.notes`, true),
   };
@@ -425,6 +473,7 @@ function validateOverworldTask(
     map_link: asNullableString(obj.map_link, `${path}.map_link`),
     icon: asNullableString(obj.icon, `${path}.icon`),
     characters: asStringArray(obj.characters, `${path}.characters`),
+    reasons: validateReasons(obj.reasons, `${path}.reasons`),
     back_at_utc: asNullableString(obj.back_at_utc, `${path}.back_at_utc`),
   };
 }
@@ -812,6 +861,7 @@ function validateNeeds(raw: unknown, path: string): CharacterNeedSnapshot[] {
       name,
       quantity: asInteger(obj.quantity, `${needPath}.quantity`, 0),
       material_short_by: asNullableInteger(obj.material_short_by, `${needPath}.material_short_by`),
+      purposes: validatePurposes(obj.purposes, `${needPath}.purposes`),
     };
   });
 }

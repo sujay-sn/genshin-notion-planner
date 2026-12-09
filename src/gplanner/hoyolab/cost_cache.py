@@ -15,10 +15,11 @@ import json
 from pathlib import Path
 
 from gplanner.config import project_root
-from gplanner.models import CostRequest, MaterialCost
+from gplanner.models import CostPurpose, CostRequest, MaterialCost
 
 # Bump when the cached format or the meaning of a request changes.
-_FORMAT = 1
+# 2: each material keeps what it's for (level, each talent, weapon).
+_FORMAT = 2
 
 
 def default_cache_dir() -> Path:
@@ -43,7 +44,17 @@ class CostCache:
         try:
             raw = json.loads(self._path(request).read_text(encoding="utf-8"))
             return tuple(
-                MaterialCost(int(m["item_id"]), str(m["name"]), int(m["quantity"]))
+                MaterialCost(
+                    int(m["item_id"]),
+                    str(m["name"]),
+                    int(m["quantity"]),
+                    purposes=tuple(
+                        CostPurpose(
+                            str(p["kind"]), int(p["current"]), int(p["target"]), int(p["quantity"])
+                        )
+                        for p in m.get("purposes") or ()
+                    ),
+                )
                 for m in raw["materials"]
             )
         except (OSError, ValueError, KeyError, TypeError):

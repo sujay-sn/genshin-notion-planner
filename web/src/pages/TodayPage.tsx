@@ -1,6 +1,10 @@
 import { useMemo } from "react";
 import { Link } from "react-router";
-import type { ResinStepSnapshot, SnapshotV1 } from "../types/snapshot.ts";
+import type {
+  MaterialReasonSnapshot,
+  ResinStepSnapshot,
+  SnapshotV1,
+} from "../types/snapshot.ts";
 import { usePlanner, useNow } from "../app/PlannerData.tsx";
 import { useScene } from "../app/Shell.tsx";
 import { AvatarStack, elementVar, Img } from "../components/Art.tsx";
@@ -27,6 +31,7 @@ import {
   tracksRespawn,
 } from "../lib/derive.ts";
 import { itemKeyOf } from "../lib/materialKey.ts";
+import { reasonText, visibleReasons } from "../lib/reasons.ts";
 import { findCollection } from "../lib/settings.ts";
 import { charArtStyle, claimCharArt } from "../lib/transitions.ts";
 import { buildOverworldTasks, type BudgeterOverworldTask } from "../lib/resinBudgeter.ts";
@@ -208,6 +213,22 @@ function TodayHero({
 
 /* ---------- tasks ---------- */
 
+/** Who a run or pickup is for, what it levels up, and their team. */
+function Reasons({ reasons }: { reasons: MaterialReasonSnapshot[] | undefined }) {
+  const shown = visibleReasons(reasons);
+  if (shown.length === 0) return null;
+  return (
+    <ul className="task-reasons">
+      {shown.map((reason) => (
+        <li key={`${reason.hoyo_id ?? ""}:${reason.name}`}>
+          {reasonText(reason)}
+          {reason.team ? <span className="task-reason-team"> · {reason.team}</span> : null}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function TickButton({ done, label, onToggle }: { done: boolean; label: string; onToggle: () => void }) {
   return (
     <button
@@ -258,6 +279,7 @@ function RunCard({
           {runsText} for <strong>{step.materials.join(", ") || "materials"}</strong>
           {step.short_by_total !== null ? <>, {step.short_by_total} still needed</> : null}
         </p>
+        <Reasons reasons={step.reasons} />
         <div className="run-foot">
           <span className="run-cost">
             <span className="num">{step.total_resin}</span> resin
@@ -316,6 +338,7 @@ function PickupRow({
             {respawn ? `. Respawns ${formatInTimeZone(respawn, tz)}` : ""}
           </span>
         </p>
+        <Reasons reasons={task.reasons} />
       </div>
       <AvatarStack names={task.characters} resolve={index.byName} max={3} />
       {task.safeMapLink ? (

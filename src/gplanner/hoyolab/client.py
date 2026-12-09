@@ -51,6 +51,7 @@ from gplanner.models import (
     BatchMaterialSource,
     CharacterSnapshot,
     CharacterStat,
+    CostPurpose,
     CostRequest,
     DailyNotes,
     MaterialCost,
@@ -305,12 +306,14 @@ class HoyolabClient:
             calculator.set_weapon(
                 request.weapon_id, request.weapon_level_current, request.weapon_level_target
             )
+        slot_by_group: dict[int, str] = {}
         if request.talents:
             slots = _talent_slots(await self._calculator_details(request.hoyo_id))
+            slot_by_group = {talent.group_id: slot for slot, talent in slots.items()}
             for step in request.talents:
                 calculator.add_talent(slots[step.slot].group_id, step.current, step.target)
         result = await self._call("Calculator", calculator.calculate)
-        return total_costs(result)
+        return total_costs(result, request, slot_by_group)
 
     async def fetch_batch_costs(self, requests: Sequence[CostRequest]) -> BatchCostResult:
         """Costs, live inventory shortages, and material sources via v3/batch_compute.
@@ -323,6 +326,7 @@ class HoyolabClient:
             return BatchCostResult({}, (), {}, {}, False)
 
         items: list[dict[str, Any]] = []
+        talent_groups: dict[int, dict[int, str]] = {}
         for req in active:
             item: dict[str, Any] = {
                 "avatar_id": req.hoyo_id,
@@ -335,6 +339,7 @@ class HoyolabClient:
                     item["element_attr_id"] = element_id
             if req.talents:
                 slots = _talent_slots(await self._calculator_details(req.hoyo_id))
+                talent_groups[req.hoyo_id] = {t.group_id: slot for slot, t in slots.items()}
                 item["skill_list"] = [
                     {
                         "id": slots[step.slot].group_id,
@@ -360,7 +365,7 @@ class HoyolabClient:
                 data={"items": items, "uid": str(self.uid), "region": region},
             ),
         )
-        return parse_batch_result(raw, active)
+        return parse_batch_result(raw, active, talent_groups)
 
     async def fetch_notes(self) -> DailyNotes:
         """Resin, commissions, expeditions, teapot and weekly boss discounts.
@@ -418,24 +423,112 @@ def _talent_slots(
     return dict(zip(TALENT_SLOTS, picked, strict=True))
 
 
-def total_costs(result: genshin.models.CalculatorResult) -> tuple[MaterialCost, ...]:
-    """Level, talent, and weapon materials summed by item, in the calculator's order."""
-    consumables = [
-        *result.character,
-        *result.weapon,
-        *(m for t in result.talents for m in t.materials),
-    ]
-    totals: dict[int, MaterialCost] = {}
-    for item in consumables:
-        previous = totals.get(item.id)
-        quantity = item.amount + (previous.quantity if previous else 0)
-        totals[item.id] = MaterialCost(
-            item_id=item.id,
-            name=item.name,
+# (kind, current, target) for one part of a calculator answer, or None when it's unknown.
+_PurposeKey = tuple[str, int, int] | None
+# (item_id, name, icon, amount) for one material line.
+_CostLine = tuple[int, str, str | None, int]
+
+
+def _sum_costs(
+    parts: Sequence[tuple[_PurposeKey, Sequence[_CostLine]]],
+) -> tuple[MaterialCost, ...]:
+    """Materials summed by item in first-seen order, keeping what each part paid for."""
+    names: dict[int, str] = {}
+    icons: dict[int, str | None] = {}
+    quantities: dict[int, int] = {}
+    purposes: dict[int, dict[tuple[str, int, int], int]] = {}
+    for purpose, lines in parts:
+        for item_id, name, icon, amount in lines:
+            if amount <= 0:
+                continue
+            if item_id not in quantities:
+                names[item_id] = name
+                icons[item_id] = None
+                quantities[item_id] = 0
+                purposes[item_id] = {}
+            quantities[item_id] += amount
+            icons[item_id] = icons[item_id] or icon or None
+            if purpose is not None:
+                purposes[item_id][purpose] = purposes[item_id].get(purpose, 0) + amount
+    return tuple(
+        MaterialCost(
+            item_id=item_id,
+            name=names[item_id],
             quantity=quantity,
-            icon=item.icon or (previous.icon if previous else None) or None,
+            icon=icons[item_id],
+            purposes=tuple(
+                CostPurpose(kind=kind, current=current, target=target, quantity=qty)
+                for (kind, current, target), qty in purposes[item_id].items()
+            ),
         )
-    return tuple(cost for cost in totals.values() if cost.quantity > 0)
+        for item_id, quantity in quantities.items()
+    )
+
+
+def _level_purpose(request: CostRequest | None) -> _PurposeKey:
+    if request is None or request.level_target <= request.level_current:
+        return None
+    return ("level", request.level_current, request.level_target)
+
+
+def _weapon_purpose(request: CostRequest | None) -> _PurposeKey:
+    if (
+        request is None
+        or not request.has_weapon
+        or request.weapon_level_current is None
+        or request.weapon_level_target is None
+    ):
+        return None
+    return ("weapon", request.weapon_level_current, request.weapon_level_target)
+
+
+def _talent_purpose(
+    group_id: int | None,
+    current: int,
+    target: int,
+    index: int,
+    request: CostRequest | None,
+    slot_by_group: Mapping[int, str],
+) -> _PurposeKey:
+    """The talent a skills_consume entry is for: by group ID, else by position in the request."""
+    slot = slot_by_group.get(group_id) if group_id is not None else None
+    if slot is None and request is not None and index < len(request.talents):
+        slot = request.talents[index].slot
+    if slot is None:
+        return None
+    return (slot, current, target)
+
+
+def total_costs(
+    result: genshin.models.CalculatorResult,
+    request: CostRequest | None = None,
+    slot_by_group: Mapping[int, str] | None = None,
+) -> tuple[MaterialCost, ...]:
+    """Level, talent, and weapon materials summed by item, in the calculator's order.
+
+    With the request (and the talent group IDs it used), each material also keeps
+    what it's for: the level, each talent and the weapon.
+    """
+    groups = slot_by_group or {}
+
+    def lines(items: Sequence[genshin.models.CalculatorConsumable]) -> list[_CostLine]:
+        return [(item.id, item.name, item.icon or None, item.amount) for item in items]
+
+    parts: list[tuple[_PurposeKey, Sequence[_CostLine]]] = [
+        (_level_purpose(request), lines(result.character)),
+        (_weapon_purpose(request), lines(result.weapon)),
+    ]
+    for index, talent in enumerate(result.talents):
+        purpose = _talent_purpose(
+            talent.info.talent_id,
+            talent.info.current,
+            talent.info.target,
+            index,
+            request,
+            groups,
+        )
+        parts.append((purpose, lines(talent.materials)))
+    return _sum_costs(parts)
 
 
 _DROP_DAY_NAMES: dict[int, str] = {
@@ -464,24 +557,47 @@ def parse_drop_days(raw_days: Sequence[Any]) -> tuple[str, ...]:
     return tuple(name for name in _ORDERED_DAYS if name in picked)
 
 
-def _sum_raw_consumables(entries: Sequence[Mapping[str, Any]]) -> tuple[MaterialCost, ...]:
-    totals: dict[int, MaterialCost] = {}
-    for entry in entries:
-        item_id = int(entry["id"])
-        amount = int(entry.get("num") or 0)
-        if amount <= 0:
-            continue
-        previous = totals.get(item_id)
-        quantity = amount + (previous.quantity if previous else 0)
-        icon = entry.get("icon") or (previous.icon if previous else None) or None
-        totals[item_id] = MaterialCost(
-            item_id=item_id, name=str(entry["name"]), quantity=quantity, icon=icon
+def _raw_lines(entries: Sequence[Mapping[str, Any]] | None) -> list[_CostLine]:
+    return [
+        (int(e["id"]), str(e["name"]), e.get("icon") or None, int(e.get("num") or 0))
+        for e in entries or ()
+    ]
+
+
+def _batch_item_costs(
+    item: Mapping[str, Any], request: CostRequest, slot_by_group: Mapping[int, str]
+) -> tuple[MaterialCost, ...]:
+    parts: list[tuple[_PurposeKey, Sequence[_CostLine]]] = [
+        (_level_purpose(request), _raw_lines(item.get("avatar_consume"))),
+        (_weapon_purpose(request), _raw_lines(item.get("weapon_consume"))),
+    ]
+    for index, skill in enumerate(item.get("skills_consume") or ()):
+        info = skill.get("skill_info") or {}
+        group_id = info.get("id")
+        purpose = _talent_purpose(
+            int(group_id) if group_id is not None else None,
+            int(info.get("level_current") or 0),
+            int(info.get("level_target") or 0),
+            index,
+            request,
+            slot_by_group,
         )
-    return tuple(totals.values())
+        parts.append((purpose, _raw_lines(skill.get("consume_list"))))
+    return _sum_costs(parts)
 
 
-def parse_batch_result(raw: Mapping[str, Any], requests: Sequence[CostRequest]) -> BatchCostResult:
-    """Parse HoYoLAB ``v3/batch_compute`` JSON into project models."""
+def parse_batch_result(
+    raw: Mapping[str, Any],
+    requests: Sequence[CostRequest],
+    talent_groups: Mapping[int, Mapping[int, str]] | None = None,
+) -> BatchCostResult:
+    """Parse HoYoLAB ``v3/batch_compute`` JSON into project models.
+
+    ``talent_groups`` maps each character's talent group IDs to normal, skill or
+    burst, so each material keeps which talent it's for. Without it, talents are
+    matched by their order in the request.
+    """
+    groups = talent_groups or {}
     has_user_info = bool(raw.get("has_user_info"))
     available: dict[int, int] = {}
     for entry in raw.get("available_material") or ():
@@ -513,16 +629,7 @@ def parse_batch_result(raw: Mapping[str, Any], requests: Sequence[CostRequest]) 
 
     per_character: dict[int, tuple[MaterialCost, ...]] = {}
     for req, item in zip(requests, raw_items, strict=True):
-        consumables = [
-            *(item.get("avatar_consume") or ()),
-            *(item.get("weapon_consume") or ()),
-            *(
-                m
-                for skill in (item.get("skills_consume") or ())
-                for m in (skill.get("consume_list") or ())
-            ),
-        ]
-        per_character[req.hoyo_id] = _sum_raw_consumables(consumables)
+        per_character[req.hoyo_id] = _batch_item_costs(item, req, groups.get(req.hoyo_id, {}))
 
     sources: dict[int, BatchMaterialSource] = {}
     omc = raw.get("overall_material_consume") or {}

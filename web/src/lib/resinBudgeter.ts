@@ -1,4 +1,5 @@
 import type {
+  MaterialReasonSnapshot,
   MaterialSnapshot,
   OverworldTaskSnapshot,
   ResinPlanSnapshot,
@@ -52,6 +53,8 @@ export interface BudgeterOverworldTask {
   safeMapLink: string | null;
   safeIcon: string | null;
   characters: string[];
+  /** Who it's for and what it levels up. Empty when the snapshot has none. */
+  reasons: MaterialReasonSnapshot[];
   backAtUtc: string | null;
 }
 
@@ -266,6 +269,7 @@ export function buildOverworldTasks(
       safeMapLink: sanitizeHttpUrl(task.map_link),
       safeIcon: sanitizeHttpUrl(task.icon),
       characters: [...task.characters],
+      reasons: [...(task.reasons ?? [])],
       backAtUtc: task.back_at_utc,
     }));
   }
@@ -288,6 +292,7 @@ export function buildOverworldTasks(
       safeMapLink: sanitizeHttpUrl(mat.map_link),
       safeIcon: sanitizeHttpUrl(mat.icon),
       characters: [],
+      reasons: [],
       backAtUtc: mat.back_at,
     }));
 }
