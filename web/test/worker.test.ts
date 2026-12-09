@@ -475,8 +475,16 @@ describe("Worker API, D1 & R2 integration", () => {
 
     const { snapshot } = (await (await SELF.fetch("http://localhost/api/dashboard")).json()) as DashboardResponse;
     expect(snapshot.respawn_hours).toBe(48);
+    // A need without purposes (an older snapshot) gets an empty list.
     expect(snapshot.characters[0].needs).toEqual([
-      { item_key: "item:104331", item_id: 104331, name: "Philosophies of Justice", quantity: 6, material_short_by: 12 },
+      {
+        item_key: "item:104331",
+        item_id: 104331,
+        name: "Philosophies of Justice",
+        quantity: 6,
+        material_short_by: 12,
+        purposes: [],
+      },
     ]);
     expect(snapshot.characters[1].needs).toEqual([]);
     expect(snapshot.materials.every((m) => m.page_id === null)).toBe(true);
@@ -485,6 +493,65 @@ describe("Worker API, D1 & R2 integration", () => {
       expect(mat.item_key).toBe(mat.item_id ? `item:${mat.item_id}` : `name:${mat.name.toLowerCase()}`);
     }
     expect(snapshot.resin_plan.overworld_tasks.every((t) => t.item_key?.startsWith("item:"))).toBe(true);
+  });
+
+  it("keeps why each material is farmed on needs, runs and pickups", async () => {
+    const [firstChar, ...restChars] = DEMO_SNAPSHOT.characters;
+    const [firstStep, ...restSteps] = DEMO_SNAPSHOT.resin_plan.steps;
+    const [firstTask, ...restTasks] = DEMO_SNAPSHOT.resin_plan.overworld_tasks;
+    const skill = { kind: "skill", current: 4, target: 8, quantity: 6 } as const;
+    const reason = { name: "Sucrose", hoyo_id: 10000043, team: "Taser", quantity: 6, purposes: [skill] };
+    const payload = makeSnapshot({
+      characters: [
+        {
+          ...firstChar,
+          needs: [
+            {
+              item_key: "item:104331",
+              item_id: 104331,
+              name: "Philosophies of Justice",
+              quantity: 6,
+              material_short_by: 12,
+              purposes: [skill],
+            },
+          ],
+        },
+        ...restChars,
+      ],
+      resin_plan: {
+        ...DEMO_SNAPSHOT.resin_plan,
+        steps: [{ ...firstStep, reasons: [reason] }, ...restSteps],
+        overworld_tasks: [{ ...firstTask, reasons: [{ ...reason, team: null }] }, ...restTasks],
+      },
+    });
+    const res = await SELF.fetch("http://localhost/api/ingest", {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify(payload),
+    });
+    expect(res.status).toBe(201);
+
+    const { snapshot } = (await (await SELF.fetch("http://localhost/api/dashboard")).json()) as DashboardResponse;
+    expect(snapshot.characters[0].needs?.[0].purposes).toEqual([skill]);
+    expect(snapshot.resin_plan.steps[0].reasons).toEqual([reason]);
+    expect(snapshot.resin_plan.steps[1]?.reasons ?? []).toEqual([]);
+    expect(snapshot.resin_plan.overworld_tasks[0].reasons).toEqual([{ ...reason, team: null }]);
+
+    const bad = makeSnapshot({
+      resin_plan: {
+        ...DEMO_SNAPSHOT.resin_plan,
+        steps: [
+          { ...firstStep, reasons: [{ ...reason, purposes: [{ ...skill, kind: "elevator" }] }] },
+          ...restSteps,
+        ],
+      },
+    } as unknown as Partial<SnapshotV1>);
+    const rejected = await SELF.fetch("http://localhost/api/ingest", {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify(bad),
+    });
+    expect(rejected.status).toBe(400);
   });
 
   it("rejects a snapshot whose needs are malformed", async () => {

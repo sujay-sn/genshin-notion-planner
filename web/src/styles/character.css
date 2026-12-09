@@ -510,6 +510,13 @@
   object-fit: contain;
 }
 
+/* What a material or run levels up, on its own line under the name. */
+.need-for {
+  display: block;
+  color: var(--text-2);
+  font-size: var(--step--1);
+}
+
 .mini-teams {
   display: grid;
   gap: var(--s-2);
