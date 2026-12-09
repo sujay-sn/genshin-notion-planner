@@ -396,6 +396,30 @@ describe("Worker API, D1 & R2 integration", () => {
     expect(dashDemoBody.sync_logs.length).toBe(1);
   });
 
+  it("keeps recommendation.matched_set through ingest and defaults it for older snapshots", async () => {
+    const [first, ...rest] = DEMO_SNAPSHOT.characters;
+    const payload = makeSnapshot({
+      characters: [
+        {
+          ...first,
+          recommendation: { ...first.recommendation!, matched_set: "4pc Gladiator's Finale" },
+        },
+        ...rest,
+      ],
+    });
+    const res = await SELF.fetch("http://localhost/api/ingest", {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify(payload),
+    });
+    expect(res.status).toBe(201);
+
+    const dash = (await (await SELF.fetch("http://localhost/api/dashboard")).json()) as DashboardResponse;
+    const [stored, older] = dash.snapshot.characters;
+    expect(stored.recommendation?.matched_set).toBe("4pc Gladiator's Finale");
+    expect(older.recommendation?.matched_set).toBe("");
+  });
+
   it("GET /api/snapshot/latest uses D1-first lookup and falls back to D1 payload_json when R2 key is absent", async () => {
     const payload = makeSnapshot({ title: "D1 Fallback Test" });
     const ingestRes = await SELF.fetch("http://localhost/api/ingest", {

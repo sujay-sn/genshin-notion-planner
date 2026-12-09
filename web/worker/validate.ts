@@ -718,6 +718,7 @@ function validateRecommendation(
       `${path}.recommended_set`,
       true,
     ),
+    matched_set: asString(obj.matched_set ?? "", `${path}.matched_set`, true),
     weapon_target: asString(
       obj.weapon_target ?? "",
       `${path}.weapon_target`,

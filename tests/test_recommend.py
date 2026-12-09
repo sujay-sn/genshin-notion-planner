@@ -1378,6 +1378,37 @@ def test_composite_scoring_prefers_strong_invested_team_over_weak_exact_team() -
     assert neuv.build_status == "Ready"
 
 
+def test_matched_set_names_the_meta_option_the_artifacts_satisfy() -> None:
+    # Wearing a listed alternative passes the set check; the evaluation says which option
+    # matched so the dashboard can show it next to the best-in-slot set.
+    sets = (
+        ArtifactSetOption(pieces=(ArtifactSetPiece("Noblesse Oblige", 4),)),
+        ArtifactSetOption(pieces=(ArtifactSetPiece("Gladiator's Finale", 4),)),
+    )
+    roster = (
+        _snapshot(9101, "AltSet", artifacts=_artifacts("Gladiator's Finale")),
+        _snapshot(9102, "BisSet", artifacts=_artifacts("Noblesse Oblige")),
+        _snapshot(9103, "OffSet", artifacts=_artifacts("Wanderer's Troupe")),
+        _snapshot(9104, "NoSet", artifacts=()),
+    )
+    meta = _meta(
+        characters=tuple(
+            _meta_char(char.name, hoyo_id=char.hoyo_id, recommended_sets=sets) for char in roster
+        ),
+        teams=(_team("t1", ("AltSet", "BisSet", "OffSet", "NoSet")),),
+    )
+
+    by_id = {c.hoyo_id: c for c in recommend(roster, meta).characters}
+
+    assert by_id[9101].build_check.startswith("Set OK")
+    assert by_id[9101].matched_set == "4pc Gladiator's Finale"
+    assert by_id[9101].recommended_set == "4pc Noblesse Oblige"
+    assert by_id[9102].matched_set == "4pc Noblesse Oblige"
+    assert by_id[9103].build_check.startswith("Need 4pc Noblesse Oblige")
+    assert by_id[9103].matched_set == ""
+    assert by_id[9104].matched_set == ""
+
+
 def test_joint_pair_selection_reassigns_substitutes_and_protects_primary_dps() -> None:
     # Arlecchino Vaporize claims Yelan; Skirk Permafrost should dynamically fall back
     # to Mona instead of colliding on Yelan or falling back to a lower team.

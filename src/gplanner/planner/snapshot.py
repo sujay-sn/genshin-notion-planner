@@ -295,6 +295,7 @@ def _serialize_recommendation(ev: CharacterEvaluation | None) -> dict[str, Any] 
         "build_status": ev.build_status,
         "build_check": ev.build_check,
         "recommended_set": ev.recommended_set,
+        "matched_set": ev.matched_set,
         "weapon_target": ev.weapon_target,
         "valid_weapons": [
             {
