@@ -37,6 +37,7 @@ from gplanner.models import (
     MaterialCost,
     RosterResult,
 )
+from gplanner.notion import mirror as notion_mirror
 from gplanner.notion.client import NotionError, make_client
 from gplanner.notion.schema import check_workspace, init_workspace
 from gplanner.planner import classify
@@ -63,6 +64,7 @@ from gplanner.web import (
     SettingsResult,
     WebIngestError,
     fetch_settings,
+    fetch_ticks,
     load_snapshot_file,
     push_snapshot,
     resolve_ingest_url,
@@ -723,13 +725,15 @@ async def _run(
     dry_run: bool,
     snapshot_path: Path | None = None,
     no_ingest: bool = False,
+    no_notion: bool = False,
 ) -> RunResult:
     """Plan the day in memory and publish it (DESIGN.md sections 8 and 11).
 
     Roster from HoYoLAB, then your app settings, auto-pilot, material costs and the
-    resin plan. Nothing is read from Notion. A failed step is reported and the run
-    goes on, so a plan still comes out with a warning saying what's missing.
-    Expired cookies skip everything that needs HoYoLAB.
+    resin plan. Nothing is read from Notion for planning. A failed step is reported
+    and the run goes on, so a plan still comes out with a warning saying what's
+    missing. Expired cookies skip everything that needs HoYoLAB. When Notion is set
+    up, the plan is then copied there; a Notion failure is only a warning.
     """
     # Bad data files stop the run before any request.
     data_dir = classify.default_data_dir()
@@ -860,13 +864,14 @@ async def _run(
     targets, target_warnings = build_targets(characters, rec_plan, app.data)
     warn(target_warnings, on_plan=True)
     costs: dict[str, tuple[MaterialCost, ...]] = {}
+    failed_costs: set[str] = set()
     materials: dict[int, Material] = {}
     if result.cookies_expired:
         print("Skipped: the cookies were rejected.")
     else:
         needs_run = NeedsRun()
         try:
-            costs, _failed, batch_sources, owned_by_item = await _resolve_costs(
+            costs, failed_costs, batch_sources, owned_by_item = await _resolve_costs(
                 settings, targets, needs_run
             )
         except HoyolabAuthError as exc:
@@ -957,6 +962,45 @@ async def _run(
 
     print(format_plan(result, dry_run=dry_run))
     warn(result.warnings)
+
+    # Notion copy. It runs last, so a Notion problem can't touch the plan or the snapshot.
+    enabled, why_not = notion_mirror.configured(settings)
+    if no_notion or not (enabled or why_not):
+        return result
+    _section("notion")
+    if not enabled:
+        print(why_not)
+        warn([why_not or ""])
+        return result
+    done_ticks, tick_warnings = await fetch_ticks(settings, page.server_day.isoformat())
+    warn(tick_warnings)
+    try:
+        copy = await notion_mirror.mirror(
+            settings,
+            notion_mirror.MirrorInputs(
+                roster=characters,
+                plan=rec_plan,
+                targets=targets,
+                app=app.data,
+                materials=materials,
+                costs=costs,
+                failed=failed_costs,
+                page=page,
+                done_ticks=done_ticks,
+                meta=meta_data,
+                ambr_data=ambr_data,
+                artifact_domains=artifact_domains,
+            ),
+            clock=clock,
+            now=now,
+            dry_run=dry_run,
+        )
+    except (ConfigError, NotionError) as exc:
+        print(f"Failed: {exc}")
+        warn([f"Notion copy not updated: {exc}"])
+    else:
+        print("\n".join(copy.lines))
+        warn(copy.warnings)
     return result
 
 
@@ -982,6 +1026,7 @@ def cmd_run(args: argparse.Namespace) -> int:
                     dry_run=args.dry_run,
                     snapshot_path=snapshot_path,
                     no_ingest=args.no_ingest,
+                    no_notion=args.no_notion,
                 )
             )
         except (ConfigError, classify.DataFileError) as exc:
@@ -1108,6 +1153,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-ingest",
         action="store_true",
         help="Skip pushing snapshot.json to WEB_INGEST_URL.",
+    )
+    run.add_argument(
+        "--no-notion",
+        action="store_true",
+        help="Skip copying the plan into Notion, even when NOTION_TOKEN is set.",
     )
     run.set_defaults(func=cmd_run)
     return parser

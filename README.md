@@ -4,7 +4,7 @@ Plans what to farm today on a Genshin Impact account (Asia server): who you're b
 
 **Status:** M0–M11a implemented and verified locally (Notion planner + n8n meta pipeline + React/Hono Workers dashboard); M11b (Cloudflare deployment) on hold. Start with [docs/DESIGN.md](docs/DESIGN.md).
 
-Commands: `gplanner run` plans the day from HoYoLAB, the weekly meta and the settings you made in the web app, writes `snapshot.json` and pushes it to `WEB_INGEST_URL`. `refresh-map`, `refresh-ambr` and `sync-meta` refresh their caches, `push-web` pushes a saved snapshot, and `init-notion` sets up the Notion databases. Each takes `--dry-run`.
+Commands: `gplanner run` plans the day from HoYoLAB, the weekly meta and the settings you made in the web app, writes `snapshot.json` and pushes it to `WEB_INGEST_URL`. When Notion is set up, it then copies the plan there; edits made in Notion are overwritten, so make changes in the app (`--no-notion` skips the copy). `refresh-map`, `refresh-ambr` and `sync-meta` refresh their caches, `push-web` pushes a saved snapshot, and `init-notion` sets up the Notion databases for that copy. Each takes `--dry-run`.
 
 ## Scheduling
 

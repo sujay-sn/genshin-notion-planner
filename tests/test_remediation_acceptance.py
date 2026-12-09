@@ -8,7 +8,6 @@ Zero UIDs, cookies, tokens, or nicknames.
 from __future__ import annotations
 
 import asyncio
-import dataclasses
 import json
 import re
 import shutil
@@ -21,7 +20,6 @@ import genshin
 import pytest
 from genshin.client.components.calculator.calculator import Calculator
 
-from fake_notion import FakeNotion
 from gplanner.ambr.client import _read_cached
 from gplanner.clock import Clock
 from gplanner.config import Settings
@@ -35,6 +33,7 @@ from gplanner.meta.schema import (
 )
 from gplanner.models import (
     AmbrData,
+    AppSettings,
     ArtifactSnapshot,
     ArtifactStat,
     BatchMaterialSource,
@@ -48,25 +47,6 @@ from gplanner.models import (
     Talents,
     WeaponSnapshot,
 )
-from gplanner.notion.daily import read_farm, read_teams
-from gplanner.notion.needs import (
-    NeedRow,
-    apply_needs_plan,
-    fetch_all,
-    material_items,
-    plan_materials,
-    plan_needs,
-    read_build_targets,
-)
-from gplanner.notion.recommend import (
-    apply_recommendations,
-    plan_character_recommendations,
-    plan_teams,
-    read_character_overrides,
-    read_team_overrides,
-)
-from gplanner.notion.repo import apply_plan, plan_roster
-from gplanner.notion.schema import CHARACTERS, MATERIALS, NEEDS, TEAMS, init_workspace
 from gplanner.planner.build_card import build_character_card
 from gplanner.planner.classify import (
     DAYS,
@@ -76,6 +56,13 @@ from gplanner.planner.classify import (
     load_overrides,
 )
 from gplanner.planner.daily import build_daily
+from gplanner.planner.inputs import (
+    build_targets,
+    farm_characters,
+    farm_materials,
+)
+from gplanner.planner.inputs import farm_needs as make_farm_needs
+from gplanner.planner.inputs import farm_teams as make_farm_teams
 from gplanner.planner.needs import cost_request
 from gplanner.planner.recommend import recommend
 from gplanner.planner.resin import FAIR_PASS1_CHAR_RESIN_CAP, plan_resin_budget
@@ -590,38 +577,10 @@ def test_integrated_end_to_end_remediation_flow() -> None:
     else:
         assert alyosha.build_status != "Ready"
 
-    # 2. FakeNotion sync: Roster -> Recommend -> read_build_targets -> cost_request
-    fake = FakeNotion(honor_synced_name=True)
-    env: dict[str, str] = {"NOTION_TOKEN": "fake", "NOTION_PARENT_PAGE_ID": "parent"}
-    _run(init_workspace(fake, Settings.load(env), env.update))
-    chars_ds = env[CHARACTERS.env_key]
-    teams_ds = env[TEAMS.env_key]
-    mats_ds = env[MATERIALS.env_key]
-    needs_ds = env[NEEDS.env_key]
-
-    synced_at = clock.now_utc(SUNDAY_NOW).isoformat(timespec="seconds")
-    roster_plan = plan_roster(roster, [], synced_at, ambr_data=ambr_data)
-    _run(apply_plan(fake, chars_ds, roster_plan, sleep=_no_sleep))
-
-    char_pages = _run(fetch_all(fake, chars_ds, "Characters"))
-    team_pages = _run(fetch_all(fake, teams_ds, "Teams"))
-    char_pages_by_id, _, _ = read_character_overrides(char_pages)
-    _ = read_team_overrides(team_pages)
-
-    char_rec_plan = plan_character_recommendations(rec_plan.characters, char_pages, synced_at)
-    teams_plan = plan_teams(rec_plan.teams, team_pages, char_pages_by_id)
-    _run(apply_recommendations(fake, teams_ds, char_rec_plan, teams_plan, sleep=_no_sleep))
-
-    fresh_char_pages = _run(fetch_all(fake, chars_ds, "Characters"))
-
-    # read_build_targets works both with roster and via Notion "Weapon" text + AmbrData
-    targets_with_roster, target_warnings = read_build_targets(
-        fresh_char_pages, ambr_data=ambr_data, roster=roster
-    )
+    # 2. In-memory build targets from the plan -> cost_request
+    targets, target_warnings = build_targets(roster, rec_plan, AppSettings())
     assert target_warnings == []
-    targets_from_text, _ = read_build_targets(fresh_char_pages, ambr_data=ambr_data, roster=())
-    by_target_name = {t.name: t for t in targets_with_roster}
-    by_text_name = {t.name: t for t in targets_from_text}
+    by_target_name = {t.name: t for t in targets}
 
     # D-10: Real 5* weapon produces weapon upgrade CostRequest; 1* placeholder skips with note
     flins_plan = cost_request(by_target_name["Flins"])
@@ -632,7 +591,6 @@ def test_integrated_end_to_end_remediation_flow() -> None:
         flins_plan.request.weapon_level_current,
         flins_plan.request.weapon_level_target,
     ) == (13516, 70, 90)
-    assert cost_request(by_text_name["Flins"]).request == flins_plan.request
 
     ineffa_plan = cost_request(by_target_name["Ineffa"])
     assert ineffa_plan.request.has_weapon is False
@@ -733,57 +691,17 @@ def test_integrated_end_to_end_remediation_flow() -> None:
     assert classified[104350].farm_days == ("Tue", "Fri", "Sun")
     assert classified[104350].resin_cost == 20
 
-    # Sync Materials & Needs to FakeNotion
-    m_plan = plan_materials(classified.values(), _run(fetch_all(fake, mats_ds, "Materials")))
-    desired_needs = {
-        by_target_name["Flins"].page_id: [
-            NeedRow(
-                by_target_name["Flins"].page_id,
-                "Flins",
-                c.item_id,
-                c.name,
-                c.quantity,
-            )
-            for c in flins_costs
-        ],
-        by_target_name["Ineffa"].page_id: [
-            NeedRow(
-                by_target_name["Ineffa"].page_id,
-                "Ineffa",
-                c.item_id,
-                c.name,
-                c.quantity,
-            )
-            for c in ineffa_costs
-        ],
+    # Farm inputs worked out in memory (Short by = needed minus owned, owned 0 here)
+    costs = {
+        by_target_name["Flins"].page_id: flins_costs,
+        by_target_name["Ineffa"].page_id: ineffa_costs,
     }
-    mat_pages_before = _run(fetch_all(fake, mats_ds, "Materials"))
-    n_plan = plan_needs(
-        desired_needs,
-        (),
-        _run(fetch_all(fake, needs_ds, "Needs")),
-        material_items(mat_pages_before),
+    farm_needs = make_farm_needs(targets, costs)
+    farm_mats, _ = farm_materials(
+        classified.values(), farm_needs, AppSettings(), clock, respawn_hours=48
     )
-    _run(apply_needs_plan(fake, mats_ds, needs_ds, m_plan, n_plan, sleep=_no_sleep))
-
-    fresh_mat_pages = _run(fetch_all(fake, mats_ds, "Materials"))
-    fresh_need_pages = _run(fetch_all(fake, needs_ds, "Needs"))
-    fresh_team_pages = _run(fetch_all(fake, teams_ds, "Teams"))
-
-    farm_chars, raw_farm_mats, farm_needs = read_farm(
-        fresh_char_pages, fresh_mat_pages, fresh_need_pages
-    )
-    farm_teams = read_teams(fresh_team_pages)
-
-    # Populate formula Short by values (Notion computes Short by = max(0, Needed - Owned))
-    short_by_mat_page: dict[str, int] = {}
-    for need in farm_needs:
-        short_by_mat_page[need.material_page] = (
-            short_by_mat_page.get(need.material_page, 0) + need.quantity
-        )
-    farm_mats = tuple(
-        dataclasses.replace(m, short_by=short_by_mat_page.get(m.page_id, 0)) for m in raw_farm_mats
-    )
+    farm_chars = farm_characters(roster, rec_plan, targets, ambr_data=ambr_data)
+    farm_teams = make_farm_teams(rec_plan)
 
     # 4. Resin fairness (D-19) on Sunday & Monday + Artifact domains (D-13)
     notes_sunday = DailyNotes(
@@ -955,7 +873,7 @@ def test_integrated_end_to_end_remediation_flow() -> None:
         "Unmapped artifact set 'Unmapped Future Set'" in note for note in unknown_set_plan.notes
     )
 
-    # Full daily build using real synced Notion state
+    # Full daily build from the in-memory inputs
     daily_page = build_daily(
         clock,
         SUNDAY_NOW,

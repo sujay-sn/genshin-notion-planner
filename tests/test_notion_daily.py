@@ -12,14 +12,8 @@ import pytest
 from fake_notion import FakeNotion
 from gplanner.clock import Clock
 from gplanner.config import Settings
-from gplanner.models import DailyNotes, FarmCharacter, FarmMaterial, FarmNeed, FarmTeam
-from gplanner.notion.daily import (
-    apply_daily,
-    fetch_blocks,
-    plan_daily,
-    read_farm,
-    read_teams,
-)
+from gplanner.models import DailyNotes, FarmCharacter, FarmMaterial, FarmNeed
+from gplanner.notion.daily import apply_daily, fetch_blocks, plan_daily
 from gplanner.notion.props import external_url
 from gplanner.notion.schema import DAILY
 from gplanner.planner.daily import DailyPage, build_daily
@@ -85,7 +79,13 @@ def page_for(clock: Clock, now: datetime = NOW, **overrides: Any) -> DailyPage:
     return build_daily(clock, now, **args)
 
 
-def sync(fake: FakeNotion, clock: Clock, page: DailyPage, map_block_id: str | None = None):
+def sync(
+    fake: FakeNotion,
+    clock: Clock,
+    page: DailyPage,
+    map_block_id: str | None = None,
+    ticks: dict[str, bool] | None = None,
+):
     """One daily run: read, plan, write. Returns the plan."""
 
     async def run() -> Any:
@@ -105,6 +105,7 @@ def sync(fake: FakeNotion, clock: Clock, page: DailyPage, map_block_id: str | No
             clock=clock,
             synced_at="2026-11-26T19:00:00+00:00",
             map_block_id=map_block_id,
+            ticks=ticks,
         )
         await apply_daily(fake, source, plan, sleep=no_sleep)
         return plan
@@ -313,170 +314,6 @@ def test_your_notes_are_never_written(fake: FakeNotion, clock: Clock) -> None:
     assert only_page(fake)["properties"]["Notes"]["rich_text"][0]["plain_text"] == "mine"
 
 
-def test_read_farm_reads_formulas_and_relations() -> None:
-    characters = [
-        {
-            "id": "aaaa-1",
-            "properties": {
-                "Name": {"type": "title", "title": [{"plain_text": "Fixture A"}]},
-                "Priority": {"type": "number", "number": 2},
-            },
-        },
-        {
-            "id": "aaaa-2",
-            "properties": {
-                "Name": {"type": "title", "title": [{"plain_text": "Fixture B"}]},
-                "Priority": {"type": "number", "number": 1},
-                "HoYo ID": {"type": "number", "number": 10000073},
-                "Building": {"type": "checkbox", "checkbox": False},
-                "Build status": {"type": "select", "select": {"name": "Needs Artifacts"}},
-                "Recommended set": {
-                    "type": "rich_text",
-                    "rich_text": [{"plain_text": "4pc Deepwood Memories"}],
-                },
-                "Build check": {
-                    "type": "rich_text",
-                    "rich_text": [{"plain_text": "Set OK · ER 160%/160%"}],
-                },
-            },
-        },
-    ]
-    materials = [
-        {
-            "id": "bbbb-1",
-            "properties": {
-                "Name": {"type": "title", "title": [{"plain_text": "Glaze Lily"}]},
-                "HoYo item ID": {"type": "number", "number": 100030},
-                "Type": {"type": "select", "select": {"name": "Local specialty"}},
-                "Source": {"type": "rich_text", "rich_text": []},
-                "Region": {"type": "select", "select": {"name": "Liyue"}},
-                "Farm days": {"type": "multi_select", "multi_select": [{"name": "Thu"}]},
-                "Resin cost": {"type": "number", "number": 0},
-                "Map link": {"type": "url", "url": None},
-                "Short by": {"type": "formula", "formula": {"type": "number", "number": 18}},
-                "Back at": {
-                    "type": "formula",
-                    "formula": {"type": "date", "date": {"start": "2026-11-26"}},
-                },
-            },
-        },
-        {
-            "id": "bbbb-2",
-            "properties": {
-                "Name": {"type": "title", "title": [{"plain_text": "Fixture Drop"}]},
-                "Type": {"type": "select", "select": None},
-                "Short by": {"type": "formula", "formula": {"type": "number", "number": None}},
-                "Back at": {"type": "formula", "formula": {"type": "date", "date": None}},
-            },
-        },
-    ]
-    needs = [
-        {
-            "id": "cccc-1",
-            "properties": {
-                "Character": {"type": "relation", "relation": [{"id": "aaaa-1"}]},
-                "Material": {"type": "relation", "relation": [{"id": "bbbb-1"}]},
-                "Quantity": {"type": "number", "number": 18},
-            },
-        }
-    ]
-    chars, mats, need_rows = read_farm(characters, materials, needs)
-    assert chars[0] == FarmCharacter("aaaa1", "Fixture A", 2, building=True)
-    assert chars[1] == FarmCharacter(
-        "aaaa2",
-        "Fixture B",
-        1,
-        hoyo_id=10000073,
-        building=False,
-        build_status="Needs Artifacts",
-        recommended_set="4pc Deepwood Memories",
-        build_check="Set OK · ER 160%/160%",
-    )
-    assert mats[0] == FarmMaterial(
-        "bbbb1",
-        "Glaze Lily",
-        "Local specialty",
-        region="Liyue",
-        farm_days=("Thu",),
-        short_by=18,
-        back_at="2026-11-26",
-        item_id=100030,
-        resin_cost=0,
-    )
-    assert (
-        mats[1].type,
-        mats[1].short_by,
-        mats[1].back_at,
-        mats[1].item_id,
-        mats[1].resin_cost,
-    ) == (
-        "Unclassified",
-        None,
-        None,
-        None,
-        None,
-    )
-    assert need_rows == [FarmNeed("aaaa1", "bbbb1", 18)]
-
-
-def test_read_teams_reads_properties_and_bare_member_ids() -> None:
-    pages = [
-        {
-            "id": "tttt-1",
-            "properties": {
-                "Name": {"type": "title", "title": [{"plain_text": "Nahida Hyperbloom"}]},
-                "Team key": {
-                    "type": "rich_text",
-                    "rich_text": [{"plain_text": " nahida-hyperbloom "}],
-                },
-                "Active": {"type": "checkbox", "checkbox": True},
-                "Members": {
-                    "type": "relation",
-                    "relation": [{"id": "char-2"}, {"id": "char-1-a"}],
-                },
-                "Readiness %": {"type": "number", "number": 84},
-                "Archetype": {"type": "select", "select": {"name": "Hyperbloom"}},
-                "Notes": {"type": "rich_text", "rich_text": [{"plain_text": "Core Abyss"}]},
-            },
-        },
-        {
-            "id": "tttt-2",
-            "properties": {
-                "Name": {"type": "title", "title": []},
-                "Team key": {"type": "rich_text", "rich_text": []},
-                "Active": {"type": "checkbox", "checkbox": False},
-                "Members": {"type": "relation", "relation": []},
-                "Readiness %": {"type": "number", "number": None},
-                "Archetype": {"type": "select", "select": None},
-                "Notes": {"type": "rich_text", "rich_text": []},
-            },
-        },
-    ]
-    teams = read_teams(pages)
-    assert teams == [
-        FarmTeam(
-            page_id="tttt1",
-            name="Nahida Hyperbloom",
-            team_key="nahida-hyperbloom",
-            active=True,
-            member_pages=("char1a", "char2"),
-            readiness_pct=84,
-            archetype="Hyperbloom",
-            notes="Core Abyss",
-        ),
-        FarmTeam(
-            page_id="tttt2",
-            name="(untitled)",
-            team_key="",
-            active=False,
-            member_pages=(),
-            readiness_pct=None,
-            archetype="",
-            notes="",
-        ),
-    ]
-
-
 def test_daily_page_visuals_and_domain_callout_round_trip(fake: FakeNotion, clock: Clock) -> None:
     chars = [
         FarmCharacter(
@@ -590,3 +427,50 @@ def test_m10_resin_plan_and_overworld_preserve_ticks_and_user_blocks(
     writes_before = len(fake.writes())
     assert not sync(fake, clock, rewritten).writes
     assert len(fake.writes()) == writes_before
+
+
+def test_ticks_from_the_app_tick_and_untick_to_dos(fake: FakeNotion, clock: Clock) -> None:
+    book = FarmMaterial(
+        "m-book",
+        "Teachings of Freedom",
+        "Talent book",
+        source="Forsaken Rift",
+        region="Mondstadt",
+        farm_days=("Thu", "Sun"),
+        short_by=9,
+        item_id=104301,
+    )
+    lily = replace(GLAZE, item_id=100030)
+    page = page_for(
+        clock,
+        materials=[book, lily],
+        needs=[FarmNeed("char-a", "m-book", 9), FarmNeed("char-a", "m-glaze", 18)],
+    )
+    # The page knows which to-dos the app can tick, and by which key.
+    assert dict(page.app_ticks) == {
+        "Forsaken Rift — Freedom": "run:Forsaken Rift — Freedom",
+        "Glaze Lily": "pickup:item:100030",
+    }
+
+    # A new page starts with the app's ticks.
+    sync(fake, clock, page, ticks={"Glaze Lily": True, "Forsaken Rift — Freedom": False})
+    page_id = only_page(fake)["id"]
+    assert todo(fake, page_id, "Glaze Lily")["to_do"]["checked"] is True
+    assert todo(fake, page_id, "Forsaken Rift — Freedom")["to_do"]["checked"] is False
+
+    # Later the app says otherwise: Notion follows, and the checklist keeps your own tick.
+    todo(fake, page_id, "Commissions")["to_do"]["checked"] = True
+    before = len(fake.writes())
+    plan = sync(fake, clock, page, ticks={"Glaze Lily": False, "Forsaken Rift — Freedom": True})
+    assert plan.body.insert == ()
+    assert len(plan.body.checks) == 2
+    assert [m for m, _ in fake.writes()[before:]].count("blocks.update") == 2
+    assert todo(fake, page_id, "Glaze Lily")["to_do"]["checked"] is False
+    assert todo(fake, page_id, "Forsaken Rift — Freedom")["to_do"]["checked"] is True
+    assert todo(fake, page_id, "Commissions")["to_do"]["checked"] is True
+
+    # Same ticks again: nothing to write. Without app ticks, Notion's stay as they are.
+    assert not sync(
+        fake, clock, page, ticks={"Glaze Lily": False, "Forsaken Rift — Freedom": True}
+    ).writes
+    assert not sync(fake, clock, page).writes

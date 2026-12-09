@@ -2,9 +2,10 @@
 
 ``plan_roster`` is pure: given the HoYoLAB roster and the pages already in
 Notion, it works out which pages to create or update and which properties
-changed. ``apply_plan`` makes the writes. Only script-owned properties are
-ever compared or written (DESIGN.md section 6.2), and a page is written only
-when one of them changed, so a second run makes no writes.
+changed. ``apply_plan`` makes the writes. It compares and writes only the
+roster properties (``CHARACTERS_ROSTER``); the plan's own properties are
+written by ``recommend.plan_characters``. A page is written only when one of
+them changed, so a second run makes no writes.
 """
 
 from __future__ import annotations
@@ -16,14 +17,13 @@ from typing import Any
 from notion_client import AsyncClient
 from notion_client.helpers import async_collect_paginated_api
 
-from gplanner.models import ASCENSION_CAPS, AmbrData, CharacterSnapshot
+from gplanner.models import AmbrData, CharacterSnapshot
 from gplanner.notion.client import call
 from gplanner.notion.props import encode, external_file, external_url, normalize, page_values
-from gplanner.notion.schema import CHARACTERS
+from gplanner.notion.schema import CHARACTERS, CHARACTERS_ROSTER
 
 KEY = "HoYo ID"
 LAST_SYNCED = "Last synced"
-ASCENDED_AT_CAP = "Ascended at cap"
 
 # Notion's limit is about three requests a second on average (DESIGN.md section 2).
 WRITE_INTERVAL_SECONDS = 0.35
@@ -92,7 +92,7 @@ def plan_roster(
     that's created or changed, and only on those.
     """
     warnings: list[str] = []
-    compared = sorted(CHARACTERS.script_owned - {LAST_SYNCED})
+    compared = sorted(CHARACTERS_ROSTER - {LAST_SYNCED})
 
     by_key: dict[int, list[dict[str, Any]]] = {}
     for page in pages:
@@ -140,12 +140,7 @@ def plan_roster(
             continue
 
         page = matches[0]
-        current = page_values(page, [*compared, ASCENDED_AT_CAP])
-        if current.get(ASCENDED_AT_CAP) and character.level not in ASCENSION_CAPS:
-            warnings.append(
-                f"{character.name}: 'Ascended at cap' is ticked but level {character.level} "
-                "isn't a cap. Untick it so it doesn't count at the next cap."
-            )
+        current = page_values(page, compared)
 
         changes = {}
         for name, new in desired.items():
@@ -165,9 +160,7 @@ def plan_roster(
         if not changes:
             unchanged += 1
             continue
-        values = {
-            name: new for name, (_, new) in changes.items() if name in CHARACTERS.script_owned
-        }
+        values = {name: new for name, (_, new) in changes.items() if name in CHARACTERS_ROSTER}
         values[LAST_SYNCED] = synced_at
         updates.append(
             RowWrite(
