@@ -1,26 +1,27 @@
 import { useMemo } from "react";
 import { Link } from "react-router";
-import type {
-  DailyNotesSnapshot,
-  ResinStepSnapshot,
-  SnapshotV1,
-} from "../types/snapshot.ts";
+import type { ResinStepSnapshot, SnapshotV1 } from "../types/snapshot.ts";
 import { usePlanner, useNow } from "../app/PlannerData.tsx";
 import { useScene } from "../app/Shell.tsx";
 import { AvatarStack, elementVar, Img } from "../components/Art.tsx";
 import { Icon } from "../components/Icon.tsx";
 import { LiquidGlass } from "../components/LiquidGlass.tsx";
 import {
+  buildDailyChips,
   characterArt,
   characterKey,
+  type DailyChip,
   farmableToday,
   focusCharacter,
+  groupPickups,
   liveServerDay,
   longServerDate,
   resetsSince,
   pickupTaskKey,
   runTaskKey,
   serverWeekdayName,
+  type StepAvailability,
+  stepAvailability,
   todayTaskKeys,
 } from "../lib/derive.ts";
 import { charArtStyle, claimCharArt } from "../lib/transitions.ts";
@@ -28,7 +29,6 @@ import { buildOverworldTasks, type BudgeterOverworldTask } from "../lib/resinBud
 import {
   computeResinTracker,
   computeServerResetCountdown,
-  formatDurationCompact,
   formatInTimeZone,
 } from "../lib/time.ts";
 
@@ -85,62 +85,19 @@ function resinMessage(
   return { text: `Full in ${fullIn}.`, urgent: false };
 }
 
-interface DailyChip {
-  key: string;
-  text: string;
-  attention: boolean;
-}
-
-function dailyChips(notes: DailyNotesSnapshot | null): DailyChip[] {
-  if (!notes) return [];
-  const chips: DailyChip[] = [];
-  const commissionsDone =
-    notes.completed_commissions >= notes.max_commissions && notes.commission_reward_claimed;
-  chips.push({
-    key: "commissions",
-    text: commissionsDone
-      ? "Commissions done"
-      : notes.completed_commissions >= notes.max_commissions
-        ? "Claim the commission bonus"
-        : `Commissions ${notes.completed_commissions} of ${notes.max_commissions}`,
-    attention: !commissionsDone,
-  });
-  if (notes.expeditions_finished > 0) {
-    chips.push({
-      key: "expeditions",
-      text: `Collect ${notes.expeditions_finished} expedition${notes.expeditions_finished === 1 ? "" : "s"}`,
-      attention: true,
-    });
-  } else if (notes.expeditions_out < notes.max_expeditions) {
-    chips.push({
-      key: "expeditions",
-      text: `${notes.max_expeditions - notes.expeditions_out} expedition slots free`,
-      attention: true,
-    });
-  }
-  if (notes.max_realm_currency > 0 && notes.realm_currency >= notes.max_realm_currency) {
-    chips.push({ key: "teapot", text: "Teapot coins are full", attention: true });
-  }
-  if (notes.transformer_ready_in_seconds === 0) {
-    chips.push({ key: "transformer", text: "Transformer is ready", attention: true });
-  } else if (notes.transformer_ready_in_seconds !== null) {
-    chips.push({
-      key: "transformer",
-      text: `Transformer in ${formatDurationCompact(notes.transformer_ready_in_seconds)}`,
-      attention: false,
-    });
-  }
-  return chips;
-}
-
 function TodayHero({
   snapshot,
   doneCount,
   totalCount,
+  chips,
+  chipsFrom,
 }: {
   snapshot: SnapshotV1;
   doneCount: number;
   totalCount: number;
+  chips: DailyChip[];
+  /** Weekday the notes were taken on, when that was before the last reset. */
+  chipsFrom: string | null;
 }) {
   const { characters, isDemo, sessionStartMs } = usePlanner();
   const now = useNow(1000);
@@ -164,7 +121,6 @@ function TodayHero({
   const today = liveServerDay(snapshot.server_day, snapshot.next_reset_utc, now);
   const allDone = totalCount > 0 && doneCount === totalCount;
   const message = resin ? resinMessage(resin.isFull, resin.formattedHms, snapshot) : null;
-  const chips = dailyChips(snapshot.notes);
 
   return (
     <section className="hero" aria-labelledby="page-title" style={elementVar(focus?.roster?.element)}>
@@ -208,13 +164,20 @@ function TodayHero({
         </LiquidGlass>
 
         {chips.length > 0 ? (
-          <ul className="daily-chips" aria-label="Daily status">
-            {chips.map((chip) => (
-              <li key={chip.key} className={chip.attention ? "is-attention" : undefined}>
-                {chip.text}
-              </li>
-            ))}
-          </ul>
+          <div className="daily-status">
+            <ul className="daily-chips" aria-label="Daily status">
+              {chips.map((chip) => (
+                <li key={chip.key} className={chip.attention ? "is-attention" : undefined}>
+                  {chip.text}
+                </li>
+              ))}
+            </ul>
+            {chipsFrom ? (
+              <p className="daily-chips-note">
+                Worked out from {chipsFrom}'s sync. Check the game for exact counts.
+              </p>
+            ) : null}
+          </div>
         ) : null}
       </div>
 
@@ -255,17 +218,37 @@ function TickButton({ done, label, onToggle }: { done: boolean; label: string; o
   );
 }
 
-function RunCard({ step, done, onToggle }: { step: ResinStepSnapshot; done: boolean; onToggle: () => void }) {
+function RunCard({
+  step,
+  done,
+  onToggle,
+  availability,
+}: {
+  step: ResinStepSnapshot;
+  done: boolean;
+  onToggle: () => void;
+  availability: StepAvailability;
+}) {
   const { index } = usePlanner();
   const lead = index.byName(step.characters[0]);
   const runsText = `${step.runs} run${step.runs === 1 ? "" : "s"}`;
+  const closed = !availability.open;
+  const classes = ["run-card", done ? "is-done" : "", closed ? "is-closed" : ""].filter(Boolean);
   return (
-    <li className={`run-card${done ? " is-done" : ""}`} style={elementVar(lead?.roster?.element)}>
+    <li className={classes.join(" ")} style={elementVar(lead?.roster?.element)}>
       <div className="run-icon">
         <Img src={step.icon} alt="" fallback={<span className="run-icon-blank" />} />
       </div>
       <div className="run-body">
-        <p className="run-kind">{categoryLabel(step.category)}</p>
+        {closed ? (
+          <p className="run-kind run-closed">
+            <Icon name="clock" width={14} height={14} />
+            Closed today
+            {availability.nextOpen ? `, opens ${availability.nextOpen}` : ""}
+          </p>
+        ) : (
+          <p className="run-kind">{categoryLabel(step.category)}</p>
+        )}
         <h3 className="run-title">{step.source}</h3>
         <p className="run-detail">
           {runsText} for <strong>{step.materials.join(", ") || "materials"}</strong>
@@ -284,9 +267,20 @@ function RunCard({ step, done, onToggle }: { step: ResinStepSnapshot; done: bool
           <AvatarStack names={step.characters} resolve={index.byName} />
         </div>
       </div>
-      <TickButton done={done} label={step.source} onToggle={onToggle} />
+      {closed && !done ? (
+        <span className="tick-spacer" aria-hidden="true" />
+      ) : (
+        <TickButton done={done} label={step.source} onToggle={onToggle} />
+      )}
     </li>
   );
+}
+
+/** "Mondstadt" for a map route, "From Ruin Hunter" for an enemy drop. */
+function pickupWhere(task: BudgeterOverworldTask): string {
+  if (/^map:/i.test(task.source)) return task.region ?? "On the map";
+  const from = task.source ? `From ${task.source}` : "";
+  return [from, task.region ? `in ${task.region}` : ""].filter(Boolean).join(" ");
 }
 
 function PickupRow({
@@ -307,14 +301,13 @@ function PickupRow({
         <Img src={task.safeIcon} alt="" fallback={<span className="run-icon-blank" />} />
       </span>
       <div className="pickup-body">
-        <p className="pickup-title">
-          {task.name}
-          {task.shortBy !== null ? <span className="pickup-need"> {task.shortBy} needed</span> : null}
-        </p>
+        <p className="pickup-title">{task.name}</p>
         <p className="pickup-where">
-          {task.source}
-          {task.region ? ` in ${task.region}` : ""}
-          {task.backAtUtc ? `. Respawns ${formatInTimeZone(task.backAtUtc, tz)}` : ""}
+          {task.shortBy !== null ? <span className="pickup-need">{task.shortBy} needed</span> : null}
+          <span>
+            {pickupWhere(task)}
+            {task.backAtUtc ? `. Respawns ${formatInTimeZone(task.backAtUtc, tz)}` : ""}
+          </span>
         </p>
       </div>
       <AvatarStack names={task.characters} resolve={index.byName} max={3} />
@@ -356,25 +349,60 @@ export function TodayPage() {
   }, [snapshot, today]);
 
   if (!snapshot) return null;
-  const keys = todayTaskKeys(snapshot);
-  const doneCount = keys.filter((k) => ticks[k]).length;
   // The demo snapshot is old by design; only a live plan can go stale.
   const behind = isDemo ? 0 : resetsSince(snapshot.next_reset_utc, now);
-  const steps = snapshot.resin_plan.steps;
   const plan = snapshot.resin_plan;
+  const planDay = serverWeekdayName(snapshot.server_day);
+
+  // A plan made before the last reset can hold runs for domains that are closed today.
+  const runs = plan.steps
+    .map((step) => ({
+      step,
+      availability: behind > 0
+        ? stepAvailability(step, snapshot.materials, today)
+        : { open: true, nextOpen: null },
+    }))
+    .sort((a, b) => Number(b.availability.open) - Number(a.availability.open));
+  const closedKeys = new Set(
+    runs.filter((run) => !run.availability.open).map((run) => runTaskKey(run.step.key)),
+  );
+  const closedCount = closedKeys.size;
+
+  const keys = todayTaskKeys(snapshot).filter((key) => !closedKeys.has(key));
+  const doneCount = keys.filter((k) => ticks[k]).length;
+  const generatedMs = Date.parse(snapshot.generated_at);
+  const chips = buildDailyChips(snapshot.notes, {
+    resetsSince: behind,
+    elapsedSeconds: isDemo || !Number.isFinite(generatedMs) ? 0 : (now - generatedMs) / 1000,
+  });
+  const pickupGroups = groupPickups(pickups);
 
   return (
     <div className="today">
       {behind > 0 ? (
-        <p className="banner banner-warn" role="status">
-          {behind === 1
-            ? `This plan was made for yesterday (${serverWeekdayName(snapshot.server_day)}).`
-            : `This plan is ${behind} days old.`}{" "}
-          Run <code>gplanner run</code> to make today's.
-        </p>
+        <div className="banner banner-warn banner-stale" role="status">
+          <Icon name="clock" width={22} height={22} />
+          <div>
+            <p className="banner-title">
+              {behind === 1 ? `This is ${planDay}'s plan` : `This plan is ${behind} days old`}
+            </p>
+            <p>
+              {closedCount > 0
+                ? `${closedCount === 1 ? "One run is" : `${closedCount} runs are`} for a domain that's closed today, so ${closedCount === 1 ? "it's" : "they're"} greyed out. `
+                : ""}
+              Run <code>gplanner run</code> to plan {serverWeekdayName(today)}.
+            </p>
+          </div>
+        </div>
       ) : null}
 
-      <TodayHero snapshot={snapshot} doneCount={doneCount} totalCount={keys.length} />
+      <TodayHero
+        snapshot={snapshot}
+        doneCount={doneCount}
+        totalCount={keys.length}
+        chips={chips}
+        chipsFrom={behind > 0 ? planDay : null}
+      />
 
       <section className="today-section" aria-labelledby="spend-heading">
         <div className="section-head">
@@ -384,16 +412,17 @@ export function TodayPage() {
             {plan.total_condensed > 0 ? `, ${plan.total_condensed} condensed to craft` : ""}.
           </p>
         </div>
-        {steps.length === 0 ? (
+        {runs.length === 0 ? (
           <p className="empty">Nothing to spend resin on today. Your builds have what they need.</p>
         ) : (
           <ol className="run-list">
-            {steps.map((step) => {
+            {runs.map(({ step, availability }) => {
               const key = runTaskKey(step.key);
               return (
                 <RunCard
                   key={step.key}
                   step={step}
+                  availability={availability}
                   done={Boolean(ticks[key])}
                   onToggle={() => setTick(key, !ticks[key])}
                 />
@@ -413,23 +442,33 @@ export function TodayPage() {
           <h2 id="free-heading">Free pickups</h2>
           <p className="muted">No resin needed. Grab these while you're out in the world.</p>
         </div>
-        {pickups.length === 0 ? (
+        {pickupGroups.length === 0 ? (
           <p className="empty">No overworld materials needed right now.</p>
         ) : (
-          <ul className="pickup-list">
-            {pickups.map((task) => {
-              const key = pickupTaskKey(task.pageId || task.name);
-              return (
-                <PickupRow
-                  key={key}
-                  task={task}
-                  tz={snapshot.local_tz}
-                  done={Boolean(ticks[key])}
-                  onToggle={() => setTick(key, !ticks[key])}
-                />
-              );
-            })}
-          </ul>
+          <div className="pickup-groups">
+            {pickupGroups.map((group) => (
+              <section key={group.key} className="pickup-group" aria-labelledby={`pickups-${group.key}`}>
+                <div className="pickup-group-head">
+                  <h3 id={`pickups-${group.key}`}>{group.title}</h3>
+                  <p className="muted">{group.hint}</p>
+                </div>
+                <ul className="pickup-list">
+                  {group.tasks.map((task) => {
+                    const key = pickupTaskKey(task.pageId || task.name);
+                    return (
+                      <PickupRow
+                        key={key}
+                        task={task}
+                        tz={snapshot.local_tz}
+                        done={Boolean(ticks[key])}
+                        onToggle={() => setTick(key, !ticks[key])}
+                      />
+                    );
+                  })}
+                </ul>
+              </section>
+            ))}
+          </div>
         )}
       </section>
 

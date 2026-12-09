@@ -1,10 +1,14 @@
 import type {
   CharacterEntrySnapshot,
+  DailyNotesSnapshot,
   MaterialSnapshot,
+  ResinStepSnapshot,
   SnapshotV1,
   TeamSnapshot,
 } from "../types/snapshot.ts";
 import { sanitizeHttpUrl } from "./elements.ts";
+import type { BudgeterOverworldTask } from "./resinBudgeter.ts";
+import { formatDurationCompact } from "./time.ts";
 
 /* ---------- characters ---------- */
 
@@ -87,6 +91,8 @@ export interface CheckItem {
   current?: number;
   target?: number;
   unit?: string;
+  /** Extra context for a passed check, e.g. which meta set option the artifacts satisfy. */
+  detail?: string;
 }
 
 const RATIO_RE = /^(.*?)\s+([\d.?]+)(%?)\s*\/\s*([\d.]+)(%?)$/;
@@ -126,7 +132,12 @@ export function parseBuildCheck(raw: string | null | undefined): CheckItem[] {
 
 export function describeCheck(item: CheckItem): string {
   if (item.target === undefined) {
-    if (item.ok) return `${item.label} is done`;
+    if (item.ok) {
+      const verb = /stats$/i.test(item.label) ? "are" : "is";
+      return item.detail
+        ? `${item.label} ${verb} done with ${item.detail}`
+        : `${item.label} ${verb} done`;
+    }
     if (/^need\b/i.test(item.label)) return item.label.replace(/^need/i, "Get");
     if (/^fix\b/i.test(item.label)) return item.label.replace(/^fix/i, "Reroll");
     if (/^no artifacts$/i.test(item.label)) return "Equip artifacts";
@@ -141,6 +152,24 @@ function expandStatName(label: string): string {
   if (label === "ER") return "Energy Recharge";
   if (label === "EM") return "Elemental Mastery";
   return label;
+}
+
+/**
+ * Says which set option a passed "Set" check matched, so a meta alternative
+ * (4pc Gladiator's Finale instead of the best-in-slot set) doesn't read as a contradiction.
+ */
+export function withMatchedSet(
+  items: readonly CheckItem[],
+  matchedSet: string | null | undefined,
+  recommendedSet: string | null | undefined,
+): CheckItem[] {
+  const matched = matchedSet?.trim();
+  if (!matched) return [...items];
+  const isAlternative = matched !== (recommendedSet ?? "").trim();
+  const detail = isAlternative ? `${matched}, a meta alternative` : matched;
+  return items.map((item) =>
+    item.ok && item.target === undefined && /^set$/i.test(item.label) ? { ...item, detail } : item,
+  );
 }
 
 export function formatNumber(value: number): string {
@@ -222,6 +251,165 @@ export function farmableToday(
         mat.farm_days.includes(day),
     )
     .sort((a, b) => (b.short_by ?? 0) - (a.short_by ?? 0));
+}
+
+/* ---------- plans that outlive their day ---------- */
+
+/** Weekdays a run's domain is open, or null when it is open every day (bosses, ley lines). */
+export function stepOpenDays(
+  step: ResinStepSnapshot,
+  materials: readonly MaterialSnapshot[],
+): string[] | null {
+  const byName = new Map(materials.map((mat) => [mat.name.trim().toLowerCase(), mat]));
+  for (const name of step.materials) {
+    const mat = byName.get(name.trim().toLowerCase());
+    if (mat && mat.farm_days.length > 0 && mat.farm_days.length < 7) return [...mat.farm_days];
+  }
+  return null;
+}
+
+export interface StepAvailability {
+  open: boolean;
+  /** Full weekday name of the next server day the domain opens, when it's closed. */
+  nextOpen: string | null;
+}
+
+/** Whether a planned run can be done on the given server day. */
+export function stepAvailability(
+  step: ResinStepSnapshot,
+  materials: readonly MaterialSnapshot[],
+  serverDay: string,
+): StepAvailability {
+  const days = stepOpenDays(step, materials);
+  const today = serverWeekday(serverDay);
+  if (!days || !today || days.includes(today)) return { open: true, nextOpen: null };
+  for (let ahead = 1; ahead <= 7; ahead++) {
+    const day = serverWeekday(addServerDays(serverDay, ahead));
+    if (day && days.includes(day)) {
+      return { open: false, nextOpen: WEEKDAY_NAMES[WEEKDAYS.indexOf(day)] };
+    }
+  }
+  return { open: false, nextOpen: null };
+}
+
+export interface DailyChip {
+  key: string;
+  text: string;
+  attention: boolean;
+}
+
+/**
+ * Status chips from Real-Time Notes. `resetsSince` > 0 means the notes predate a daily
+ * reset: commissions are back to zero and expeditions sent out have most likely
+ * finished. `elapsedSeconds` counts the transformer down from when the notes were taken.
+ */
+export function buildDailyChips(
+  notes: DailyNotesSnapshot | null,
+  { resetsSince = 0, elapsedSeconds = 0 }: { resetsSince?: number; elapsedSeconds?: number } = {},
+): DailyChip[] {
+  if (!notes) return [];
+  const chips: DailyChip[] = [];
+  const stale = resetsSince > 0;
+
+  if (stale) {
+    chips.push({
+      key: "commissions",
+      text: `Commissions 0 of ${notes.max_commissions}`,
+      attention: true,
+    });
+  } else {
+    const allDone = notes.completed_commissions >= notes.max_commissions;
+    const claimed = allDone && notes.commission_reward_claimed;
+    chips.push({
+      key: "commissions",
+      text: claimed
+        ? "Commissions done"
+        : allDone
+          ? "Claim the commission bonus"
+          : `Commissions ${notes.completed_commissions} of ${notes.max_commissions}`,
+      attention: !claimed,
+    });
+  }
+
+  if (stale && notes.expeditions_out > 0) {
+    chips.push({ key: "expeditions", text: "Collect your expeditions", attention: true });
+  } else if (notes.expeditions_finished > 0) {
+    chips.push({
+      key: "expeditions",
+      text: `Collect ${notes.expeditions_finished} expedition${notes.expeditions_finished === 1 ? "" : "s"}`,
+      attention: true,
+    });
+  } else if (notes.expeditions_out < notes.max_expeditions) {
+    chips.push({
+      key: "expeditions",
+      text: `${notes.max_expeditions - notes.expeditions_out} expedition slots free`,
+      attention: true,
+    });
+  }
+
+  if (notes.max_realm_currency > 0 && notes.realm_currency >= notes.max_realm_currency) {
+    chips.push({ key: "teapot", text: "Teapot coins are full", attention: true });
+  }
+
+  if (notes.transformer_ready_in_seconds !== null) {
+    const left = notes.transformer_ready_in_seconds - Math.max(0, elapsedSeconds);
+    chips.push(
+      left <= 0
+        ? { key: "transformer", text: "Transformer is ready", attention: true }
+        : {
+            key: "transformer",
+            text: `Transformer in ${formatDurationCompact(left)}`,
+            attention: false,
+          },
+    );
+  }
+  return chips;
+}
+
+/* ---------- free pickups ---------- */
+
+export interface PickupGroup {
+  key: "gather" | "drops";
+  title: string;
+  hint: string;
+  tasks: BudgeterOverworldTask[];
+}
+
+function isGatherable(task: BudgeterOverworldTask): boolean {
+  if (/specialt/i.test(task.type)) return true;
+  if (/drop|enemy/i.test(task.type)) return false;
+  return task.safeMapLink !== null;
+}
+
+/**
+ * Splits 0-resin tasks into things you gather from the map and enemy drops, each sorted so
+ * the items most of your builds need come first.
+ */
+export function groupPickups(tasks: readonly BudgeterOverworldTask[]): PickupGroup[] {
+  const byNeed = (a: BudgeterOverworldTask, b: BudgeterOverworldTask) =>
+    b.characters.length - a.characters.length ||
+    (b.shortBy ?? 0) - (a.shortBy ?? 0) ||
+    a.name.localeCompare(b.name);
+  const gather = tasks.filter(isGatherable).sort(byNeed);
+  const drops = tasks.filter((task) => !isGatherable(task)).sort(byNeed);
+  const groups: PickupGroup[] = [];
+  if (gather.length > 0) {
+    groups.push({
+      key: "gather",
+      title: "Gather",
+      hint: "Local specialties. The map button opens the route.",
+      tasks: gather,
+    });
+  }
+  if (drops.length > 0) {
+    groups.push({
+      key: "drops",
+      title: "Enemy drops",
+      hint: "Picked up from enemies while you're out.",
+      tasks: drops,
+    });
+  }
+  return groups;
 }
 
 /* ---------- daily tasks ---------- */

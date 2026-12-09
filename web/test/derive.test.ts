@@ -3,6 +3,10 @@ import demoSnapshot from "../src/data/demo-snapshot.json";
 import {
   addServerDays,
   buildCharacterIndex,
+  buildDailyChips,
+  groupPickups,
+  stepAvailability,
+  withMatchedSet,
   characterArt,
   characterKey,
   describeCheck,
@@ -52,6 +56,92 @@ describe("build checklist parsing", () => {
     expect(describeCheck(crit)).toBe("CRIT Rate 57.5 of 60");
     expect(describeCheck({ label: "Need 4pc Golden Troupe", ok: false })).toBe("Get 4pc Golden Troupe");
     expect(describeCheck({ label: "No artifacts", ok: false })).toBe("Equip artifacts");
+    expect(describeCheck({ label: "Main stats", ok: true })).toBe("Main stats are done");
+  });
+
+  it("names the meta set a passed set check matched", () => {
+    const items = parseBuildCheck("Set OK · Main stats OK");
+    const alt = withMatchedSet(items, "4pc Gladiator's Finale", "4pc Fragment of Harmonic Whimsy");
+    expect(describeCheck(alt[0])).toBe(
+      "Set is done with 4pc Gladiator's Finale, a meta alternative",
+    );
+    expect(alt[1].detail).toBeUndefined();
+
+    const bis = withMatchedSet(items, "4pc Noblesse Oblige", "4pc Noblesse Oblige");
+    expect(describeCheck(bis[0])).toBe("Set is done with 4pc Noblesse Oblige");
+
+    // Older snapshots carry no matched_set: the check reads as before.
+    expect(describeCheck(withMatchedSet(items, undefined, "4pc Noblesse Oblige")[0])).toBe(
+      "Set is done",
+    );
+  });
+});
+
+describe("plans that outlive their day", () => {
+  const justice = DEMO.resin_plan.steps.find((s) => s.category === "talent_book")!;
+  const boss = DEMO.resin_plan.steps.find((s) => s.category === "boss")!;
+
+  it("closes a day-locked domain on its off days and says when it reopens", () => {
+    // Justice books: Tue/Fri/Sun. 2026-12-07 is a Monday.
+    expect(stepAvailability(justice, DEMO.materials, "2026-12-07")).toEqual({
+      open: false,
+      nextOpen: "Tuesday",
+    });
+    expect(stepAvailability(justice, DEMO.materials, "2026-12-08").open).toBe(true);
+    expect(stepAvailability(boss, DEMO.materials, "2026-12-07").open).toBe(true);
+  });
+
+  it("projects daily notes past a reset", () => {
+    const notes = DEMO.notes!;
+    const fresh = buildDailyChips({ ...notes, transformer_ready_in_seconds: 7200 });
+    expect(fresh.map((c) => c.text)).toEqual([
+      "Commissions done",
+      "Collect 2 expeditions",
+      "Transformer in 2h 0m",
+    ]);
+
+    const later = buildDailyChips(
+      { ...notes, transformer_ready_in_seconds: 7200 },
+      { resetsSince: 1, elapsedSeconds: 7300 },
+    );
+    expect(later.map((c) => c.text)).toEqual([
+      "Commissions 0 of 4",
+      "Collect your expeditions",
+      "Transformer is ready",
+    ]);
+    expect(buildDailyChips(null)).toEqual([]);
+  });
+});
+
+describe("free pickups", () => {
+  const task = (name: string, type: string, characters: string[], shortBy: number) => ({
+    pageId: name,
+    name,
+    type,
+    source: "",
+    region: null,
+    shortBy,
+    safeMapLink: type === "Local specialty" ? "https://example.invalid/route" : null,
+    safeIcon: null,
+    characters,
+    backAtUtc: null,
+  });
+
+  it("separates map pickups from enemy drops and puts the most-needed first", () => {
+    const groups = groupPickups([
+      task("Chaos Core", "Common enemy drop", ["A"], 37),
+      task("Small Lamp Grass", "Local specialty", ["A"], 30),
+      task("Golden Raven Insignia", "Common enemy drop", ["A", "B", "C"], 54),
+      task("Energy Nectar", "Common enemy drop", ["A", "B"], 43),
+    ]);
+    expect(groups.map((g) => g.key)).toEqual(["gather", "drops"]);
+    expect(groups[0].tasks.map((t) => t.name)).toEqual(["Small Lamp Grass"]);
+    expect(groups[1].tasks.map((t) => t.name)).toEqual([
+      "Golden Raven Insignia",
+      "Energy Nectar",
+      "Chaos Core",
+    ]);
+    expect(groupPickups([])).toEqual([]);
   });
 });
 

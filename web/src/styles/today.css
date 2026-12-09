@@ -6,8 +6,12 @@
   grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
   grid-template-areas: "copy figure";
   align-items: end;
-  min-block-size: min(660px, calc(100dvh - var(--nav-h) - 80px));
-  margin-block-end: var(--s-7);
+  margin-block-end: var(--s-5);
+}
+
+/* The plan follows the hero closely so the first run sits near the fold. */
+.hero + .today-section {
+  margin-block-start: var(--s-5);
 }
 
 /* A faint aura of the focus character's element behind the figure. */
@@ -51,7 +55,6 @@
   display: grid;
   gap: var(--s-4);
   align-self: center;
-  padding-block-end: var(--s-6);
 }
 
 .hero-day {
@@ -64,7 +67,7 @@
 .hero-date {
   color: var(--text-2);
   font-size: var(--step-1);
-  max-inline-size: 34ch;
+  max-inline-size: 48ch;
 }
 
 .hero-date .num {
@@ -93,6 +96,10 @@
   inline-size: min(112%, 104% + var(--gutter) - 2px);
   max-inline-size: none;
   block-size: auto;
+  /* Never taller than the copy beside it needs; the plan below shouldn't wait on the art. */
+  max-block-size: min(540px, calc(100dvh - var(--nav-h) - 180px));
+  object-fit: contain;
+  object-position: 50% 100%;
   margin-inline-start: -4%;
   filter: drop-shadow(0 28px 50px rgb(0 0 0 / 0.55));
   -webkit-mask-image: linear-gradient(180deg, #000 72%, transparent 98%);
@@ -269,6 +276,50 @@
   background: linear-gradient(rgb(233 196 125 / 0.1), rgb(233 196 125 / 0.04)), rgb(10 15 30 / 0.62);
 }
 
+.daily-status {
+  display: grid;
+  gap: var(--s-2);
+}
+
+.daily-chips-note {
+  color: var(--text-2);
+  font-size: var(--step--1);
+  text-shadow: var(--text-halo);
+}
+
+/* ---------- stale plan banner ---------- */
+
+.banner-stale {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-3);
+  margin-block-end: var(--s-5);
+  border-color: rgb(233 196 125 / 0.55);
+  background:
+    linear-gradient(rgb(233 196 125 / 0.16), rgb(233 196 125 / 0.08)),
+    rgb(14 18 32 / 0.9);
+  box-shadow: 0 10px 30px -12px rgb(0 0 0 / 0.6);
+}
+
+.banner-stale > svg {
+  flex: none;
+  margin-block-start: 2px;
+  color: var(--gold);
+}
+
+/* Title and advice share a line when there's room, so the banner costs one row. */
+.banner-stale div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.15rem 0.6rem;
+}
+
+.banner-title {
+  color: var(--gold);
+  font-weight: 700;
+}
+
 /* ---------- task sections ---------- */
 
 .today-section {
@@ -391,6 +442,32 @@
   opacity: 0.55;
 }
 
+/* A run from an older plan whose domain is shut on today's server day. */
+.run-card.is-closed {
+  background: rgb(14 20 36 / 0.82);
+  border-style: dashed;
+}
+
+.run-card.is-closed :is(.run-icon, .run-title, .run-detail, .run-foot) {
+  opacity: 0.5;
+}
+
+.run-card.is-closed .run-icon {
+  filter: grayscale(1);
+}
+
+.run-closed {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  color: var(--gold);
+}
+
+.tick-spacer {
+  inline-size: 44px;
+  block-size: 44px;
+}
+
 .run-card.is-done .run-title {
   text-decoration: line-through;
   text-decoration-color: rgb(233 196 125 / 0.7);
@@ -474,18 +551,54 @@
   object-fit: contain;
 }
 
+.pickup-groups {
+  display: grid;
+  gap: var(--s-5);
+}
+
+.pickup-group {
+  display: grid;
+  gap: var(--s-3);
+}
+
+.pickup-group-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0 var(--s-3);
+}
+
+.pickup-group-head h3 {
+  font-size: var(--step-1);
+}
+
+.pickup-group-head p {
+  font-size: var(--step--1);
+}
+
+.pickup-body {
+  display: grid;
+  gap: 2px;
+  min-inline-size: 0;
+}
+
 .pickup-title {
   font-weight: 700;
+}
+
+.pickup-where {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 0.5rem;
+  color: var(--text-2);
+  font-size: var(--step--1);
 }
 
 .pickup-need {
   color: var(--gold);
   font-weight: 650;
-}
-
-.pickup-where {
-  color: var(--text-2);
-  font-size: var(--step--1);
+  white-space: nowrap;
 }
 
 .pickup.is-done {
@@ -558,30 +671,39 @@
   font-size: var(--step-0);
 }
 
-/* ---------- narrow screens: art first, plate rising over it ---------- */
+/* ---------- narrow screens: the day first, art peeking from behind the plate ---------- */
 
 @media (max-width: 759px) {
   .hero {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-areas:
-      "figure"
-      "copy";
-    min-block-size: 0;
-    margin-block-end: var(--s-6);
+    grid-template-areas: "copy";
+    margin-block-end: var(--s-5);
   }
 
   .hero::before {
-    inset: 0 0 40%;
+    inset: -4% 0 48% 38%;
   }
 
+  /* A head-and-shoulders crop in the top corner, tucked behind the resin plate. */
   .hero-figure {
-    margin-inline: calc(-1 * var(--gutter));
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-end: calc(-1 * var(--gutter));
+    inline-size: min(54%, 260px);
+    margin: 0;
     z-index: 1;
+    align-self: start;
   }
 
   .hero-cutout {
     inline-size: 100%;
+    max-block-size: none;
+    aspect-ratio: 4 / 5;
+    object-fit: cover;
+    object-position: 50% 6%;
     margin-inline-start: 0;
+    -webkit-mask-image: linear-gradient(180deg, #000 50%, transparent 94%);
+    mask-image: linear-gradient(180deg, #000 50%, transparent 94%);
   }
 
   .hero-figure-caption {
@@ -589,12 +711,21 @@
   }
 
   .hero-copy {
-    margin-block-start: -22%;
+    gap: var(--s-3);
     padding-block-end: 0;
   }
 
+  .hero-day,
+  .hero-date {
+    max-inline-size: 60%;
+  }
+
   .hero-day {
-    font-size: clamp(2.8rem, 12vw, 3.6rem);
+    font-size: clamp(2.3rem, 10.5vw, 3.2rem);
+  }
+
+  .hero-date {
+    font-size: var(--step-0);
   }
 
   .resin-plate {

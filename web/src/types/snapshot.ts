@@ -200,6 +200,8 @@ export interface CharacterRecommendationSnapshot {
   build_status: string;
   build_check: string;
   recommended_set: string;
+  /** The meta set option the equipped artifacts satisfy; "" or absent when none does. */
+  matched_set?: string;
   weapon_target: string;
   valid_weapons: RecommendedWeaponSnapshot[];
   filtered_weapons: FilteredWeaponSnapshot[];

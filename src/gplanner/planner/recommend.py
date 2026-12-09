@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 
 from gplanner.meta.schema import (
+    ArtifactSetOption,
     MetaCharacter,
     MetaData,
     MetaTeam,
@@ -108,6 +109,8 @@ class ArtifactCheckResult:
     er_current: float | None
     er_target: float | None
     summary: str
+    # The meta set option the equipped artifacts satisfy ("" when none does).
+    matched_set: str = ""
 
     @property
     def is_ready(self) -> bool:
@@ -143,6 +146,8 @@ class CharacterEvaluation:
     building: bool
     priority: int | None
     manual_override: bool = False
+    # The meta set option the equipped artifacts satisfy ("" when none does).
+    matched_set: str = ""
 
 
 @dataclass(frozen=True)
@@ -531,9 +536,12 @@ def _stats_index(stats: Sequence[CharacterStat]) -> dict[str, float]:
     return index
 
 
+def _format_set_pieces(option: ArtifactSetOption) -> str:
+    return " / ".join(f"{piece.count}pc {piece.set_name}" for piece in option.pieces)
+
+
 def _format_set_option(meta_char: MetaCharacter) -> str:
-    top = meta_char.recommended_sets[0]
-    return " / ".join(f"{piece.count}pc {piece.set_name}" for piece in top.pieces)
+    return _format_set_pieces(meta_char.recommended_sets[0])
 
 
 def _format_num(value: float) -> str:
@@ -562,10 +570,17 @@ def _evaluate_artifacts(
         )
 
     set_counts = Counter(_norm(a.set_name) for a in char.artifacts if a.set_name.strip())
-    set_ok = any(
-        all(set_counts.get(_norm(piece.set_name), 0) >= piece.count for piece in option.pieces)
-        for option in meta_char.recommended_sets
+    matched_option = next(
+        (
+            option
+            for option in meta_char.recommended_sets
+            if all(
+                set_counts.get(_norm(piece.set_name), 0) >= piece.count for piece in option.pieces
+            )
+        ),
+        None,
     )
+    set_ok = matched_option is not None
 
     by_slot = {_normalize_slot(a.slot): a for a in char.artifacts}
     bad_slots: list[str] = []
@@ -632,6 +647,7 @@ def _evaluate_artifacts(
         er_current=er_current,
         er_target=er_target,
         summary=summary,
+        matched_set=_format_set_pieces(matched_option) if matched_option is not None else "",
     )
 
 
@@ -1362,6 +1378,7 @@ def recommend(
                 building=building,
                 priority=priority,
                 manual_override=is_manual,
+                matched_set=art.matched_set,
             )
         )
 
