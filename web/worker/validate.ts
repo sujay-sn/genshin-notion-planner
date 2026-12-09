@@ -4,6 +4,7 @@ import type {
   ArtifactSnapshot,
   ArtifactStatSnapshot,
   CharacterEntrySnapshot,
+  CharacterNeedSnapshot,
   CharacterRecommendationSnapshot,
   CharacterStatSnapshot,
   DailyNotesSnapshot,
@@ -38,6 +39,7 @@ import type {
   TeamSnapshot,
   WeaponSnapshot,
 } from "../src/types/snapshot.ts";
+import { itemKeyOf } from "../src/lib/materialKey.ts";
 
 export const MAX_INGEST_BODY_BYTES = 1_800_000;
 
@@ -409,10 +411,13 @@ function validateOverworldTask(
 ): OverworldTaskSnapshot {
   const path = `resin_plan.overworld_tasks[${idx}]`;
   const obj = asRecord(raw, path);
+  const item_id = asNullableInteger(obj.item_id, `${path}.item_id`);
+  const name = asString(obj.name, `${path}.name`);
   return {
-    page_id: asString(obj.page_id, `${path}.page_id`, true),
-    item_id: asNullableInteger(obj.item_id, `${path}.item_id`),
-    name: asString(obj.name, `${path}.name`),
+    page_id: asOptionalPageId(obj.page_id, `${path}.page_id`),
+    item_key: itemKeyOf({ item_key: obj.item_key as string | undefined, item_id, name }),
+    item_id,
+    name,
     type: asString(obj.type, `${path}.type`),
     source: asString(obj.source ?? "", `${path}.source`, true),
     region: asNullableString(obj.region, `${path}.region`),
@@ -779,16 +784,47 @@ function validateCharacterEntry(
       obj.recommendation,
       `${path}.recommendation`,
     ),
+    needs: validateNeeds(obj.needs, `${path}.needs`),
   };
+}
+
+function validateNeeds(raw: unknown, path: string): CharacterNeedSnapshot[] {
+  if (raw === undefined || raw === null) {
+    return [];
+  }
+  return asArray(raw, path).map((entry, idx) => {
+    const needPath = `${path}[${idx}]`;
+    const obj = asRecord(entry, needPath);
+    const item_id = asNullableInteger(obj.item_id, `${needPath}.item_id`);
+    const name = asString(obj.name, `${needPath}.name`);
+    return {
+      item_key: itemKeyOf({ item_key: obj.item_key as string | undefined, item_id, name }),
+      item_id,
+      name,
+      quantity: asInteger(obj.quantity, `${needPath}.quantity`, 0),
+      material_short_by: asNullableInteger(obj.material_short_by, `${needPath}.material_short_by`),
+    };
+  });
+}
+
+/** Notion page IDs are optional: snapshots built without Notion carry none. */
+function asOptionalPageId(value: unknown, path: string): string | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  return asString(value, path, true);
 }
 
 function validateMaterial(raw: unknown, idx: number): MaterialSnapshot {
   const path = `materials[${idx}]`;
   const obj = asRecord(raw, path);
+  const item_id = asNullableInteger(obj.item_id, `${path}.item_id`);
+  const name = asString(obj.name, `${path}.name`);
   return {
-    page_id: asString(obj.page_id, `${path}.page_id`, true),
-    item_id: asNullableInteger(obj.item_id, `${path}.item_id`),
-    name: asString(obj.name, `${path}.name`),
+    page_id: asOptionalPageId(obj.page_id, `${path}.page_id`),
+    item_key: itemKeyOf({ item_key: obj.item_key as string | undefined, item_id, name }),
+    item_id,
+    name,
     type: asString(obj.type, `${path}.type`),
     source: asString(obj.source ?? "", `${path}.source`, true),
     region: asNullableString(obj.region, `${path}.region`),
@@ -824,6 +860,7 @@ export function validateSnapshotV1(raw: unknown): SnapshotV1 {
     is_server_monday: asBoolean(obj.is_server_monday, "is_server_monday"),
     next_reset_utc: asIsoDate(obj.next_reset_utc, "next_reset_utc"),
     local_tz: asString(obj.local_tz, "local_tz"),
+    respawn_hours: asNullableInteger(obj.respawn_hours, "respawn_hours", 1, 720),
     notes: validateDailyNotes(obj.notes),
     resin_plan: validateResinPlan(obj.resin_plan),
     meta: validateMetaSummary(obj.meta),

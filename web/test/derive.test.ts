@@ -24,6 +24,7 @@ import {
   teamMembers,
   todayTaskKeys,
 } from "../src/lib/derive.ts";
+import { isValidMaterialKey, itemKeyOf, materialKey } from "../src/lib/materialKey.ts";
 import type { CharacterEntrySnapshot, SnapshotV1 } from "../src/types/snapshot.ts";
 
 const DEMO = demoSnapshot as SnapshotV1;
@@ -142,6 +143,31 @@ describe("free pickups", () => {
       "Chaos Core",
     ]);
     expect(groupPickups([])).toEqual([]);
+  });
+});
+
+describe("material keys", () => {
+  it("match gplanner's material_key, case for case", () => {
+    // Same inputs and outputs as tests/test_snapshot.py::test_material_key_prefers_item_id_and_cleans_names.
+    expect(materialKey(101217, "Kalpalata Lotus")).toBe("item:101217");
+    expect(materialKey(null, "  Small   Lamp Grass ")).toBe("name:small lamp grass");
+    expect(materialKey(0, "Windwheel\tAster")).toBe("name:windwheel aster");
+    expect(materialKey(null, "Bad\u0000Name")).toBe("name:badname");
+    expect(materialKey(null, "   ")).toBe("name:unknown");
+    expect(materialKey(null, "x".repeat(300))).toBe(`name:${"x".repeat(128)}`);
+  });
+
+  it("validates keys the same way the Worker does, every time", () => {
+    for (let i = 0; i < 3; i++) {
+      expect(isValidMaterialKey("item:104331")).toBe(true);
+      expect(isValidMaterialKey("name:small lamp grass")).toBe(true);
+      expect(isValidMaterialKey("name:Small Lamp Grass")).toBe(false);
+      expect(isValidMaterialKey("name:bad\u0007bell")).toBe(false);
+      expect(isValidMaterialKey("item:0")).toBe(false);
+    }
+    expect(itemKeyOf({ item_id: 7, name: "Seven" })).toBe("item:7");
+    expect(itemKeyOf({ item_key: "name:given", item_id: 7, name: "Seven" })).toBe("name:given");
+    expect(itemKeyOf({ item_key: "garbage", item_id: null, name: "Seven" })).toBe("name:seven");
   });
 });
 

@@ -422,6 +422,64 @@ describe("Worker API, D1 & R2 integration", () => {
     expect(older.recommendation?.matched_set).toBe("");
   });
 
+  it("keeps material keys, needs and respawn hours, and accepts snapshots with no page IDs", async () => {
+    const [first, ...rest] = DEMO_SNAPSHOT.characters;
+    const payload = makeSnapshot({
+      respawn_hours: 48,
+      characters: [
+        {
+          ...first,
+          page_id: null,
+          needs: [
+            { item_key: "item:104331", item_id: 104331, name: "Philosophies of Justice", quantity: 6, material_short_by: 12 },
+          ],
+        },
+        ...rest.map((c) => ({ ...c, page_id: null })),
+      ],
+      materials: DEMO_SNAPSHOT.materials.map((m) => ({ ...m, page_id: null })),
+      resin_plan: {
+        ...DEMO_SNAPSHOT.resin_plan,
+        overworld_tasks: DEMO_SNAPSHOT.resin_plan.overworld_tasks.map((t) => ({ ...t, page_id: null })),
+      },
+    });
+    const res = await SELF.fetch("http://localhost/api/ingest", {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify(payload),
+    });
+    expect(res.status).toBe(201);
+
+    const { snapshot } = (await (await SELF.fetch("http://localhost/api/dashboard")).json()) as DashboardResponse;
+    expect(snapshot.respawn_hours).toBe(48);
+    expect(snapshot.characters[0].needs).toEqual([
+      { item_key: "item:104331", item_id: 104331, name: "Philosophies of Justice", quantity: 6, material_short_by: 12 },
+    ]);
+    expect(snapshot.characters[1].needs).toEqual([]);
+    expect(snapshot.materials.every((m) => m.page_id === null)).toBe(true);
+    // Older snapshots carry no item_key: it's derived from the item ID, or the name.
+    for (const mat of snapshot.materials) {
+      expect(mat.item_key).toBe(mat.item_id ? `item:${mat.item_id}` : `name:${mat.name.toLowerCase()}`);
+    }
+    expect(snapshot.resin_plan.overworld_tasks.every((t) => t.item_key?.startsWith("item:"))).toBe(true);
+  });
+
+  it("rejects a snapshot whose needs are malformed", async () => {
+    const [first, ...rest] = DEMO_SNAPSHOT.characters;
+    const res = await SELF.fetch("http://localhost/api/ingest", {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify(
+        makeSnapshot({
+          characters: [
+            { ...first, needs: [{ item_key: "item:1", item_id: 1, name: "X", quantity: -1, material_short_by: null }] },
+            ...rest,
+          ],
+        }),
+      ),
+    });
+    expect(res.status).toBe(400);
+  });
+
   it("GET /api/snapshot/latest uses D1-first lookup and falls back to D1 payload_json when R2 key is absent", async () => {
     const payload = makeSnapshot({ title: "D1 Fallback Test" });
     const ingestRes = await SELF.fetch("http://localhost/api/ingest", {

@@ -47,7 +47,9 @@ export interface ResinStepSnapshot {
 }
 
 export interface OverworldTaskSnapshot {
-  page_id: string;
+  page_id: string | null;
+  /** "item:<HoYo item ID>" or "name:<name>"; derived from item_id/name when absent. */
+  item_key?: string;
   item_id: number | null;
   name: string;
   type: string;
@@ -229,10 +231,24 @@ export interface CharacterEntrySnapshot {
   cover: string | null;
   roster: RosterCharacterSnapshot | null;
   recommendation: CharacterRecommendationSnapshot | null;
+  /** What this build still needs, most short first. Absent from older snapshots. */
+  needs?: CharacterNeedSnapshot[];
+}
+
+export interface CharacterNeedSnapshot {
+  item_key: string;
+  item_id: number | null;
+  name: string;
+  /** How many this character's build needs. */
+  quantity: number;
+  /** The account-wide shortage of this material, not this character's share. */
+  material_short_by: number | null;
 }
 
 export interface MaterialSnapshot {
-  page_id: string;
+  page_id: string | null;
+  /** "item:<HoYo item ID>" or "name:<name>"; derived from item_id/name when absent. */
+  item_key?: string;
   item_id: number | null;
   name: string;
   type: string;
@@ -254,6 +270,8 @@ export interface SnapshotV1 {
   is_server_monday: boolean;
   next_reset_utc: string;
   local_tz: string;
+  /** Hours a collected local specialty takes to come back. Absent from older snapshots. */
+  respawn_hours?: number | null;
   notes: DailyNotesSnapshot | null;
   resin_plan: ResinPlanSnapshot;
   meta: MetaSummarySnapshot | null;

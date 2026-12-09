@@ -5,6 +5,7 @@ import type {
   ResinStepSnapshot,
 } from "../types/snapshot.ts";
 import { sanitizeHttpUrl } from "./elements.ts";
+import { itemKeyOf } from "./materialKey.ts";
 
 export const MAX_SLIDER_RESIN = 400;
 export const MAX_INPUT_RESIN = 2000;
@@ -40,7 +41,9 @@ export interface BudgeterStepAllocation extends BudgeterStepState {
 }
 
 export interface BudgeterOverworldTask {
-  pageId: string;
+  pageId: string | null;
+  /** Stable key for ticks and collection times ("item:<id>" or "name:<name>"). */
+  itemKey: string;
   name: string;
   type: string;
   source: string;
@@ -254,6 +257,7 @@ export function buildOverworldTasks(
   if (overworldTasks.length > 0) {
     return overworldTasks.map((task) => ({
       pageId: task.page_id,
+      itemKey: itemKeyOf(task),
       name: task.name,
       type: task.type,
       source: task.source,
@@ -275,6 +279,7 @@ export function buildOverworldTasks(
     )
     .map((mat) => ({
       pageId: mat.page_id,
+      itemKey: itemKeyOf(mat),
       name: mat.name,
       type: mat.type,
       source: mat.source,
