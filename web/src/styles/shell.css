@@ -1,0 +1,376 @@
+/* ---------- world backdrop ---------- */
+
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  /* The scene character's element lights the sky; gold pools faintly at the floor. */
+  background:
+    radial-gradient(70% 60% at 76% 8%, color-mix(in oklab, var(--el, var(--el-hydro)) 26%, transparent), transparent 72%),
+    radial-gradient(50% 40% at 96% 0%, color-mix(in oklab, var(--el, var(--el-hydro)) 18%, transparent), transparent 70%),
+    radial-gradient(60% 40% at 8% 100%, rgb(233 196 125 / 0.05), transparent 70%),
+    var(--ink-0);
+  transition: background 900ms var(--ease-out);
+}
+
+/* Namecards range from bright skies to near-black; screen blending keeps only their light,
+   so a dark card never muddies the scene and a bright one never drowns the text. */
+.backdrop-img {
+  position: absolute;
+  inset: 0 0 auto;
+  inline-size: 100%;
+  block-size: min(92vh, 900px);
+  max-inline-size: none;
+  object-fit: cover;
+  object-position: 60% 30%;
+  filter: blur(6px) saturate(1.3) brightness(1.05);
+  mix-blend-mode: screen;
+  opacity: 0.62;
+  -webkit-mask-image: linear-gradient(180deg, #000 30%, transparent 100%);
+  mask-image: linear-gradient(180deg, #000 30%, transparent 100%);
+}
+
+.backdrop-img[data-state="ok"] {
+  animation: backdrop-in 900ms var(--ease-out) both;
+}
+
+@keyframes backdrop-in {
+  from {
+    opacity: 0;
+    scale: 1.04;
+  }
+}
+
+.backdrop-veil {
+  position: absolute;
+  inset: 0;
+  /* Dims the scene for reading. Static at a middle strength unless scroll timelines can
+     run it: then the art is full strength at the top and sinks back as content arrives. */
+  background: rgb(11 16 32 / 0.8);
+  opacity: 0.55;
+}
+
+/* Shade the reading side only. */
+.backdrop::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, rgb(11 16 32 / 0.7) 0%, rgb(11 16 32 / 0.25) 42%, transparent 70%);
+}
+
+@supports ((animation-timeline: scroll()) and (animation-range: 0% 100%)) {
+  @media (prefers-reduced-motion: no-preference) {
+    .backdrop-veil {
+      animation: scene-dim linear both;
+      animation-timeline: scroll(root block);
+      animation-range: 0 75vh;
+    }
+
+    @keyframes scene-dim {
+      from {
+        opacity: 0;
+      }
+      to {
+        opacity: 1;
+      }
+    }
+  }
+}
+
+/* ---------- glass material ---------- */
+
+.glass {
+  position: relative;
+  isolation: isolate;
+  border-radius: var(--glass-radius, 24px);
+  background:
+    linear-gradient(180deg, rgb(255 255 255 / 0.1), rgb(255 255 255 / 0.025) 60%),
+    rgb(22 30 54 / 0.42);
+  -webkit-backdrop-filter: blur(18px) saturate(1.6);
+  backdrop-filter: blur(18px) saturate(1.6);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.28),
+    inset 0 -14px 28px -22px rgb(255 255 255 / 0.22),
+    0 24px 60px -28px rgb(0 0 0 / 0.75),
+    0 2px 6px -2px rgb(0 0 0 / 0.3);
+}
+
+.glass.is-refracting {
+  background:
+    linear-gradient(180deg, rgb(255 255 255 / 0.08), rgb(255 255 255 / 0.01) 60%),
+    rgb(22 30 54 / 0.2);
+}
+
+/* Specular sheen that follows the pointer. */
+.glass::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: radial-gradient(
+    260px circle at var(--mx, 22%) var(--my, -40px),
+    rgb(255 255 255 / 0.16),
+    transparent 62%
+  );
+  opacity: 0.6;
+  transition: opacity 360ms var(--ease-out);
+}
+
+.glass[data-lit]::before {
+  opacity: 1;
+}
+
+/* Bright rim: brighter where light would catch the top-left edge. */
+.glass::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+  padding: 1px;
+  pointer-events: none;
+  background: linear-gradient(
+    150deg,
+    rgb(255 255 255 / 0.55),
+    rgb(255 255 255 / 0.08) 32%,
+    rgb(255 255 255 / 0.04) 62%,
+    rgb(255 255 255 / 0.28)
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#000 0 0) content-box exclude,
+    linear-gradient(#000 0 0);
+}
+
+.glass > :not(.lg-defs) {
+  position: relative;
+  z-index: 1;
+}
+
+.lg-defs {
+  position: absolute;
+  inline-size: 0;
+  block-size: 0;
+  overflow: hidden;
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .glass,
+  .glass.is-refracting {
+    background: var(--ink-2);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none !important;
+  }
+}
+
+/* ---------- top navigation (wide screens) ---------- */
+
+.topnav {
+  position: fixed;
+  z-index: 20;
+  inset-block-start: 14px;
+  inset-inline: 0;
+  margin-inline: auto;
+  inline-size: min(var(--page-max), calc(100% - 2 * var(--gutter)));
+  block-size: var(--nav-h);
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: var(--s-5);
+  padding-inline: var(--s-5) var(--s-3);
+}
+
+.wordmark {
+  font-family: var(--font-display);
+  font-size: 1.3rem;
+  text-decoration: none;
+  letter-spacing: 0.02em;
+}
+
+.topnav-links {
+  display: flex;
+  gap: var(--s-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.topnav-link {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 40px;
+  padding: 0.3rem 0.95rem;
+  border-radius: var(--r-chip);
+  color: var(--text-2);
+  font-weight: 650;
+  text-decoration: none;
+  transition:
+    color var(--dur-fast) ease-out,
+    background var(--dur-fast) ease-out;
+}
+
+.topnav-link:hover {
+  color: var(--text);
+}
+
+.topnav-link[aria-current="page"] {
+  color: var(--text);
+  background: rgb(255 255 255 / 0.1);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.12);
+}
+
+.nav-status {
+  display: flex;
+  gap: var(--s-2);
+}
+
+.nav-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-block-size: 40px;
+  padding: 0.3rem 0.85rem;
+  border-radius: var(--r-chip);
+  background: rgb(10 15 30 / 0.4);
+  color: var(--text-2);
+  font-weight: 650;
+}
+
+.nav-chip .num {
+  color: var(--text);
+}
+
+.nav-chip-unit {
+  color: var(--text-3);
+  font-weight: 500;
+}
+
+.nav-chip.is-urgent {
+  color: var(--gold);
+  background: var(--gold-wash);
+  box-shadow: inset 0 0 0 1px rgb(233 196 125 / 0.35);
+}
+
+.resin-dot {
+  inline-size: 9px;
+  block-size: 9px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #c7f0ff, #5cc6f2 55%, #2e7fb8);
+  box-shadow: 0 0 8px rgb(92 198 242 / 0.7);
+}
+
+.is-urgent .resin-dot {
+  background: radial-gradient(circle at 35% 30%, #fff3d6, var(--gold) 55%, var(--gold-deep));
+  box-shadow: 0 0 10px rgb(233 196 125 / 0.8);
+}
+
+/* ---------- bottom tab bar (narrow screens) ---------- */
+
+.tabbar {
+  position: fixed;
+  z-index: 20;
+  inset-inline: 12px;
+  inset-block-end: max(12px, env(safe-area-inset-bottom, 0px));
+  block-size: var(--tab-h);
+  display: none;
+}
+
+.tabbar ul {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  block-size: 100%;
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+}
+
+.tab {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  block-size: 100%;
+  border-radius: 24px;
+  color: var(--text-2);
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-decoration: none;
+  transition:
+    color var(--dur-fast) ease-out,
+    background var(--dur-fast) ease-out;
+}
+
+.tab[aria-current="page"] {
+  color: var(--text);
+  background: rgb(255 255 255 / 0.12);
+}
+
+.tab[aria-current="page"] svg {
+  color: var(--gold);
+}
+
+/* ---------- page frame ---------- */
+
+.page {
+  inline-size: min(var(--page-max), calc(100% - 2 * var(--gutter)));
+  margin-inline: auto;
+  padding-block: calc(var(--nav-h) + 48px) var(--s-8);
+}
+
+.page-head {
+  display: grid;
+  gap: var(--s-2);
+  margin-block-end: var(--s-6);
+}
+
+.demo-ribbon {
+  position: fixed;
+  z-index: 19;
+  inset-block-start: calc(14px + var(--nav-h) + 10px);
+  inset-inline-start: 50%;
+  translate: -50% 0;
+  padding: 0.3rem 0.9rem;
+  border-radius: var(--r-chip);
+  background: rgb(10 15 30 / 0.75);
+  border: 1px solid var(--line-strong);
+  color: var(--text-2);
+  font-size: var(--step--1);
+  white-space: nowrap;
+}
+
+@media (max-width: 759px) {
+  :root {
+    --nav-h: 0px;
+  }
+
+  .topnav {
+    display: none;
+  }
+
+  .tabbar {
+    display: block;
+  }
+
+  .page {
+    padding-block: max(20px, env(safe-area-inset-top, 0px)) calc(var(--tab-h) + 40px + env(safe-area-inset-bottom, 0px));
+  }
+
+  html {
+    scroll-padding-top: 16px;
+    scroll-padding-bottom: calc(var(--tab-h) + 24px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .demo-ribbon {
+    position: static;
+    translate: none;
+    margin: 12px auto 0;
+    inline-size: fit-content;
+  }
+}

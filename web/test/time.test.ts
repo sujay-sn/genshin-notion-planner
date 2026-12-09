@@ -59,7 +59,7 @@ describe("time helpers", () => {
     expect(countdown.formattedHms).toBe("01:00:00");
   });
 
-  it("computes live server reset countdown without projecting past timestamps", () => {
+  it("computes live server reset countdown and projects a passed reset to the next day", () => {
     const nextReset = "2026-12-07T09:00:00+00:00";
     const nowMs = Date.parse("2026-12-07T08:30:00+00:00");
     const active = computeServerResetCountdown({
@@ -77,8 +77,9 @@ describe("time helpers", () => {
       mode: "live",
       nowMs: Date.parse("2026-12-07T10:00:00+00:00"),
     });
-    expect(passed.remainingSeconds).toBe(0);
-    expect(passed.formattedHms).toBe("00:00:00");
+    // Resets are daily, so a stale snapshot counts down to the next real reset.
+    expect(passed.remainingSeconds).toBe(23 * 3600);
+    expect(passed.formattedHms).toBe("23:00:00");
   });
 
   it("computes live resin regeneration clamped at 0 elapsed and capped at max_resin", () => {

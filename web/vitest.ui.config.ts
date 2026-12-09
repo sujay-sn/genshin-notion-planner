@@ -9,6 +9,7 @@ export default defineConfig({
       "test/time.test.ts",
       "test/resinBudgeter.test.ts",
       "test/components.test.tsx",
+      "test/derive.test.ts",
     ],
   },
 });

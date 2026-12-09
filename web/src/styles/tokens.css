@@ -1,0 +1,91 @@
+/*
+ * Teyvat Ledger design tokens.
+ * A night-sky base so official art carries the colour; star gold is reserved
+ * for things that need attention; each element tints only its own character.
+ */
+:root {
+  color-scheme: dark;
+
+  /* Night */
+  --ink-0: #0b1020; /* canvas behind everything */
+  --ink-1: #121a2e; /* solid surface */
+  --ink-2: #1a2440; /* raised surface */
+  --ink-3: #243154; /* hover / pressed */
+  --line: rgb(214 222 255 / 0.09);
+  --line-strong: rgb(214 222 255 / 0.16);
+
+  /* Text */
+  --text: #eef1fa;
+  --text-2: #b3bbd3;
+  --text-3: #7f89a6;
+
+  /* Signal */
+  --gold: #e9c47d;
+  --gold-deep: #b88d45;
+  --gold-wash: rgb(233 196 125 / 0.14);
+  --ok: #8fd5ae;
+  --danger: #f08b7a;
+  --focus: #f3d79a;
+
+  /* Elements (close to in-game hues, tuned for the night base) */
+  --el-pyro: #f08a52;
+  --el-hydro: #5cc6f2;
+  --el-anemo: #79d0b6;
+  --el-electro: #b48ee0;
+  --el-dendro: #a9d14b;
+  --el-cryo: #a6dcec;
+  --el-geo: #f2bf4d;
+  --el-unknown: #c3c9dd;
+  --el: var(--el-unknown);
+
+  /* Rarity */
+  --r5: #d9a85a;
+  --r4: #9a7fd0;
+  --r3: #6b9bd1;
+
+  /* Type */
+  --font-display: "Marcellus", "Cormorant Garamond", Georgia, serif;
+  --font-ui: "Manrope Variable", "Manrope", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --step--1: 0.8125rem;
+  --step-0: 0.9375rem;
+  --step-1: 1.125rem;
+  --step-2: 1.375rem;
+  --step-3: 1.75rem;
+  --step-4: clamp(2.25rem, 1.6rem + 2.6vw, 3.5rem);
+  --step-5: clamp(3rem, 1.8rem + 5vw, 5.75rem);
+
+  /* Space (4px base) */
+  --s-1: 0.25rem;
+  --s-2: 0.5rem;
+  --s-3: 0.75rem;
+  --s-4: 1rem;
+  --s-5: 1.5rem;
+  --s-6: 2rem;
+  --s-7: 3rem;
+  --s-8: 4rem;
+
+  /* Shape: larger surfaces get larger radii */
+  --r-plate: 28px;
+  --r-panel: 22px;
+  --r-card: 16px;
+  --r-chip: 999px;
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --spring: linear(0, 0.42 14%, 0.96 32%, 1.06 44%, 1.01 62%, 0.995 80%, 1);
+  --dur-fast: 140ms;
+  --dur: 260ms;
+
+  /* Layout */
+  --page-max: 1240px;
+  --gutter: clamp(1rem, 0.6rem + 1.8vw, 2rem);
+  --nav-h: 64px;
+  --tab-h: 68px;
+  --target: 24px;
+}
+
+@media (pointer: coarse) {
+  :root {
+    --target: 44px;
+  }
+}

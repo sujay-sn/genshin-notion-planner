@@ -1,0 +1,203 @@
+.roster-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-3);
+  margin-block-end: var(--s-5);
+}
+
+.roster-controls .field {
+  flex: 1 1 220px;
+  max-inline-size: 320px;
+}
+
+.element-filter {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--r-chip);
+  background: rgb(10 15 30 / 0.6);
+  border: 1px solid var(--line);
+}
+
+.element-filter button {
+  display: grid;
+  place-items: center;
+  min-inline-size: max(var(--target), 36px);
+  min-block-size: max(var(--target), 36px);
+  padding-inline: 0.6rem;
+  border: 0;
+  border-radius: var(--r-chip);
+  background: transparent;
+  color: var(--text-2);
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.element-filter button[aria-pressed="true"] {
+  background: var(--ink-3);
+  color: var(--text);
+}
+
+.element-filter button[aria-pressed="false"] .element-gem {
+  opacity: 0.55;
+  box-shadow: none;
+}
+
+/* ---------- tiles ---------- */
+
+.tile-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(46%, 168px), 1fr));
+  gap: var(--s-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tile {
+  --rim: var(--r4);
+  position: relative;
+  display: block;
+  aspect-ratio: 3 / 4;
+  overflow: hidden;
+  border-radius: var(--r-card);
+  background:
+    radial-gradient(90% 60% at 50% 22%, color-mix(in oklab, var(--el) 42%, transparent), transparent 72%),
+    linear-gradient(180deg, color-mix(in oklab, var(--el) 14%, var(--ink-2)), var(--ink-1) 70%);
+  box-shadow:
+    inset 0 0 0 1px var(--line),
+    inset 0 2px 0 color-mix(in oklab, var(--rim) 70%, transparent);
+  text-decoration: none;
+  transition:
+    translate var(--dur) var(--ease-out),
+    box-shadow var(--dur) var(--ease-out);
+}
+
+.tile.rarity-5 {
+  --rim: var(--r5);
+}
+
+.tile:hover {
+  translate: 0 -3px;
+  box-shadow:
+    inset 0 0 0 1px var(--line-strong),
+    inset 0 2px 0 var(--rim),
+    0 20px 40px -24px color-mix(in oklab, var(--el) 60%, black);
+}
+
+.tile:active {
+  translate: 0 0;
+}
+
+.tile-art {
+  position: absolute;
+  inset: 0;
+  display: block;
+}
+
+.tile-cutout {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+  object-position: 50% 12%;
+  transition: scale 500ms var(--ease-out);
+}
+
+.tile:hover .tile-cutout {
+  scale: 1.04;
+}
+
+.tile-avatar {
+  position: absolute;
+  inset-inline: 15%;
+  inset-block-start: 12%;
+  inline-size: 70%;
+  border-radius: 50%;
+}
+
+.tile-initials {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-family: var(--font-display);
+  font-size: 2.2rem;
+  color: var(--text-3);
+}
+
+.tile-priority {
+  position: absolute;
+  inset-block-start: 10px;
+  inset-inline-start: 10px;
+  display: grid;
+  place-items: center;
+  inline-size: 28px;
+  block-size: 28px;
+  border-radius: 50%;
+  background: rgb(10 15 30 / 0.72);
+  box-shadow: inset 0 0 0 1px rgb(233 196 125 / 0.5);
+  color: var(--gold);
+  font-size: 0.8rem;
+  font-weight: 800;
+}
+
+.tile-info {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 0;
+  display: grid;
+  gap: 3px;
+  padding: 2.6rem 0.85rem 0.8rem;
+  background: linear-gradient(180deg, transparent, rgb(11 16 32 / 0.82) 45%, rgb(11 16 32 / 0.96));
+}
+
+.tile-name {
+  font-family: var(--font-display);
+  font-size: 1.12rem;
+  line-height: 1.15;
+}
+
+.tile-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2);
+  color: var(--text-2);
+  font-size: var(--step--1);
+  font-weight: 650;
+}
+
+.tile-ready {
+  display: block;
+  block-size: 3px;
+  margin-block-start: 4px;
+  border-radius: var(--r-chip);
+  background: rgb(255 255 255 / 0.1);
+  overflow: hidden;
+}
+
+.tile-ready span {
+  display: block;
+  block-size: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--gold-deep), var(--gold));
+}
+
+@media (max-width: 759px) {
+  .roster-controls .field {
+    max-inline-size: none;
+    flex-basis: 100%;
+  }
+
+  .tile-grid {
+    gap: var(--s-3);
+  }
+
+  .tile-name {
+    font-size: 1rem;
+  }
+}
