@@ -124,6 +124,12 @@ class Clock:
             parsed = parsed.replace(tzinfo=self.local_tz)
         return parsed
 
+    def respawn_at(self, collected_at: str, hours: int) -> datetime:
+        """When something gathered at ``collected_at`` (a date value) is back, in UTC."""
+        if hours <= 0:
+            raise ValueError(f"hours must be positive, got {hours}")
+        return (self.parse(collected_at) + timedelta(hours=hours)).astimezone(UTC)
+
     def display_time(self, dt: datetime, now: datetime | None = None) -> str:
         """Local time for the page: "3:00 PM" today, "Sat 3:00 PM" on another day."""
         local = self.to_local(dt)
