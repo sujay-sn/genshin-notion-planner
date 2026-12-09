@@ -2,7 +2,7 @@
 
 Plans what to farm today on a Genshin Impact account (Asia server): who you're building, what materials they still need, and where to spend resin. The plan shows up in a small web app, where you also set your own builds and team pins.
 
-**Status:** M0–M11a implemented and verified locally (Notion planner + n8n meta pipeline + React/Hono Workers dashboard); M11b (Cloudflare deployment) on hold. Start with [docs/DESIGN.md](docs/DESIGN.md).
+**Status:** M0–M13 implemented and verified locally: the web app is the interface, D1 holds your settings, and Notion is an optional copy. M11b (Cloudflare deployment) is on hold. Start with [docs/DESIGN.md](docs/DESIGN.md).
 
 Commands: `gplanner run` plans the day from HoYoLAB, the weekly meta and the settings you made in the web app, writes `snapshot.json` and pushes it to `WEB_INGEST_URL`. When Notion is set up, it then copies the plan there; edits made in Notion are overwritten, so make changes in the app (`--no-notion` skips the copy). `refresh-map`, `refresh-ambr` and `sync-meta` refresh their caches, `push-web` pushes a saved snapshot, and `init-notion` sets up the Notion databases for that copy. Each takes `--dry-run`.
 
@@ -37,7 +37,7 @@ Tests never touch the network. Tests that call real APIs are marked `@pytest.mar
 
 | Path | What it is |
 |---|---|
-| [docs/DESIGN.md](docs/DESIGN.md) | The design: architecture, Notion schema, time model, failure handling, build plan |
+| [docs/DESIGN.md](docs/DESIGN.md) | The design: architecture, the optional Notion copy, time model, failure handling, build plan |
 | [docs/endpoints.md](docs/endpoints.md) | Interactive map endpoints, captured and scrubbed |
 | [data/](data/) | Domain days and material overrides, edited by hand |
 | [tools/har_summary.py](tools/har_summary.py) | Turns a browser HAR export into a scrubbed endpoint summary |
@@ -59,7 +59,7 @@ The script hides cookies, tokens, UIDs, device IDs and names. Still review the o
 
 ## Secrets
 
-Credentials go in `.env`, copied from `.env.example`. `.env`, `*.har`, `.cache/` and `logs/` are all gitignored. HoYoLAB cookies work like a login, so never commit them or paste them anywhere.
+Credentials go in `.env`, copied from `.env.example`. Only the HoYoLAB keys and `GENSHIN_UID` are required; the web app and Notion keys are optional. `.env`, `*.har`, `.cache/` and `logs/` are all gitignored. HoYoLAB cookies work like a login, so never commit them or paste them anywhere.
 
 ## Note
 

@@ -120,19 +120,20 @@ def test_notion_parent_page_and_data_sources_are_read() -> None:
     assert s.notion_ds_teams == "ds-teams"
 
 
-def test_env_example_includes_notion_ds_teams_after_daily() -> None:
+def test_env_example_puts_the_web_app_first_and_the_optional_notion_keys_last() -> None:
     env_example = project_root() / ".env.example"
     keys = [
         line.split("=", 1)[0]
         for line in env_example.read_text(encoding="utf-8").splitlines()
         if line.strip() and not line.lstrip().startswith("#") and "=" in line
     ]
-    assert "NOTION_DS_TEAMS" in keys
-    assert keys.index("NOTION_DS_TEAMS") == keys.index("NOTION_DS_DAILY") + 1
-    assert "SNAPSHOT_FILE" in keys
-    assert keys.index("WEB_INGEST_URL") == keys.index("SNAPSHOT_FILE") + 1
+    assert keys.index("WEB_INGEST_URL") == keys.index("GENSHIN_UID") + 1
     assert keys.index("WEB_INGEST_TOKEN") == keys.index("WEB_INGEST_URL") + 1
-    assert keys[-1] == "WEB_INGEST_TOKEN"
+    assert "SNAPSHOT_FILE" in keys
+    notion = [k for k in keys if k.startswith("NOTION_")]
+    assert keys[-len(notion) :] == notion
+    assert keys.index("NOTION_DS_TEAMS") == keys.index("NOTION_DS_DAILY") + 1
+    assert keys[-1] == "NOTION_MAP_BLOCK_ID"
 
 
 def test_web_ingest_settings_are_read_and_blank_means_unset() -> None:
