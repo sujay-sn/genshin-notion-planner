@@ -119,10 +119,10 @@ export function computeServerResetCountdown(params: {
     };
   }
 
-  const targetEpochMs =
-    mode === "demo"
-      ? (projectDemoNextOccurrence(nextResetUtc, nowMs) ?? parsedMs)
-      : parsedMs;
+  // Resets are daily at a fixed time, so a stale snapshot's reset projects forward
+  // to the next real one instead of sitting at zero. `mode` no longer changes this.
+  void mode;
+  const targetEpochMs = projectDemoNextOccurrence(nextResetUtc, nowMs) ?? parsedMs;
 
   const remainingSeconds = Math.max(
     0,

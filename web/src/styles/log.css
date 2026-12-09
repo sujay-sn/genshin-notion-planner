@@ -1,0 +1,147 @@
+.log {
+  display: grid;
+  /* minmax(0, 1fr) lets the wide materials table scroll inside its box instead of widening the page. */
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s-5);
+}
+
+.log .page-head {
+  margin-block-end: 0;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: var(--s-4);
+  margin: 0;
+}
+
+.facts div {
+  display: grid;
+  gap: 2px;
+}
+
+.facts dt {
+  color: var(--text-2);
+  font-size: var(--step--1);
+}
+
+.facts dd {
+  margin: 0;
+  font-weight: 650;
+}
+
+.warnings {
+  margin: var(--s-4) 0 0;
+  padding: var(--s-3) var(--s-3) var(--s-3) 2rem;
+  border-radius: var(--r-card);
+  background: rgb(233 196 125 / 0.08);
+  border: 1px solid rgb(233 196 125 / 0.3);
+}
+
+.log-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-3) var(--s-5);
+  margin-block-end: var(--s-4);
+}
+
+.log-controls .field {
+  flex: 1 1 240px;
+  max-inline-size: 360px;
+}
+
+.table-scroll {
+  /* Positioned so absolutely placed children (visually-hidden labels) stay inside the scroller. */
+  position: relative;
+  overflow-x: auto;
+  margin-inline: calc(-1 * var(--s-2));
+}
+
+.table {
+  inline-size: 100%;
+  min-inline-size: 640px;
+  border-collapse: collapse;
+}
+
+.table th,
+.table td {
+  padding: 0.6rem var(--s-2);
+  border-block-end: 1px solid var(--line);
+  text-align: start;
+  vertical-align: middle;
+}
+
+.table thead th {
+  color: var(--text-3);
+  font-size: var(--step--1);
+  font-weight: 650;
+}
+
+.table tbody th {
+  font-weight: 650;
+}
+
+.table .is-num {
+  text-align: end;
+}
+
+.table td.is-today {
+  color: var(--gold);
+  font-weight: 650;
+}
+
+.mat-cell {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+}
+
+.mat-cell img {
+  inline-size: 36px;
+  block-size: 36px;
+  object-fit: contain;
+  flex: none;
+}
+
+.mat-type {
+  display: block;
+  font-size: var(--step--1);
+  font-weight: 500;
+}
+
+.sync-list {
+  display: grid;
+  gap: var(--s-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sync-list li {
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1fr);
+  gap: var(--s-3);
+  align-items: baseline;
+}
+
+.sync-list li > span:last-child {
+  display: grid;
+}
+
+.sync-dot {
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: 50%;
+  background: var(--ok);
+  translate: 0 -1px;
+}
+
+.is-error .sync-dot {
+  background: var(--danger);
+}
+
+.sync-when {
+  font-weight: 650;
+}

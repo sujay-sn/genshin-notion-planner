@@ -5,6 +5,8 @@ export type WorkerEnv = Env & {
   readonly WEB_INGEST_TOKEN?: string;
   readonly META_R2_UPLOAD_TOKEN?: string;
   readonly META_TOKEN?: string;
+  /** "1" serves only the bundled demo snapshot and refuses every write. */
+  readonly DEMO_ONLY?: string;
 };
 
 export async function verifyBearerToken(

@@ -16,6 +16,7 @@ import type {
   MetaResponse,
   SnapshotV1,
   SyncLogsResponse,
+  TicksResponse,
 } from "../src/types/snapshot.ts";
 import { DEMO_SNAPSHOT } from "../worker/demo.ts";
 import { D1_MAX_PAYLOAD_BYTES } from "../worker/db.ts";
@@ -377,7 +378,8 @@ describe("Worker API, D1 & R2 integration", () => {
     expect(dashAuto.status).toBe(200);
     const dashAutoBody = (await dashAuto.json()) as DashboardResponse;
     expect(dashAutoBody.mode).toBe("live");
-    expect(dashAutoBody.read_only).toBe(true);
+    // The private live app is writable (ticks); only demo data is read-only.
+    expect(dashAutoBody.read_only).toBe(false);
     expect(dashAutoBody.has_ingested).toBe(true);
     expect(dashAutoBody.snapshot_id).toBe(body.snapshot_id);
     expect(dashAutoBody.snapshot.title).toBe("Sun 6 Dec — Ingested");
@@ -953,5 +955,105 @@ describe("Worker API, D1 & R2 integration", () => {
     expect(validReadRes.status).toBe(200);
     const validReadBody = (await validReadRes.json()) as MetaDataV1;
     expect(validReadBody.version).toBe("2026.12.06-test");
+  });
+
+  it("stores, lists and clears daily ticks per server day", async () => {
+    const put = (body: unknown) =>
+      SELF.fetch("http://localhost/api/ticks", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+
+    const empty = await SELF.fetch("http://localhost/api/ticks?day=2026-12-08");
+    expect(empty.status).toBe(200);
+    expect(((await empty.json()) as TicksResponse).done).toEqual([]);
+
+    expect((await put({ day: "2026-12-08", key: "run:Forsaken Rift", done: true })).status).toBe(200);
+    expect((await put({ day: "2026-12-08", key: "pickup:abc", done: true })).status).toBe(200);
+    // Ticking twice is idempotent.
+    const again = await put({ day: "2026-12-08", key: "pickup:abc", done: true });
+    expect(((await again.json()) as TicksResponse).done).toEqual(["pickup:abc", "run:Forsaken Rift"]);
+    // Another day is independent.
+    expect((await put({ day: "2026-12-09", key: "run:Forsaken Rift", done: true })).status).toBe(200);
+
+    const listed = (await (
+      await SELF.fetch("http://localhost/api/ticks?day=2026-12-08")
+    ).json()) as TicksResponse;
+    expect(listed).toEqual({ day: "2026-12-08", done: ["pickup:abc", "run:Forsaken Rift"], read_only: false });
+
+    const cleared = await put({ day: "2026-12-08", key: "pickup:abc", done: false });
+    expect(((await cleared.json()) as TicksResponse).done).toEqual(["run:Forsaken Rift"]);
+  });
+
+  it("rejects malformed tick requests with 400", async () => {
+    const put = (body: unknown) =>
+      SELF.fetch("http://localhost/api/ticks", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    expect((await SELF.fetch("http://localhost/api/ticks")).status).toBe(400);
+    expect((await SELF.fetch("http://localhost/api/ticks?day=2026-02-30")).status).toBe(400);
+    expect((await put({ day: "2026-12-08", key: "", done: true })).status).toBe(400);
+    expect((await put({ day: "2026-12-08", key: "x".repeat(201), done: true })).status).toBe(400);
+    expect((await put({ day: "2026-12-08", key: "bad\nkey", done: true })).status).toBe(400);
+    expect((await put({ day: "2026-12-08", key: "ok", done: "yes" })).status).toBe(400);
+    expect((await put(["not", "an", "object"])).status).toBe(400);
+  });
+
+  it("locks a demo. hostname to the demo snapshot and refuses every write", async () => {
+    const ingest = await SELF.fetch("http://localhost/api/ingest", {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify(makeSnapshot({ title: "Private live data" })),
+    });
+    expect(ingest.status).toBe(201);
+    await SELF.fetch("http://localhost/api/ticks", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ day: "2026-12-06", key: "run:secret", done: true }),
+    });
+
+    const dash = (await (
+      await SELF.fetch("http://demo.example.com/api/dashboard?mode=live")
+    ).json()) as DashboardResponse;
+    expect(dash.mode).toBe("demo");
+    expect(dash.read_only).toBe(true);
+    expect(dash.snapshot.title).toBe(DEMO_SNAPSHOT.title);
+    expect(dash.sync_logs).toEqual([]);
+    expect(JSON.stringify(dash)).not.toContain("Private live data");
+
+    const latest = (await (
+      await SELF.fetch("http://demo.example.com/api/snapshot/latest?mode=live")
+    ).json()) as LatestSnapshotResponse;
+    expect(latest.mode).toBe("demo");
+
+    const logs = (await (await SELF.fetch("http://demo.example.com/api/sync-logs")).json()) as SyncLogsResponse;
+    expect(logs.logs).toEqual([]);
+
+    const ticks = (await (
+      await SELF.fetch("http://demo.example.com/api/ticks?day=2026-12-06")
+    ).json()) as TicksResponse;
+    expect(ticks).toEqual({ day: "2026-12-06", done: [], read_only: true });
+
+    const writes = await Promise.all([
+      SELF.fetch("http://demo.example.com/api/ticks", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ day: "2026-12-06", key: "x", done: true }),
+      }),
+      SELF.fetch("http://demo.example.com/api/ingest", {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify(makeSnapshot()),
+      }),
+      SELF.fetch("http://demo.example.com/api/meta", {
+        method: "PUT",
+        headers: authHeaders(),
+        body: JSON.stringify(makeValidMeta()),
+      }),
+    ]);
+    expect(writes.map((r) => r.status)).toEqual([403, 403, 403]);
   });
 });

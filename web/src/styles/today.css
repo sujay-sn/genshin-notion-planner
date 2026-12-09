@@ -1,0 +1,625 @@
+/* ---------- hero ---------- */
+
+.hero {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
+  grid-template-areas: "copy figure";
+  align-items: end;
+  min-block-size: min(660px, calc(100dvh - var(--nav-h) - 80px));
+  margin-block-end: var(--s-7);
+}
+
+/* A faint aura of the focus character's element behind the figure. */
+.hero::before {
+  content: "";
+  position: absolute;
+  /* Stays inside the hero: its blur still spreads the light, without widening the page. */
+  inset: -4% 0 0 34%;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(closest-side at 50% 42%, color-mix(in oklab, var(--el) 58%, transparent), transparent 72%),
+    radial-gradient(closest-side at 50% 88%, rgb(0 0 0 / 0.5), transparent 80%);
+  filter: blur(36px);
+}
+
+/* A halo ring behind the figure: the stage a splash-art character stands on. */
+.hero-figure::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset-inline: 14% 2%;
+  inset-block-start: 4%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  border: 1px solid color-mix(in oklab, var(--el) 40%, transparent);
+  background:
+    radial-gradient(closest-side, transparent 86%, color-mix(in oklab, var(--el) 18%, transparent) 99%, transparent),
+    radial-gradient(closest-side, color-mix(in oklab, var(--el) 24%, transparent), transparent);
+  box-shadow:
+    0 0 80px -10px color-mix(in oklab, var(--el) 45%, transparent),
+    inset 0 0 60px -20px color-mix(in oklab, var(--el) 50%, transparent);
+  -webkit-mask-image: linear-gradient(180deg, #000 55%, transparent 92%);
+  mask-image: linear-gradient(180deg, #000 55%, transparent 92%);
+}
+
+.hero-copy {
+  grid-area: copy;
+  position: relative;
+  z-index: 2;
+  display: grid;
+  gap: var(--s-4);
+  align-self: center;
+  padding-block-end: var(--s-6);
+}
+
+.hero-day {
+  font-size: var(--step-5);
+  line-height: 0.95;
+  letter-spacing: -0.01em;
+  text-shadow: 0 2px 30px rgb(0 0 0 / 0.45);
+}
+
+.hero-date {
+  color: var(--text-2);
+  font-size: var(--step-1);
+  max-inline-size: 34ch;
+}
+
+.hero-date .num {
+  color: var(--text);
+  font-weight: 650;
+}
+
+.hero-figure {
+  grid-area: figure;
+  position: relative;
+  z-index: 3;
+  align-self: stretch;
+  display: grid;
+  align-items: end;
+  margin-inline-start: -22%;
+  text-decoration: none;
+}
+
+.hero-cutout-frame {
+  display: block;
+  inline-size: 100%;
+}
+
+.hero-cutout {
+  /* Starts 4% left of the figure; may reach into the page gutter but never past it. */
+  inline-size: min(112%, 104% + var(--gutter) - 2px);
+  max-inline-size: none;
+  block-size: auto;
+  margin-inline-start: -4%;
+  filter: drop-shadow(0 28px 50px rgb(0 0 0 / 0.55));
+  -webkit-mask-image: linear-gradient(180deg, #000 72%, transparent 98%);
+  mask-image: linear-gradient(180deg, #000 72%, transparent 98%);
+}
+
+.hero-figure-caption {
+  position: absolute;
+  inset-inline-end: 4%;
+  inset-block-end: 10%;
+  display: grid;
+  justify-items: end;
+  gap: 2px;
+  text-align: end;
+  opacity: 0;
+  translate: 0 6px;
+  transition:
+    opacity var(--dur) var(--ease-out),
+    translate var(--dur) var(--ease-out);
+}
+
+.hero-figure-name {
+  font-family: var(--font-display);
+  font-size: var(--step-2);
+}
+
+.hero-figure:hover .hero-figure-caption,
+.hero-figure:focus-visible .hero-figure-caption {
+  opacity: 1;
+  translate: 0 0;
+}
+
+@media (hover: none) {
+  .hero-figure-caption {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+/* ---------- resin plate ---------- */
+
+.resin-plate {
+  display: grid;
+  gap: var(--s-3);
+  max-inline-size: 30rem;
+  padding: clamp(1.25rem, 0.9rem + 1.2vw, 1.85rem);
+}
+
+.resin-figure {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+}
+
+.resin-value {
+  font-family: var(--font-display);
+  font-size: clamp(3.4rem, 2.4rem + 3.6vw, 5rem);
+  line-height: 0.9;
+}
+
+.resin-max {
+  color: var(--text-2);
+  font-size: var(--step-1);
+}
+
+.resin-meter {
+  position: relative;
+  block-size: 14px;
+  border-radius: var(--r-chip);
+  background: rgb(5 9 20 / 0.65);
+  box-shadow:
+    inset 0 1px 3px rgb(0 0 0 / 0.6),
+    0 1px 0 rgb(255 255 255 / 0.06);
+  overflow: hidden;
+}
+
+.resin-meter-fill {
+  position: relative;
+  block-size: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #2a6fa8, #5cc6f2 70%, #b5ecff);
+  box-shadow: 0 0 14px rgb(92 198 242 / 0.55);
+  transition: inline-size 600ms var(--ease-out);
+  overflow: hidden;
+}
+
+.resin-meter.is-urgent .resin-meter-fill {
+  background: linear-gradient(90deg, var(--gold-deep), var(--gold) 70%, #fff1cc);
+  box-shadow: 0 0 18px rgb(233 196 125 / 0.65);
+}
+
+/* A slow highlight drifting across the liquid's surface. */
+.resin-meter-surface {
+  position: absolute;
+  inset: 0 auto 0 0;
+  inline-size: 40%;
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.45), transparent);
+  translate: -110% 0;
+  animation: meter-sheen 4.8s ease-in-out infinite;
+}
+
+@keyframes meter-sheen {
+  to {
+    translate: 260% 0;
+  }
+}
+
+.resin-meter.is-urgent {
+  animation: urgent-breathe 2.6s ease-in-out infinite;
+}
+
+@keyframes urgent-breathe {
+  50% {
+    box-shadow:
+      inset 0 1px 3px rgb(0 0 0 / 0.6),
+      0 0 0 4px rgb(233 196 125 / 0.14);
+  }
+}
+
+.resin-message {
+  color: var(--text-2);
+}
+
+.resin-message.is-urgent {
+  color: var(--gold);
+  font-weight: 650;
+}
+
+.resin-progress {
+  padding-block-start: var(--s-3);
+  border-block-start: 1px solid var(--line);
+  color: var(--text-2);
+  font-size: var(--step--1);
+}
+
+.resin-progress .num {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.resin-done {
+  display: grid;
+  gap: var(--s-2);
+}
+
+.resin-done-title {
+  font-family: var(--font-display);
+  font-size: var(--step-3);
+  color: var(--gold);
+}
+
+.daily-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.daily-chips li {
+  padding: 0.4rem 0.85rem;
+  border-radius: var(--r-chip);
+  background: rgb(10 15 30 / 0.62);
+  border: 1px solid var(--line);
+  color: var(--text-2);
+  font-size: var(--step--1);
+  font-weight: 650;
+}
+
+.daily-chips li.is-attention {
+  color: var(--text);
+  border-color: rgb(233 196 125 / 0.32);
+  background: linear-gradient(rgb(233 196 125 / 0.1), rgb(233 196 125 / 0.04)), rgb(10 15 30 / 0.62);
+}
+
+/* ---------- task sections ---------- */
+
+.today-section {
+  margin-block-start: var(--s-7);
+}
+
+.section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s-2) var(--s-4);
+  flex-wrap: wrap;
+  margin-block-end: var(--s-4);
+}
+
+.section-head h2 {
+  font-size: var(--step-3);
+}
+
+.note {
+  margin-block-start: var(--s-3);
+}
+
+/* ---------- resin runs ---------- */
+
+.run-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr));
+  gap: var(--s-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.run-card {
+  position: relative;
+  display: grid;
+  grid-template-columns: 68px minmax(0, 1fr) auto;
+  gap: var(--s-4);
+  align-items: start;
+  padding: var(--s-4) var(--s-4) var(--s-4) var(--s-4);
+  border-radius: var(--r-card);
+  background:
+    radial-gradient(120% 90% at 0% 0%, color-mix(in oklab, var(--el) 16%, transparent), transparent 55%),
+    rgb(18 26 46 / 0.9);
+  border: 1px solid var(--line);
+  overflow: hidden;
+  transition:
+    opacity var(--dur) var(--ease-out),
+    border-color var(--dur) var(--ease-out);
+}
+
+.run-icon {
+  display: grid;
+  place-items: center;
+  inline-size: 68px;
+  block-size: 68px;
+  border-radius: 14px;
+  background:
+    radial-gradient(circle at 50% 35%, rgb(217 168 90 / 0.35), transparent 70%),
+    linear-gradient(160deg, #3a2f2a, #1f1a1c);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.08);
+}
+
+.run-icon img {
+  inline-size: 56px;
+  block-size: 56px;
+  object-fit: contain;
+}
+
+.run-icon-blank {
+  inline-size: 28px;
+  block-size: 28px;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 0.08);
+}
+
+.run-body {
+  display: grid;
+  gap: 0.2rem;
+  min-inline-size: 0;
+}
+
+.run-kind {
+  color: var(--text-3);
+  font-size: var(--step--1);
+  font-weight: 650;
+}
+
+.run-title {
+  font-size: var(--step-2);
+}
+
+.run-detail {
+  color: var(--text-2);
+}
+
+.run-detail strong {
+  color: var(--text);
+  font-weight: 650;
+}
+
+.run-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  margin-block-start: var(--s-2);
+}
+
+.run-cost {
+  font-weight: 650;
+}
+
+.run-cost .num {
+  font-size: var(--step-1);
+}
+
+.run-card.is-done {
+  opacity: 0.55;
+}
+
+.run-card.is-done .run-title {
+  text-decoration: line-through;
+  text-decoration-color: rgb(233 196 125 / 0.7);
+  text-decoration-thickness: 2px;
+}
+
+.tick {
+  display: grid;
+  place-items: center;
+  inline-size: 44px;
+  block-size: 44px;
+  border-radius: 50%;
+  border: 1.5px solid var(--line-strong);
+  background: rgb(10 15 30 / 0.5);
+  color: transparent;
+  cursor: pointer;
+  transition:
+    background var(--dur-fast) ease-out,
+    border-color var(--dur-fast) ease-out,
+    color var(--dur-fast) ease-out;
+}
+
+.tick:hover {
+  border-color: rgb(233 196 125 / 0.6);
+  color: rgb(233 196 125 / 0.55);
+}
+
+.tick[aria-pressed="true"] {
+  background: var(--gold);
+  border-color: var(--gold);
+  color: var(--ink-0);
+  animation: tick-pop 320ms var(--spring);
+}
+
+@keyframes tick-pop {
+  from {
+    scale: 0.82;
+  }
+}
+
+/* ---------- free pickups ---------- */
+
+.pickup-list {
+  container: pickups / inline-size;
+  margin: 0;
+  padding: var(--s-2);
+  list-style: none;
+  border-radius: var(--r-panel);
+  background: rgb(18 26 46 / 0.86);
+  border: 1px solid var(--line);
+}
+
+.pickup {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) auto auto auto;
+  gap: var(--s-3);
+  align-items: center;
+  padding: var(--s-3);
+  border-radius: 14px;
+  transition: opacity var(--dur) var(--ease-out);
+}
+
+.pickup + .pickup {
+  border-block-start: 1px solid var(--line);
+  border-start-start-radius: 0;
+  border-start-end-radius: 0;
+}
+
+.pickup-icon {
+  display: grid;
+  place-items: center;
+  inline-size: 48px;
+  block-size: 48px;
+  border-radius: 12px;
+  background: rgb(255 255 255 / 0.04);
+}
+
+.pickup-icon img {
+  inline-size: 40px;
+  block-size: 40px;
+  object-fit: contain;
+}
+
+.pickup-title {
+  font-weight: 700;
+}
+
+.pickup-need {
+  color: var(--gold);
+  font-weight: 650;
+}
+
+.pickup-where {
+  color: var(--text-2);
+  font-size: var(--step--1);
+}
+
+.pickup.is-done {
+  opacity: 0.5;
+}
+
+.pickup.is-done .pickup-title {
+  text-decoration: line-through;
+}
+
+@container pickups (inline-size < 520px) {
+  .pickup {
+    grid-template-columns: 44px minmax(0, 1fr) auto auto;
+  }
+
+  .pickup .avatar-stack {
+    display: none;
+  }
+}
+
+/* ---------- also open today ---------- */
+
+.open-strip {
+  display: flex;
+  gap: var(--s-3);
+  margin: 0;
+  padding: 0 0 var(--s-2);
+  list-style: none;
+  flex-wrap: wrap;
+}
+
+/* On phones the chips become one swipeable row that bleeds to the screen edge. */
+@media (width < 760px) {
+  .open-strip {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    scrollbar-width: none;
+    margin-inline: calc(-1 * var(--gutter));
+    padding-inline: var(--gutter);
+    scroll-padding-inline: var(--gutter);
+  }
+}
+
+.open-strip li {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  padding: var(--s-2) var(--s-4) var(--s-2) var(--s-2);
+  border-radius: var(--r-chip);
+  background: rgb(18 26 46 / 0.86);
+  border: 1px solid var(--line);
+  scroll-snap-align: start;
+}
+
+.open-strip img {
+  inline-size: 40px;
+  block-size: 40px;
+  object-fit: contain;
+}
+
+.open-strip span {
+  display: grid;
+  font-size: var(--step--1);
+}
+
+.open-name {
+  font-weight: 700;
+  font-size: var(--step-0);
+}
+
+/* ---------- narrow screens: art first, plate rising over it ---------- */
+
+@media (max-width: 759px) {
+  .hero {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "figure"
+      "copy";
+    min-block-size: 0;
+    margin-block-end: var(--s-6);
+  }
+
+  .hero::before {
+    inset: 0 0 40%;
+  }
+
+  .hero-figure {
+    margin-inline: calc(-1 * var(--gutter));
+    z-index: 1;
+  }
+
+  .hero-cutout {
+    inline-size: 100%;
+    margin-inline-start: 0;
+  }
+
+  .hero-figure-caption {
+    display: none;
+  }
+
+  .hero-copy {
+    margin-block-start: -22%;
+    padding-block-end: 0;
+  }
+
+  .hero-day {
+    font-size: clamp(2.8rem, 12vw, 3.6rem);
+  }
+
+  .resin-plate {
+    max-inline-size: none;
+  }
+
+  .run-card {
+    grid-template-columns: 56px minmax(0, 1fr) auto;
+    gap: var(--s-3);
+  }
+
+  .run-icon {
+    inline-size: 56px;
+    block-size: 56px;
+  }
+
+  .run-icon img {
+    inline-size: 46px;
+    block-size: 46px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .resin-meter-surface,
+  .resin-meter.is-urgent {
+    animation: none;
+  }
+}
