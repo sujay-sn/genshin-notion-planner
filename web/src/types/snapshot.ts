@@ -108,6 +108,11 @@ export interface TeamSnapshot {
   active: boolean;
   readiness_pct: number | null;
   is_ready: boolean | null;
+  /**
+   * Percent of the team's full strength this account's constellations and weapons reach,
+   * with levels, talents and artifacts assumed done. Absent in older snapshots.
+   */
+  account_potential?: number | null;
   notes: string;
   icon_url: string | null;
   members: TeamMemberSnapshot[];

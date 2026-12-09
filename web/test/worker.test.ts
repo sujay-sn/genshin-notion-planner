@@ -422,6 +422,30 @@ describe("Worker API, D1 & R2 integration", () => {
     expect(older.recommendation?.matched_set).toBe("");
   });
 
+  it("keeps each team's account potential through ingest and rejects values outside 0-100", async () => {
+    const [first, ...rest] = DEMO_SNAPSHOT.teams;
+    const payload = makeSnapshot({ teams: [{ ...first, account_potential: 77 }, ...rest] });
+    const res = await SELF.fetch("http://localhost/api/ingest", {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify(payload),
+    });
+    expect(res.status).toBe(201);
+    const dash = (await (await SELF.fetch("http://localhost/api/dashboard")).json()) as DashboardResponse;
+    const [stored, older] = dash.snapshot.teams;
+    expect(stored.account_potential).toBe(77);
+    // Older snapshots don't carry it, and it stays absent rather than turning into 0.
+    expect(older.account_potential).toBeUndefined();
+
+    const bad = makeSnapshot({ teams: [{ ...first, account_potential: 140 }, ...rest] });
+    const rejected = await SELF.fetch("http://localhost/api/ingest", {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify(bad),
+    });
+    expect(rejected.status).toBe(400);
+  });
+
   it("keeps material keys, needs and respawn hours, and accepts snapshots with no page IDs", async () => {
     const [first, ...rest] = DEMO_SNAPSHOT.characters;
     const payload = makeSnapshot({

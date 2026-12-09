@@ -273,6 +273,29 @@ describe("Teams and Log", () => {
     ).toBeInTheDocument();
   });
 
+  it("shows how much of each team's full strength the account reaches", async () => {
+    const withPotential: SnapshotV1 = {
+      ...DEMO,
+      teams: DEMO.teams.map((t, i) => ({ ...t, account_potential: [77, 81, 64][i] ?? null })),
+    };
+    installApi({ dashboard: dashboard({ snapshot: withPotential }) });
+    renderAt("/teams");
+    const active = await screen.findByRole("article", { name: "Furina Double Hydro National" });
+    expect(within(active).getByText("77%")).toBeInTheDocument();
+    expect(within(active).getByText("potential")).toBeInTheDocument();
+    expect(screen.getByText(/Potential is how much of a team's full strength/)).toBeInTheDocument();
+    const bench = screen.getByRole("heading", { level: 2, name: "On the bench" }).closest("section")!;
+    expect(within(bench).getByText(/64% potential/)).toBeInTheDocument();
+  });
+
+  it("leaves potential out for snapshots that don't have it", async () => {
+    installApi();
+    renderAt("/teams");
+    await screen.findByRole("heading", { level: 1, name: "Teams" });
+    expect(screen.queryByText("potential")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Potential is how much/)).not.toBeInTheDocument();
+  });
+
   it("keeps the detail on the Log page and blocks unsafe map links", async () => {
     const unsafe: SnapshotV1 = {
       ...DEMO,

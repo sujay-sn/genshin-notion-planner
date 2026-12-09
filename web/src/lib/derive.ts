@@ -554,7 +554,10 @@ export interface SharedMembers {
   names: string[];
 }
 
-/** The first active team that already uses some of this team's characters, and who they are. */
+/**
+ * The active team that already uses the most of this team's characters, and who they are.
+ * On a tie the earlier team in the list wins.
+ */
 export function sharedWithActive(team: TeamSnapshot, teams: readonly TeamSnapshot[]): SharedMembers | null {
   if (team.active) return null;
   const mine = new Map<number, string>();
@@ -563,14 +566,15 @@ export function sharedWithActive(team: TeamSnapshot, teams: readonly TeamSnapsho
       mine.set(slot.assigned_hoyo_id, slot.assigned_character);
     }
   }
+  let best: SharedMembers | null = null;
   for (const other of teams) {
     if (!other.active || other.key === team.key) continue;
     const names = other.slots
       .filter((slot) => slot.assigned_hoyo_id !== null && mine.has(slot.assigned_hoyo_id))
       .map((slot) => mine.get(slot.assigned_hoyo_id as number) as string);
-    if (names.length > 0) return { team: other, names };
+    if (names.length > (best?.names.length ?? 0)) best = { team: other, names };
   }
-  return null;
+  return best;
 }
 
 /** "Bennett", "Bennett and Kazuha", "Bennett, Kazuha and Yelan". */
