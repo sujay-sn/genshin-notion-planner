@@ -3,6 +3,7 @@ import type {
   CharacterSettings,
   CharacterSettingsInput,
   MaterialCollection,
+  ResinMode,
   TeamSettings,
   TeamSettingsInput,
   TeamSnapshot,
@@ -17,14 +18,24 @@ export function settingsTakeEffectNote(): string {
   return "Saved. The plan picks this up on your next gplanner run.";
 }
 
-export const EMPTY_USER_SETTINGS: UserSettings = { characters: [], teams: [], collections: [] };
+export const EMPTY_USER_SETTINGS: UserSettings = {
+  characters: [],
+  teams: [],
+  collections: [],
+  resin_mode: "balanced",
+};
 
 export function normalizeSettings(raw: UserSettings | undefined | null): UserSettings {
   return {
     characters: Array.isArray(raw?.characters) ? raw.characters : [],
     teams: Array.isArray(raw?.teams) ? raw.teams : [],
     collections: Array.isArray(raw?.collections) ? raw.collections : [],
+    resin_mode: raw?.resin_mode === "finish_first" ? "finish_first" : "balanced",
   };
+}
+
+export function saveResinMode(mode: ResinMode): Promise<{ resin_mode: ResinMode } | null> {
+  return putJson<{ resin_mode: ResinMode }>("/api/settings/resin-mode", { resin_mode: mode });
 }
 
 function clampOrNull(value: number | null | undefined, min: number, max: number): number | null {
@@ -70,16 +81,19 @@ export function sameCharacterSettings(a: CharacterSettingsInput, b: CharacterSet
   );
 }
 
-export type TeamPin = "auto" | "active" | "bench";
+export type TeamPin = "auto" | "active" | "bench" | "satisfied";
 
 export function teamPin(saved: TeamSettings | null): TeamPin {
+  if (saved?.satisfied) return "satisfied";
   if (!saved || !saved.manual_override) return "auto";
   return saved.active ? "active" : "bench";
 }
 
+/** Resume is "active": a satisfied team goes back to being built. */
 export function teamPinInput(pin: TeamPin): TeamSettingsInput {
-  if (pin === "auto") return { manual_override: false, active: false };
-  return { manual_override: true, active: pin === "active" };
+  if (pin === "auto") return { manual_override: false, active: false, satisfied: false };
+  if (pin === "satisfied") return { manual_override: true, active: false, satisfied: true };
+  return { manual_override: true, active: pin === "active", satisfied: false };
 }
 
 export function findCharacterSettings(

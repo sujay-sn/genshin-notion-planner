@@ -37,6 +37,7 @@ from gplanner.models import (
 )
 from gplanner.planner.keys import material_key
 from gplanner.planner.recommend import (
+    ROLE_PRIORITY,
     CharacterEvaluation,
     ManualCharacterOverride,
     RecommendationPlan,
@@ -66,9 +67,15 @@ def overrides_from_settings(
         for row in app.characters
         if row.manual_override
     }
-    active = frozenset(t.team_key for t in app.teams if t.manual_override and t.active)
-    benched = frozenset(t.team_key for t in app.teams if t.manual_override and not t.active)
+    pinned = [t for t in app.teams if t.manual_override and not t.satisfied]
+    active = frozenset(t.team_key for t in pinned if t.active)
+    benched = frozenset(t.team_key for t in pinned if not t.active)
     return characters, active, benched
+
+
+def satisfied_teams_from_settings(app: AppSettings) -> frozenset[str]:
+    """Teams you marked good enough for now. Auto-pilot leaves them and their characters be."""
+    return frozenset(t.team_key for t in app.teams if t.satisfied)
 
 
 def _settings_by_id(app: AppSettings) -> dict[int, CharacterSetting]:
@@ -168,27 +175,47 @@ def farm_characters(
                 build_status=ev.build_status if ev is not None else None,
                 recommended_set=ev.recommended_set if ev is not None else "",
                 build_check=ev.build_check if ev is not None else "",
+                farm_artifacts=ev.farm_artifacts if ev is not None else None,
             )
         )
     return result
 
 
 def farm_teams(plan: RecommendationPlan | None) -> list[FarmTeam]:
+    """Teams as the daily plan reads them: building teams first, in the order auto-pilot
+    picked them, and each team's members in role order (main DPS first).
+
+    The Finish first team resin mode cascades in exactly this order.
+    """
     if plan is None:
         return []
-    return [
-        FarmTeam(
-            page_id=team_key(team.key),
-            name=team.name,
-            team_key=team.key,
-            active=team.active,
-            member_pages=tuple(character_key(hid) for hid in team.member_hoyo_ids),
-            readiness_pct=team.readiness_pct,
-            archetype=team.archetype,
-            notes=team.notes,
+    picked = {key: i for i, key in enumerate(plan.active_team_keys)}
+    ordered = sorted(
+        enumerate(plan.teams),
+        key=lambda item: (picked.get(item[1].key, len(picked)), item[0]),
+    )
+    result: list[FarmTeam] = []
+    for _, team in ordered:
+        members = sorted(
+            (s for s in team.slots if s.assigned_hoyo_id is not None),
+            key=lambda s: (ROLE_PRIORITY.get(s.role, len(ROLE_PRIORITY)), s.slot_index),
         )
-        for team in plan.teams
-    ]
+        member_ids = [s.assigned_hoyo_id for s in members if s.assigned_hoyo_id is not None]
+        # Teams built without slot detail keep their member order.
+        member_ids += [hid for hid in team.member_hoyo_ids if hid not in member_ids]
+        result.append(
+            FarmTeam(
+                page_id=team_key(team.key),
+                name=team.name,
+                team_key=team.key,
+                active=team.active,
+                member_pages=tuple(character_key(hid) for hid in member_ids),
+                readiness_pct=team.readiness_pct,
+                archetype=team.archetype,
+                notes=team.notes,
+            )
+        )
+    return result
 
 
 def farm_needs(

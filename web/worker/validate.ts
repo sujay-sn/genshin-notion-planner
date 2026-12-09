@@ -29,6 +29,7 @@ import type {
   OverworldTaskSnapshot,
   RecommendedWeaponSnapshot,
   ResinBudgetSnapshot,
+  ResinMode,
   ResinPlanSnapshot,
   ResinStepSnapshot,
   RosterCharacterSnapshot,
@@ -39,6 +40,7 @@ import type {
   TeamMemberSnapshot,
   TeamSlotSnapshot,
   TeamSnapshot,
+  TeamState,
   WeaponSnapshot,
 } from "../src/types/snapshot.ts";
 import { itemKeyOf } from "../src/lib/materialKey.ts";
@@ -378,6 +380,8 @@ function validateResinBudget(raw: unknown): ResinBudgetSnapshot {
   };
 }
 
+const TEAM_STATES: readonly TeamState[] = ["building", "satisfied", "bench"];
+
 const PURPOSE_KINDS: readonly MaterialPurposeSnapshot["kind"][] = [
   "level",
   "normal",
@@ -511,7 +515,19 @@ function validateResinPlan(raw: unknown): ResinPlanSnapshot {
     overworld_tasks: overworldRaw.map((task, idx) =>
       validateOverworldTask(task, idx),
     ),
+    // Older snapshots don't say; they were all planned balanced.
+    ...(obj.mode === undefined ? {} : { mode: validateResinMode(obj.mode) }),
   };
+}
+
+const RESIN_MODES: readonly ResinMode[] = ["balanced", "finish_first"];
+
+function validateResinMode(raw: unknown): ResinMode {
+  const mode = asString(raw, "resin_plan.mode");
+  if (!(RESIN_MODES as readonly string[]).includes(mode)) {
+    fail400(`resin_plan.mode: must be one of ${RESIN_MODES.join(", ")}`);
+  }
+  return mode as ResinMode;
 }
 
 function validateMetaSummary(raw: unknown): MetaSummarySnapshot | null {
@@ -595,6 +611,14 @@ function validateTeam(raw: unknown, idx: number): TeamSnapshot {
 
   if (obj.page_id !== undefined) {
     team.page_id = asString(obj.page_id, `${path}.page_id`, true);
+  }
+  // Older snapshots don't have a state; the app falls back to `active`.
+  if (obj.state !== undefined) {
+    const state = asString(obj.state, `${path}.state`);
+    if (!(TEAM_STATES as readonly string[]).includes(state)) {
+      fail400(`${path}.state: must be one of ${TEAM_STATES.join(", ")}`);
+    }
+    team.state = state as TeamState;
   }
   // Older snapshots don't have it; null means the planner couldn't work it out.
   if (obj.account_potential !== undefined) {

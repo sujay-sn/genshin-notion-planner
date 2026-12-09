@@ -30,12 +30,14 @@ from gplanner.planner.inputs import (
     farm_needs,
     farm_teams,
     overrides_from_settings,
+    satisfied_teams_from_settings,
 )
 from gplanner.planner.recommend import (
     CharacterEvaluation,
     ManualCharacterOverride,
     RecommendationPlan,
     TeamRecommendation,
+    TeamSlotAssignment,
 )
 
 
@@ -111,12 +113,15 @@ def test_overrides_from_settings_keeps_only_what_you_set_by_hand() -> None:
             TeamSetting("a", manual_override=True, active=True),
             TeamSetting("b", manual_override=True, active=False),
             TeamSetting("c", manual_override=False, active=True),
+            # Satisfied wins over the pin it was saved with.
+            TeamSetting("d", manual_override=True, active=False, satisfied=True),
         ),
     )
     characters, active, benched = overrides_from_settings(app)
     assert characters == {10000089: ManualCharacterOverride(building=True, target_level=90)}
     assert active == {"a"}
     assert benched == {"b"}
+    assert satisfied_teams_from_settings(app) == {"d"}
 
 
 def test_build_targets_follow_auto_pilot_unless_overridden() -> None:
@@ -218,6 +223,49 @@ def test_farm_teams_link_members_by_character_key() -> None:
     assert farm.active is True
     assert farm.member_pages == ("char:10000089", "char:10000031")
     assert farm_teams(None) == []
+
+
+def test_farm_teams_put_building_teams_first_and_members_in_role_order() -> None:
+    def slot(index: int, hoyo_id: int, role: str) -> TeamSlotAssignment:
+        return TeamSlotAssignment(
+            index, f"C{hoyo_id}", role, True, f"C{hoyo_id}", hoyo_id, False, (), True
+        )
+
+    def team(key: str, active: bool, slots: tuple[TeamSlotAssignment, ...]) -> TeamRecommendation:
+        return TeamRecommendation(
+            key=key,
+            name=key,
+            archetype="",
+            mode="abyss",
+            meta_rank=1,
+            usage_pct=None,
+            meta_score_value=1.0,
+            slots=slots,
+            member_hoyo_ids=tuple(s.assigned_hoyo_id for s in slots if s.assigned_hoyo_id),
+            exact_owned=len(slots),
+            effective_owned=len(slots),
+            readiness_pct=50,
+            is_ready=False,
+            active=active,
+            notes="",
+            icon_url=None,
+        )
+
+    bench = team("bench", False, (slot(0, 1, "On-Field DPS"),))
+    second = team("second", True, (slot(0, 2, "On-Field DPS"),))
+    # The main DPS sits in slot 2 but still comes first.
+    first = team(
+        "first", True, (slot(0, 3, "Sustain"), slot(1, 4, "Sub-DPS"), slot(2, 5, "On-Field DPS"))
+    )
+    rec = RecommendationPlan(
+        teams=(bench, second, first),
+        characters=(),
+        active_team_keys=("first", "second"),
+        expanded_to_three=False,
+    )
+    farm = farm_teams(rec)
+    assert [t.team_key for t in farm] == ["first", "second", "bench"]
+    assert farm[0].member_pages == ("char:5", "char:4", "char:3")
 
 
 def test_needs_and_materials_work_out_shortages_and_respawns(clock: Clock) -> None:

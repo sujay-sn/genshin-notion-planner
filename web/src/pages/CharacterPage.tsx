@@ -140,7 +140,8 @@ export function CharacterPage() {
   const rec = char.recommendation;
   const pct = readinessPct(char);
   const work = remainingWork(char);
-  const todo = work.filter((w) => !w.ok);
+  const todo = work.filter((w) => !w.ok && !w.later);
+  const later = work.filter((w) => !w.ok && w.later);
   const done = work.filter((w) => w.ok);
   const artifactsBySlot = new Map((roster?.artifacts ?? []).map((a) => [a.slot, a]));
   const teams = sortTeamsForDisplay(
@@ -201,9 +202,9 @@ export function CharacterPage() {
         <section className="panel" aria-labelledby="status-heading">
           <div className="panel-title-row">
             <h2 id="status-heading">
-              {char.building
+              {char.building || char.build_status === "Needs Artifacts"
                 ? todo.length === 0
-                  ? "Build complete"
+                  ? "Done for now"
                   : `${todo.length} thing${todo.length === 1 ? "" : "s"} left`
                 : "Not being built"}
             </h2>
@@ -224,6 +225,16 @@ export function CharacterPage() {
                 <CheckRow key={`todo-${i}`} item={item} />
               ))}
             </ul>
+          ) : null}
+          {later.length > 0 ? (
+            <>
+              <p className="checklist-label">Perfect later</p>
+              <ul className="checklist is-later">
+                {later.map((item, i) => (
+                  <CheckRow key={`later-${i}`} item={item} />
+                ))}
+              </ul>
+            </>
           ) : null}
           {done.length > 0 ? (
             <ul className="checklist is-done">

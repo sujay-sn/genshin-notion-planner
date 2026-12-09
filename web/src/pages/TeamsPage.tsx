@@ -17,6 +17,7 @@ import {
   teamBottleneck,
   teamMembers,
   teamPlan,
+  teamState,
   unfilledKeySlots,
   type TeamMemberView,
 } from "../lib/derive.ts";
@@ -79,9 +80,14 @@ const PIN_LABEL: Record<TeamPin, string> = {
   auto: "Auto",
   active: "Keep active",
   bench: "Keep benched",
+  satisfied: "Satisfied",
 };
 
-/** How this team gets chosen: by auto-pilot, or pinned active or benched (stored in D1). */
+/**
+ * How this team gets chosen: by auto-pilot, pinned active or benched, or satisfied (good
+ * enough for now: not built, its slot goes to the next team, its characters stay with it).
+ * Stored in D1.
+ */
 function TeamPinControl({
   team,
   compact = false,
@@ -169,6 +175,11 @@ function TeamBuildPlan({ team }: { team: TeamSnapshot }) {
                 <span className="plan-kind">Artifacts</span> {work.artifacts.join(", ")}
               </p>
             ) : null}
+            {work.later.length > 0 ? (
+              <p className="plan-line is-later">
+                <span className="plan-kind">Perfect later</span> {work.later.join(", ")}
+              </p>
+            ) : null}
           </li>
         ))}
       </ol>
@@ -230,6 +241,47 @@ function ActiveTeam({ team, onPinSaved }: { team: TeamSnapshot; onPinSaved: (ok:
   );
 }
 
+/** A team that's good enough for now, with a button to build it again. */
+function SatisfiedRow({ team, onPinSaved }: { team: TeamSnapshot; onPinSaved: (ok: boolean) => void }) {
+  const { index, settings, readOnly, updateTeamSettings } = usePlanner();
+  const members = teamMembers(team, index);
+  const pct = team.readiness_pct ?? 0;
+  const resumed = teamPin(findTeamSettings(settings, team)) !== "satisfied";
+  return (
+    <li className="bench-row">
+      <span className="bench-avatars">
+        {members.map((m, i) => (
+          <Avatar key={`${m.name}-${i}`} char={m.character} name={m.name} size="sm" />
+        ))}
+      </span>
+      <span className="bench-name">
+        <span>{team.name}</span>
+        <span className="muted">
+          {[team.archetype, resumed ? "back to building from the next run" : ""]
+            .filter(Boolean)
+            .join(", ")}
+        </span>
+      </span>
+      <span className="bench-ready" aria-label={`${pct}% ready`}>
+        <span className="bench-bar">
+          <span style={{ inlineSize: `${pct}%` }} />
+        </span>
+        <span className="num">{pct}%</span>
+      </span>
+      {readOnly ? null : (
+        <button
+          type="button"
+          className="button button-quiet"
+          disabled={resumed}
+          onClick={async () => onPinSaved(await updateTeamSettings(team.key, teamPinInput("active")))}
+        >
+          Resume
+        </button>
+      )}
+    </li>
+  );
+}
+
 /** Why a benched team is on the bench, in a few words. */
 function benchReason(team: TeamSnapshot, teams: readonly TeamSnapshot[], bottleneck: TeamMemberView | null): string {
   const unfilled = unfilledKeySlots(team);
@@ -283,7 +335,8 @@ export function TeamsPage() {
   const teams = useMemo(() => sortTeamsForDisplay(snapshot?.teams ?? []), [snapshot]);
   // Focus team first, then the engine's order.
   const active = useMemo(() => buildingTeams(snapshot?.teams ?? [], characters), [snapshot, characters]);
-  const bench = teams.filter((t) => !t.active);
+  const satisfied = teams.filter((t) => teamState(t) === "satisfied");
+  const bench = teams.filter((t) => teamState(t) === "bench");
   const fieldable = teams.filter(canFieldTeam).length;
   const lead = active[0] ? teamMembers(active[0], index)[0]?.character ?? null : null;
   useScene(lead);
@@ -316,6 +369,21 @@ export function TeamsPage() {
       {active.map((team) => (
         <ActiveTeam key={team.key} team={team} onPinSaved={onPinSaved} />
       ))}
+
+      {satisfied.length > 0 ? (
+        <section className="bench" aria-labelledby="satisfied-heading">
+          <h2 id="satisfied-heading">Satisfied for now</h2>
+          <p className="muted bench-note">
+            Good enough for now. They aren't built, their slot went to the next team, and no
+            other team uses their characters.
+          </p>
+          <ul>
+            {satisfied.map((team) => (
+              <SatisfiedRow key={team.key} team={team} onPinSaved={onPinSaved} />
+            ))}
+          </ul>
+        </section>
+      ) : null}
 
       {bench.length > 0 ? (
         <section className="bench" aria-labelledby="bench-heading">

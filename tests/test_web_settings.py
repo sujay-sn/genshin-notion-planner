@@ -105,7 +105,11 @@ def test_parse_settings_reads_rows_and_skips_bad_ones() -> None:
             {"hoyo_id": "nope"},
             {"hoyo_id": 10000052, "manual_override": "yes", "priority": 500, "target_level": 2.5},
         ],
-        "teams": [*BODY["teams"], {"team_key": "  "}],
+        "teams": [
+            *BODY["teams"],
+            {"team_key": "  "},
+            {"team_key": "taser-neuv", "manual_override": True, "active": False, "satisfied": True},
+        ],
         "collections": [*BODY["collections"], {"item_key": "item:1"}],
     }
     data, warnings = parse_settings(body)
@@ -123,9 +127,19 @@ def test_parse_settings_reads_rows_and_skips_bad_ones() -> None:
             target_talents=TalentTargets(normal=6, skill=9, burst=9),
         ),
     )
-    assert data.teams == (TeamSetting("aggravate-fischl", manual_override=True, active=False),)
+    # A row without "satisfied" (an older app) reads as not satisfied.
+    assert data.teams == (
+        TeamSetting("aggravate-fischl", manual_override=True, active=False),
+        TeamSetting("taser-neuv", manual_override=True, active=False, satisfied=True),
+    )
     assert data.collections == (MaterialCollection("item:101238", "2026-12-08T12:00:00.000Z"),)
     assert len(warnings) == 3
+    # No resin mode (an older app) plans balanced; a known one is kept; anything else warns.
+    assert data.resin_mode == "balanced"
+    assert parse_settings({**BODY, "resin_mode": "finish_first"})[0].resin_mode == "finish_first"
+    odd, odd_warnings = parse_settings({**BODY, "resin_mode": "hoard"})
+    assert odd.resin_mode == "balanced"
+    assert any("resin mode" in w for w in odd_warnings)
 
     with pytest.raises(WebIngestError):
         parse_settings([])

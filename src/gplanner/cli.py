@@ -55,6 +55,7 @@ from gplanner.planner.inputs import (
     farm_needs,
     farm_teams,
     overrides_from_settings,
+    satisfied_teams_from_settings,
 )
 from gplanner.planner.needs import cost_request
 from gplanner.planner.recommend import RecommendationPlan
@@ -847,6 +848,7 @@ async def _run(
             manual_overrides=manual,
             forced_active_team_keys=forced_active,
             forced_inactive_team_keys=forced_benched,
+            satisfied_team_keys=satisfied_teams_from_settings(app.data),
         )
         active = [team.name for team in rec_plan.teams if team.active]
         active_text = ", ".join(active) if active else "none"
@@ -936,6 +938,7 @@ async def _run(
         ambr_data=ambr_data,
         warnings=page_warnings,
         map_block_id=settings.notion_map_block_id,
+        resin_mode=app.data.resin_mode,
     )
     result.page = page
     result.warnings = list(page.warnings)

@@ -43,6 +43,11 @@ MAX_WEEKLY_DISCOUNTS = 3
 DEFAULT_ESTIMATED_DAILY_RESIN = 180
 FAIR_PASS1_CHAR_RESIN_CAP = 80  # 2 boss runs or 4 domain/ley-line runs (2 Condensed)
 
+# How resin is split between the building teams, chosen in the app.
+RESIN_MODE_BALANCED = "balanced"  # every building character gets some, then priority order
+RESIN_MODE_FINISH_FIRST = "finish_first"  # one team at a time, main DPS first
+RESIN_MODES: tuple[str, ...] = (RESIN_MODE_BALANCED, RESIN_MODE_FINISH_FIRST)
+
 NON_DOMAIN_ARTIFACT_SETS: frozenset[str] = frozenset({"gladiator's finale", "wanderer's troupe"})
 
 _WEEKLY_BOSS_DROP = "Weekly boss drop"
@@ -148,6 +153,7 @@ class ResinPlan:
     total_condensed: int  # sum(step.condensed_runs for step in steps)
     deferred_weekly_bosses: tuple[str, ...] = ()
     notes: tuple[str, ...] = ()
+    mode: str = RESIN_MODE_BALANCED
 
 
 def _norm(text: str) -> str:
@@ -168,6 +174,16 @@ def _best_char_priority_key(characters: Sequence[FarmCharacter]) -> tuple[int, i
         return (2, 0, "")
     best = min(characters, key=_priority_key)
     return (1 if best.priority is None else 0, best.priority or 0, best.name)
+
+
+def _wants_artifact_resin(char: FarmCharacter) -> bool:
+    """Done levelling and still short of artifacts that resin can get.
+
+    Levelling a piece to +20 and stat targets don't need resin, so they don't count.
+    """
+    if char.build_status != "Needs Artifacts" or not char.recommended_set.strip():
+        return False
+    return char.farm_artifacts is not False
 
 
 def _merge_characters(
@@ -302,6 +318,258 @@ def _unique_step_key(
         idx += 1
 
 
+def _candidate_step(cand: _ResinCandidate, runs: int) -> ResinStep:
+    spent = runs * cand.resin_per_run
+    return ResinStep(
+        tier=cand.tier,
+        category=cand.category,
+        key=cand.key,
+        source=cand.source,
+        region=cand.region,
+        runs=runs,
+        resin_per_run=cand.resin_per_run,
+        total_resin=spent,
+        condensed_runs=runs // 2 if cand.condensed_eligible else 0,
+        single_runs=runs % 2 if cand.condensed_eligible else runs,
+        condensed_eligible=cand.condensed_eligible,
+        materials=cand.materials,
+        short_by_total=cand.short_by_total,
+        characters=tuple(c.name for c in cand.chars),
+        icon=cand.icon,
+    )
+
+
+def _artifact_domain_step(
+    eligible: Sequence[FarmCharacter],
+    remaining_resin: int,
+    *,
+    artifact_domains: ArtifactDomainMap | Mapping[str, ArtifactDomain] | None,
+    ambr_data: AmbrData | None,
+    plan_notes: list[str],
+    order: Mapping[str, int] | None = None,
+) -> ResinStep | None:
+    """One artifact domain taking all ``remaining_resin``, or None when there's nothing to farm.
+
+    Without ``order``, the domain most characters share wins, then the top priority. With it
+    (the Finish first team cascade), the domain of the character earliest in ``order`` wins.
+    """
+    if remaining_resin < DOMAIN_RESIN:
+        return None
+    # domain key -> (name, region, domain, characters by page, wanted sets)
+    found: dict[
+        str, tuple[str, str | None, ArtifactDomain | None, dict[str, FarmCharacter], list[str]]
+    ] = {}
+    for char in eligible:
+        for set_name in _parse_recommended_sets(char.recommended_set):
+            dom = _find_artifact_domain(artifact_domains, set_name)
+            if dom is None:
+                note = (
+                    f"Unmapped artifact set '{set_name}' for {char.name} "
+                    "(add to data/artifact_domains.yaml); skipped in domain budgeting."
+                )
+                if note not in plan_notes:
+                    plan_notes.append(note)
+                continue
+            entry = found.setdefault(_norm(dom.domain), (dom.domain, dom.region, dom, {}, []))
+            entry[3][char.page_id] = char
+            if all(_norm(existing) != _norm(set_name) for existing in entry[4]):
+                entry[4].append(set_name)
+    if not found:
+        return None
+
+    def rank(
+        entry: tuple[str, str | None, ArtifactDomain | None, dict[str, FarmCharacter], list[str]],
+    ) -> tuple[Any, ...]:
+        chars = list(entry[3].values())
+        if order is None:
+            return (-len(chars), _priority_key(min(chars, key=_priority_key)), entry[0])
+        first = min(order.get(c.page_id, len(order)) for c in chars)
+        return (first, -len(chars), entry[0])
+
+    domain_name, region, domain_obj, chars_map, wanted = min(found.values(), key=rank)
+    if order is None:
+        sorted_chars = tuple(sorted(chars_map.values(), key=_priority_key))
+    else:
+        sorted_chars = tuple(
+            sorted(chars_map.values(), key=lambda c: (order.get(c.page_id, len(order)), c.name))
+        )
+    wanted_sets = tuple(wanted)
+    runs = remaining_resin // DOMAIN_RESIN
+    return ResinStep(
+        tier=4,
+        category="artifact_domain",
+        key=f"Artifact — {domain_name}",
+        source=domain_name,
+        region=region,
+        runs=runs,
+        resin_per_run=DOMAIN_RESIN,
+        total_resin=runs * DOMAIN_RESIN,
+        condensed_runs=runs // 2,
+        single_runs=runs % 2,
+        condensed_eligible=True,
+        materials=wanted_sets,
+        short_by_total=None,
+        characters=tuple(c.name for c in sorted_chars),
+        icon=_artifact_set_icon(ambr_data, wanted_sets, domain_obj),
+    )
+
+
+def _allocate_balanced(
+    candidates: Sequence[_ResinCandidate],
+    remaining_resin: int,
+    *,
+    characters: Sequence[FarmCharacter],
+    teams: Sequence[FarmTeam],
+    artifact_domains: ArtifactDomainMap | Mapping[str, ArtifactDomain] | None,
+    ambr_data: AmbrData | None,
+    plan_notes: list[str],
+) -> tuple[list[ResinStep], int]:
+    """Balanced: every building character gets some resin, then the rest in priority order.
+
+    Pass 1 caps each lead character at FAIR_PASS1_CHAR_RESIN_CAP, pass 2 tops up in exact
+    priority order, and whatever is left goes to one shared artifact domain.
+    """
+    ordered = sorted(
+        candidates, key=lambda c: (c.priority_key, c.sub_tier_order, c.intra_tie_breaker)
+    )
+    allocated_runs = [0] * len(ordered)
+    pass1_spent_by_lead_char: dict[str | tuple[str, int], int] = {}
+
+    # Pass 1: Bounded fairness pass (cap per lead character at FAIR_PASS1_CHAR_RESIN_CAP)
+    for idx, cand in enumerate(ordered):
+        if remaining_resin < DOMAIN_RESIN:
+            break
+        lead_key: str | tuple[str, int] = cand.chars[0].page_id if cand.chars else ("__anon__", idx)
+        spent_by_lead = pass1_spent_by_lead_char.get(lead_key, 0)
+        cap_runs = max(0, FAIR_PASS1_CHAR_RESIN_CAP - spent_by_lead) // cand.resin_per_run
+        runs = min(cand.runs_needed, remaining_resin // cand.resin_per_run, cap_runs)
+        if runs > 0:
+            allocated_runs[idx] = runs
+            spent = runs * cand.resin_per_run
+            pass1_spent_by_lead_char[lead_key] = spent_by_lead + spent
+            remaining_resin -= spent
+
+    # Pass 2: Top-up pass in exact priority order
+    for idx, cand in enumerate(ordered):
+        if remaining_resin < DOMAIN_RESIN:
+            break
+        needed_left = cand.runs_needed - allocated_runs[idx]
+        if needed_left <= 0:
+            continue
+        add_runs = min(needed_left, remaining_resin // cand.resin_per_run)
+        if add_runs > 0:
+            allocated_runs[idx] += add_runs
+            remaining_resin -= add_runs * cand.resin_per_run
+
+    steps = [
+        _candidate_step(cand, runs)
+        for cand, runs in zip(ordered, allocated_runs, strict=True)
+        if runs > 0
+    ]
+
+    # Tier 4: one artifact domain takes the rest, for active team members done levelling.
+    active_teams = [t for t in teams if t.active]
+    if active_teams:
+        active_member_ids = {pid for t in active_teams for pid in t.member_pages}
+        artifact_pool = [c for c in characters if c.page_id in active_member_ids]
+    else:
+        artifact_pool = list(characters)
+    eligible: dict[str, FarmCharacter] = {}
+    for char in artifact_pool:
+        if _wants_artifact_resin(char):
+            eligible[char.page_id] = char
+    art_step = _artifact_domain_step(
+        list(eligible.values()),
+        remaining_resin,
+        artifact_domains=artifact_domains,
+        ambr_data=ambr_data,
+        plan_notes=plan_notes,
+    )
+    if art_step is not None:
+        steps.append(art_step)
+        remaining_resin -= art_step.total_resin
+    return steps, remaining_resin
+
+
+def _needs_artifact_farming(char: FarmCharacter) -> bool:
+    """For the cascade: artifacts resin can still get, whether or not levelling is done."""
+    if not char.recommended_set.strip():
+        return False
+    if char.farm_artifacts is not None:
+        return char.farm_artifacts
+    return char.build_status == "Needs Artifacts"
+
+
+def _allocate_finish_first(
+    candidates: Sequence[_ResinCandidate],
+    remaining_resin: int,
+    *,
+    characters: Sequence[FarmCharacter],
+    teams: Sequence[FarmTeam],
+    artifact_domains: ArtifactDomainMap | Mapping[str, ArtifactDomain] | None,
+    ambr_data: AmbrData | None,
+    plan_notes: list[str],
+) -> tuple[list[ResinStep], int]:
+    """Finish first team: a strict cascade, one building team at a time.
+
+    The first active team gets all the resin it can use, members in the order the team lists
+    them (main DPS first, then by role). Round 1 is guaranteed materials (level, talents,
+    weapon); round 2 is one artifact domain for the team. What the team can't use today falls
+    through to the next team, then to anyone not on a building team. Resin is never held back.
+    """
+    active_teams = [t for t in teams if t.active]
+    position: dict[str, tuple[int, int]] = {}
+    for t_idx, team in enumerate(active_teams):
+        for m_idx, page in enumerate(team.member_pages):
+            position.setdefault(page, (t_idx, m_idx))
+    outside = (len(active_teams), 0)
+
+    def place(cand: _ResinCandidate) -> tuple[int, int]:
+        return min((position.get(c.page_id, outside) for c in cand.chars), default=outside)
+
+    ordered = sorted(
+        candidates,
+        key=lambda c: (place(c), c.priority_key, c.sub_tier_order, c.intra_tie_breaker),
+    )
+    chars_by_page = {c.page_id: c for c in characters}
+    steps: list[ResinStep] = []
+    for t_idx in range(len(active_teams) + 1):
+        # Round 1: guaranteed materials, in cascade order.
+        for cand in ordered:
+            if place(cand)[0] != t_idx or remaining_resin < DOMAIN_RESIN:
+                continue
+            runs = min(cand.runs_needed, remaining_resin // cand.resin_per_run)
+            if runs > 0:
+                steps.append(_candidate_step(cand, runs))
+                remaining_resin -= runs * cand.resin_per_run
+        if t_idx == len(active_teams):
+            break
+        # Round 2: the team's artifacts, its earliest member first.
+        team = active_teams[t_idx]
+        eligible = [
+            chars_by_page[page]
+            for page in team.member_pages
+            if page in chars_by_page and _needs_artifact_farming(chars_by_page[page])
+        ]
+        art_step = _artifact_domain_step(
+            eligible,
+            remaining_resin,
+            artifact_domains=artifact_domains,
+            ambr_data=ambr_data,
+            plan_notes=plan_notes,
+            order={page: m_idx for m_idx, page in enumerate(team.member_pages)},
+        )
+        if art_step is not None:
+            steps.append(art_step)
+            remaining_resin -= art_step.total_resin
+    if active_teams:
+        plan_notes.append(
+            f"Finish first team: resin goes to {active_teams[0].name} first, main DPS first; "
+            "what it can't use today falls through to the next team."
+        )
+    return steps, remaining_resin
+
+
 def compute_resin_budget(
     clock: Clock,
     now: datetime,
@@ -371,8 +639,16 @@ def plan_resin_budget(
     teams: Sequence[FarmTeam] = (),
     artifact_domains: ArtifactDomainMap | Mapping[str, ArtifactDomain] | None = None,
     ambr_data: AmbrData | None = None,
+    resin_mode: str = RESIN_MODE_BALANCED,
 ) -> ResinPlan:
-    """Allocate today's resin across Tiers 1-4 and collect 0-resin overworld tasks."""
+    """Allocate today's resin across Tiers 1-4 and collect 0-resin overworld tasks.
+
+    Monday's discounted weekly bosses always go first. ``resin_mode`` decides the rest:
+    Balanced spreads it over the building characters, Finish first team cascades through
+    the building teams in order (see ``_allocate_finish_first``).
+    """
+    if resin_mode not in RESIN_MODES:
+        resin_mode = RESIN_MODE_BALANCED
     server_day = clock.server_day(now)
     is_monday = clock.is_server_monday(now)
     today = weekday_short(server_day)
@@ -690,182 +966,28 @@ def plan_resin_budget(
             )
         )
 
-    unified_candidates.sort(key=lambda c: (c.priority_key, c.sub_tier_order, c.intra_tie_breaker))
-    allocated_runs = [0] * len(unified_candidates)
-    pass1_spent_by_lead_char: dict[str | tuple[str, int], int] = {}
-
-    # Pass 1: Bounded fairness pass (cap per lead character at FAIR_PASS1_CHAR_RESIN_CAP)
-    for idx, cand in enumerate(unified_candidates):
-        if remaining_resin < DOMAIN_RESIN:
-            break
-        lead_key: str | tuple[str, int] = cand.chars[0].page_id if cand.chars else ("__anon__", idx)
-        spent_by_lead = pass1_spent_by_lead_char.get(lead_key, 0)
-        cap_runs = max(0, FAIR_PASS1_CHAR_RESIN_CAP - spent_by_lead) // cand.resin_per_run
-        runs = min(cand.runs_needed, remaining_resin // cand.resin_per_run, cap_runs)
-        if runs > 0:
-            allocated_runs[idx] = runs
-            spent = runs * cand.resin_per_run
-            pass1_spent_by_lead_char[lead_key] = spent_by_lead + spent
-            remaining_resin -= spent
-
-    # Pass 2: Top-up pass in exact priority order
-    for idx, cand in enumerate(unified_candidates):
-        if remaining_resin < DOMAIN_RESIN:
-            break
-        needed_left = cand.runs_needed - allocated_runs[idx]
-        if needed_left <= 0:
-            continue
-        add_runs = min(needed_left, remaining_resin // cand.resin_per_run)
-        if add_runs > 0:
-            allocated_runs[idx] += add_runs
-            remaining_resin -= add_runs * cand.resin_per_run
-
-    for cand, runs in zip(unified_candidates, allocated_runs, strict=True):
-        if runs <= 0:
-            continue
-        spent = runs * cand.resin_per_run
-        condensed_runs = runs // 2 if cand.condensed_eligible else 0
-        single_runs = runs % 2 if cand.condensed_eligible else runs
-        steps.append(
-            ResinStep(
-                tier=cand.tier,
-                category=cand.category,
-                key=cand.key,
-                source=cand.source,
-                region=cand.region,
-                runs=runs,
-                resin_per_run=cand.resin_per_run,
-                total_resin=spent,
-                condensed_runs=condensed_runs,
-                single_runs=single_runs,
-                condensed_eligible=cand.condensed_eligible,
-                materials=cand.materials,
-                short_by_total=cand.short_by_total,
-                characters=tuple(c.name for c in cand.chars),
-                icon=cand.icon,
-            )
+    if resin_mode == RESIN_MODE_FINISH_FIRST:
+        cascade_steps, remaining_resin = _allocate_finish_first(
+            unified_candidates,
+            remaining_resin,
+            characters=characters,
+            teams=teams,
+            artifact_domains=artifact_domains,
+            ambr_data=ambr_data,
+            plan_notes=plan_notes,
         )
-
-    # Step 5: Priority Tier 4 — Artifact Domains (Remaining Resin, 20 resin/run)
-    if remaining_resin >= DOMAIN_RESIN:
-        active_teams = [t for t in teams if t.active]
-        if active_teams:
-            active_member_ids = {pid for t in active_teams for pid in t.member_pages}
-            artifact_pool = [c for c in characters if c.page_id in active_member_ids]
-        else:
-            artifact_pool = list(characters)
-
-        # Deduplicate characters by page_id while preserving deterministic order
-        eligible_art_chars: dict[str, FarmCharacter] = {}
-        for char in artifact_pool:
-            if char.build_status == "Needs Artifacts" and char.recommended_set.strip():
-                eligible_art_chars[char.page_id] = char
-
-        # Domain key -> metadata for ranking
-        # domain_key -> {"name": str, "region": str | None, "domain_obj": ArtifactDomain | None,
-        #                "chars": dict[str, FarmCharacter], "sets": list[str]}
-        art_candidates: dict[str, dict[str, object]] = {}
-
-        def _register_art_domain(
-            domain_name: str,
-            region: str | None,
-            domain_obj: ArtifactDomain | None,
-            char: FarmCharacter,
-            set_name: str,
-        ) -> None:
-            dkey = _norm(domain_name)
-            entry = art_candidates.get(dkey)
-            if entry is None:
-                entry = {
-                    "name": domain_name,
-                    "region": region,
-                    "domain_obj": domain_obj,
-                    "chars": {},
-                    "sets": [],
-                }
-                art_candidates[dkey] = entry
-            chars_map = entry["chars"]
-            assert isinstance(chars_map, dict)
-            chars_map[char.page_id] = char
-            sets_list = entry["sets"]
-            assert isinstance(sets_list, list)
-            if all(_norm(existing) != _norm(set_name) for existing in sets_list):
-                sets_list.append(set_name)
-
-        for char in eligible_art_chars.values():
-            remaining_sets = _parse_recommended_sets(char.recommended_set)
-            if not remaining_sets:
-                continue
-            for set_name in remaining_sets:
-                dom = _find_artifact_domain(artifact_domains, set_name)
-                if dom is not None:
-                    _register_art_domain(dom.domain, dom.region, dom, char, set_name)
-                else:
-                    plan_notes.append(
-                        f"Unmapped artifact set '{set_name}' for {char.name} "
-                        "(add to data/artifact_domains.yaml); skipped in domain budgeting."
-                    )
-
-        if art_candidates:
-            ranked_art: list[
-                tuple[
-                    int,
-                    tuple[bool, int, str],
-                    str,
-                    str | None,
-                    ArtifactDomain | None,
-                    tuple[FarmCharacter, ...],
-                    tuple[str, ...],
-                ]
-            ] = []
-            for entry in art_candidates.values():
-                chars_map = entry["chars"]
-                assert isinstance(chars_map, dict)
-                sorted_chars = tuple(sorted(chars_map.values(), key=_priority_key))
-                best_char_key = _priority_key(sorted_chars[0])
-                sets_list = entry["sets"]
-                assert isinstance(sets_list, list)
-                domain_name = entry["name"]
-                assert isinstance(domain_name, str)
-                region = entry["region"]
-                assert region is None or isinstance(region, str)
-                domain_obj = entry["domain_obj"]
-                assert domain_obj is None or isinstance(domain_obj, ArtifactDomain)
-                ranked_art.append(
-                    (
-                        -len(sorted_chars),
-                        best_char_key,
-                        domain_name,
-                        region,
-                        domain_obj,
-                        sorted_chars,
-                        tuple(sets_list),
-                    )
-                )
-            ranked_art.sort(key=lambda item: (item[0], item[1], item[2]))
-            _, _, domain_name, region, domain_obj, sorted_chars, wanted_sets = ranked_art[0]
-            runs = remaining_resin // DOMAIN_RESIN
-            spent = runs * DOMAIN_RESIN
-            steps.append(
-                ResinStep(
-                    tier=4,
-                    category="artifact_domain",
-                    key=f"Artifact — {domain_name}",
-                    source=domain_name,
-                    region=region,
-                    runs=runs,
-                    resin_per_run=DOMAIN_RESIN,
-                    total_resin=spent,
-                    condensed_runs=runs // 2,
-                    single_runs=runs % 2,
-                    condensed_eligible=True,
-                    materials=wanted_sets,
-                    short_by_total=None,
-                    characters=tuple(c.name for c in sorted_chars),
-                    icon=_artifact_set_icon(ambr_data, wanted_sets, domain_obj),
-                )
-            )
-            remaining_resin -= spent
+        steps.extend(cascade_steps)
+    else:
+        balanced_steps, remaining_resin = _allocate_balanced(
+            unified_candidates,
+            remaining_resin,
+            characters=characters,
+            teams=teams,
+            artifact_domains=artifact_domains,
+            ambr_data=ambr_data,
+            plan_notes=plan_notes,
+        )
+        steps.extend(balanced_steps)
 
     # Step 6: 0-Resin Overworld Tasks
     overworld_candidates: list[tuple[tuple[int, int, str], bool, int, str, OverworldTask]] = []
@@ -918,4 +1040,5 @@ def plan_resin_budget(
         total_condensed=total_condensed,
         deferred_weekly_bosses=tuple(deferred_weekly_bosses),
         notes=tuple(plan_notes),
+        mode=resin_mode,
     )

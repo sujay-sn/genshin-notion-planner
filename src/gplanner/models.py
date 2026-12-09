@@ -475,6 +475,8 @@ class FarmCharacter:
     build_status: str | None = None
     recommended_set: str = ""
     build_check: str = ""
+    # Whether resin should go to artifacts for them. None means "go by build_status".
+    farm_artifacts: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -534,6 +536,9 @@ class TeamSetting:
     team_key: str
     manual_override: bool = False
     active: bool = False
+    # Good enough for now: not built, frees its slot, keeps its characters to itself.
+    # Wins over manual_override and active.
+    satisfied: bool = False
 
 
 @dataclass(frozen=True)
@@ -549,3 +554,5 @@ class AppSettings:
     characters: tuple[CharacterSetting, ...] = ()
     teams: tuple[TeamSetting, ...] = ()
     collections: tuple[MaterialCollection, ...] = ()
+    # How resin is split between the building teams: "balanced" or "finish_first".
+    resin_mode: str = "balanced"

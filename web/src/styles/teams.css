@@ -245,6 +245,11 @@ a.portrait:hover {
   margin-inline-end: 0.35em;
 }
 
+/* Stat targets that can wait: shown, but quieter than the work that's left. */
+.plan-line.is-later {
+  color: var(--text-3);
+}
+
 /* ---------- bench ---------- */
 
 .bench {
@@ -254,6 +259,11 @@ a.portrait:hover {
 .bench h2 {
   font-size: var(--step-3);
   margin-block-end: var(--s-4);
+}
+
+.bench-note {
+  margin-block: calc(-1 * var(--s-2)) var(--s-4);
+  max-inline-size: 62ch;
 }
 
 .bench ul {

@@ -2,6 +2,7 @@ import type {
   CharacterSettings,
   CharacterSettingsInput,
   MaterialCollection,
+  ResinMode,
   TeamSettings,
   TeamSettingsInput,
   UserSettings,
@@ -22,7 +23,24 @@ const TEAM_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/;
 const ITEM_ID_KEY_RE = /^item:[1-9]\d{0,11}$/;
 const MAX_NAME_KEY_LENGTH = 128;
 
-export const EMPTY_SETTINGS: UserSettings = { characters: [], teams: [], collections: [] };
+export const EMPTY_SETTINGS: UserSettings = {
+  characters: [],
+  teams: [],
+  collections: [],
+  resin_mode: "balanced",
+};
+
+export const RESIN_MODES: readonly ResinMode[] = ["balanced", "finish_first"];
+
+/** Body of PUT /api/settings/resin-mode: `{ "resin_mode": "balanced" | "finish_first" }`. */
+export function validateResinModeInput(raw: unknown): ResinMode {
+  const obj = asObject(raw, "body");
+  const mode = obj.resin_mode;
+  if (typeof mode !== "string" || !(RESIN_MODES as readonly string[]).includes(mode)) {
+    fail(`body.resin_mode must be one of ${RESIN_MODES.join(", ")}`);
+  }
+  return mode as ResinMode;
+}
 
 function fail(message: string): never {
   throw new HttpValidationError(400, message);
@@ -122,6 +140,8 @@ export function validateTeamSettingsInput(raw: unknown, path = "body"): TeamSett
   return {
     manual_override: asBool(obj, "manual_override", path),
     active: asBool(obj, "active", path),
+    // Optional so older exports and clients still import; missing means not satisfied.
+    satisfied: obj.satisfied === undefined ? false : asBool(obj, "satisfied", path),
   };
 }
 
@@ -213,6 +233,7 @@ interface TeamRow {
   team_key: string;
   manual_override: number;
   active: number;
+  satisfied: number;
   updated_at: string;
 }
 
@@ -236,6 +257,7 @@ function toTeam(row: TeamRow): TeamSettings {
     team_key: row.team_key,
     manual_override: row.manual_override === 1,
     active: row.active === 1,
+    satisfied: row.satisfied === 1,
     updated_at: row.updated_at,
   };
 }
@@ -255,11 +277,12 @@ const UPSERT_CHARACTER = `INSERT INTO character_settings (
     ascended_at_cap = excluded.ascended_at_cap,
     updated_at = excluded.updated_at`;
 
-const UPSERT_TEAM = `INSERT INTO team_settings (team_key, manual_override, active, updated_at)
-  VALUES (?1, ?2, ?3, ?4)
+const UPSERT_TEAM = `INSERT INTO team_settings (team_key, manual_override, active, satisfied, updated_at)
+  VALUES (?1, ?2, ?3, ?4, ?5)
   ON CONFLICT (team_key) DO UPDATE SET
     manual_override = excluded.manual_override,
     active = excluded.active,
+    satisfied = excluded.satisfied,
     updated_at = excluded.updated_at`;
 
 const UPSERT_COLLECTION = `INSERT INTO material_collections (item_key, collected_at) VALUES (?1, ?2)
@@ -295,20 +318,41 @@ function teamStatement(
 ): D1PreparedStatement {
   return db
     .prepare(UPSERT_TEAM)
-    .bind(key, input.manual_override ? 1 : 0, input.active ? 1 : 0, updatedAt);
+    .bind(
+      key,
+      input.manual_override ? 1 : 0,
+      input.active ? 1 : 0,
+      input.satisfied ? 1 : 0,
+      updatedAt,
+    );
 }
 
 export async function readSettings(db: D1Database): Promise<UserSettings> {
-  const [characters, teams, collections] = await db.batch([
+  const [characters, teams, collections, mode] = await db.batch([
     db.prepare("SELECT * FROM character_settings ORDER BY hoyo_id"),
     db.prepare("SELECT * FROM team_settings ORDER BY team_key"),
     db.prepare("SELECT item_key, collected_at FROM material_collections ORDER BY item_key"),
+    db.prepare("SELECT value FROM app_preferences WHERE key = 'resin_mode'"),
   ]);
+  const stored = (mode.results as unknown as { value: string }[])[0]?.value;
   return {
     characters: (characters.results as unknown as CharacterRow[]).map(toCharacter),
     teams: (teams.results as unknown as TeamRow[]).map(toTeam),
     collections: collections.results as unknown as MaterialCollection[],
+    resin_mode: (RESIN_MODES as readonly string[]).includes(stored ?? "")
+      ? (stored as ResinMode)
+      : "balanced",
   };
+}
+
+export async function writeResinMode(db: D1Database, mode: ResinMode, updatedAt: string): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO app_preferences (key, value, updated_at) VALUES ('resin_mode', ?1, ?2)
+       ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+    )
+    .bind(mode, updatedAt)
+    .run();
 }
 
 export async function writeCharacterSettings(

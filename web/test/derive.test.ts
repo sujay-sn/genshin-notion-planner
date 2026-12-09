@@ -357,8 +357,10 @@ describe("team build plans", () => {
     const furina = withWork(DEMO.characters.find((c) => c.name === "Furina")!);
     const plan = characterPlan(furina);
     expect(plan.guaranteed).toEqual(["Level 80 → 90", "Skill 4 → 8", "Burst 6 → 8", "Weapon 20 → 90"]);
-    expect(plan.artifacts).toEqual(["Swap Goblet", "Energy Recharge 104% of 160%"]);
-    expect(plan.left).toBe(6);
+    expect(plan.artifacts).toEqual(["Swap Goblet"]);
+    // Stat targets are "perfect later": listed, but not counted as left.
+    expect(plan.later).toEqual(["Energy Recharge 104% of 160%"]);
+    expect(plan.left).toBe(5);
     // Passed checks never count as work.
     expect(remainingWork(furina).filter((w) => w.ok).map((w) => w.label)).toEqual(["Set"]);
   });
@@ -371,7 +373,7 @@ describe("team build plans", () => {
     expect(xiangling.member.character).toBeNull();
     expect(xiangling.plan.left).toBe(0);
     expect(plan.left).toBe(plan.members.reduce((sum, m) => sum + m.plan.left, 0));
-    expect(plan.left).toBeGreaterThanOrEqual(6);
+    expect(plan.left).toBeGreaterThanOrEqual(5);
   });
 
   it("puts the team holding the top build first", () => {

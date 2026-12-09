@@ -110,6 +110,44 @@ describe("Today", () => {
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });
 
+  it("shows both building teams and marks one satisfied", async () => {
+    const { calls } = installApi();
+    renderAt("/");
+    const section = (await screen.findByRole("heading", { level: 2, name: "Building now" })).closest("section")!;
+    expect(within(section).getByRole("heading", { level: 3, name: "Furina Double Hydro National" })).toBeInTheDocument();
+    expect(within(section).getByRole("heading", { level: 3, name: "Nahida Aggravate" })).toBeInTheDocument();
+    fireEvent.click(within(section).getAllByRole("button", { name: "Mark satisfied" })[0]);
+    await waitFor(() =>
+      expect(calls).toContainEqual(
+        expect.objectContaining({
+          method: "PUT",
+          url: "/api/settings/teams/hypercarry-vaporize",
+          body: { manual_override: true, active: false, satisfied: true },
+        }),
+      ),
+    );
+    expect(await within(section).findByText(/next team in line takes its slot/)).toBeInTheDocument();
+  });
+
+  it("chooses how resin is split and says when it starts", async () => {
+    const { calls } = installApi();
+    renderAt("/");
+    const group = await screen.findByRole("group", { name: "How resin is split between the teams" });
+    expect(within(group).getByRole("button", { name: "Balanced" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(within(group).getByRole("button", { name: "Finish first team" }));
+    await waitFor(() =>
+      expect(calls).toContainEqual(
+        expect.objectContaining({
+          method: "PUT",
+          url: "/api/settings/resin-mode",
+          body: { resin_mode: "finish_first" },
+        }),
+      ),
+    );
+    expect(within(group).getByRole("button", { name: "Finish first team" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText(/Finish first team starts from your next gplanner run/)).toBeInTheDocument();
+  });
+
   it("ticks a run, saves it to the server day and remembers it locally", async () => {
     const { calls } = installApi();
     renderAt("/");
@@ -378,11 +416,21 @@ describe("Settings stored in the app", () => {
         expect.objectContaining({
           method: "PUT",
           url: "/api/settings/teams/hypercarry-vaporize",
-          body: { manual_override: true, active: false },
+          body: { manual_override: true, active: false, satisfied: false },
         }),
       ),
     );
     expect(within(group).getByRole("button", { name: "Keep benched" })).toHaveAttribute("aria-pressed", "true");
+
+    fireEvent.click(within(group).getByRole("button", { name: "Satisfied" }));
+    await waitFor(() =>
+      expect(calls).toContainEqual(
+        expect.objectContaining({
+          url: "/api/settings/teams/hypercarry-vaporize",
+          body: { manual_override: true, active: false, satisfied: true },
+        }),
+      ),
+    );
 
     fireEvent.change(screen.getByRole("combobox", { name: "How Imaginarium Mono Pyro is chosen" }), {
       target: { value: "active" },
@@ -391,7 +439,7 @@ describe("Settings stored in the app", () => {
       expect(calls).toContainEqual(
         expect.objectContaining({
           url: "/api/settings/teams/theater-mono-pyro",
-          body: { manual_override: true, active: true },
+          body: { manual_override: true, active: true, satisfied: false },
         }),
       ),
     );

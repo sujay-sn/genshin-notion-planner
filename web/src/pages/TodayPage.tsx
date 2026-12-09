@@ -1,7 +1,8 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import type {
   MaterialReasonSnapshot,
+  ResinMode,
   ResinStepSnapshot,
   SnapshotV1,
   TeamSnapshot,
@@ -36,7 +37,7 @@ import {
 } from "../lib/derive.ts";
 import { itemKeyOf } from "../lib/materialKey.ts";
 import { reasonText, visibleReasons } from "../lib/reasons.ts";
-import { findCollection } from "../lib/settings.ts";
+import { findCollection, findTeamSettings, teamPin, teamPinInput } from "../lib/settings.ts";
 import { charArtStyle, claimCharArt } from "../lib/transitions.ts";
 import { buildOverworldTasks, type BudgeterOverworldTask } from "../lib/resinBudgeter.ts";
 import {
@@ -220,6 +221,32 @@ function TodayHero({
 
 /* ---------- teams being built ---------- */
 
+/** Marks a building team good enough for now; the next run gives its slot to the next team. */
+function SatisfiedButton({ team }: { team: TeamSnapshot }) {
+  const { settings, readOnly, updateTeamSettings } = usePlanner();
+  const [note, setNote] = useState("");
+  if (readOnly) return null;
+  const marked = teamPin(findTeamSettings(settings, team)) === "satisfied";
+  const toggle = async () => {
+    // Undo before a run goes back to auto-pilot; Resume on the Teams page pins it active.
+    const ok = await updateTeamSettings(team.key, teamPinInput(marked ? "auto" : "satisfied"));
+    if (!ok) setNote("Couldn't save that. Check that the planner API is running.");
+    else if (marked) setNote("Back to building from the next run.");
+    else setNote("Satisfied from the next run. The next team in line takes its slot.");
+  };
+  return (
+    <div className="build-team-actions">
+      <button type="button" className="button button-quiet" aria-pressed={marked} onClick={() => void toggle()}>
+        {marked ? "Undo satisfied" : "Mark satisfied"}
+      </button>
+      {/* A live region rather than role="status": that role is the stale-plan banner's. */}
+      <p className="build-team-note" aria-live="polite">
+        {note}
+      </p>
+    </div>
+  );
+}
+
 function BuildTeamCard({ team, first }: { team: TeamSnapshot; first: boolean }) {
   const { index } = usePlanner();
   const plan = teamPlan(team, index);
@@ -250,19 +277,26 @@ function BuildTeamCard({ team, first }: { team: TeamSnapshot; first: boolean }) 
           </li>
         ))}
       </ul>
+      <SatisfiedButton team={team} />
     </li>
   );
 }
 
 /** The teams being built, focus team first, with what each member has left. */
-function BuildingNow({ teams }: { teams: TeamSnapshot[] }) {
+function BuildingNow({ teams, mode }: { teams: TeamSnapshot[]; mode: ResinMode }) {
   if (teams.length === 0) return null;
+  const split =
+    teams.length < 2
+      ? ""
+      : mode === "finish_first"
+        ? "The first team gets the resin; the next one gets what it can't use. "
+        : "These teams share today's resin. ";
   return (
     <section className="today-section" aria-labelledby="building-heading">
       <div className="section-head">
         <h2 id="building-heading">Building now</h2>
         <p className="muted">
-          {teams.length > 1 ? "These teams share today's resin. " : ""}
+          {split}
           <Link to="/teams">See the full build plan</Link>
         </p>
       </div>
@@ -272,6 +306,55 @@ function BuildingNow({ teams }: { teams: TeamSnapshot[] }) {
         ))}
       </ul>
     </section>
+  );
+}
+
+/* ---------- resin mode ---------- */
+
+const RESIN_MODES: readonly ResinMode[] = ["balanced", "finish_first"];
+
+const RESIN_MODE_LABEL: Record<ResinMode, string> = {
+  balanced: "Balanced",
+  finish_first: "Finish first team",
+};
+
+const RESIN_MODE_HINT: Record<ResinMode, string> = {
+  balanced: "Every character you're building gets some resin each day.",
+  finish_first:
+    "One team at a time: its main DPS first, then the rest of the team, artifacts last. What it can't use goes to the next team.",
+};
+
+/** Picks how the next run splits resin between the building teams (stored in D1). */
+function ResinModeControl({ planned }: { planned: ResinMode }) {
+  const { settings, readOnly, updateResinMode } = usePlanner();
+  const [failed, setFailed] = useState(false);
+  const chosen = settings.resin_mode ?? "balanced";
+  const choose = async (mode: ResinMode) => {
+    if (mode === chosen) return;
+    setFailed(!(await updateResinMode(mode)));
+  };
+  const note = failed
+    ? "Couldn't save that. Check that the planner API is running."
+    : chosen !== planned
+      ? `Today's plan is ${RESIN_MODE_LABEL[planned]}. ${RESIN_MODE_LABEL[chosen]} starts from your next gplanner run.`
+      : RESIN_MODE_HINT[chosen];
+  return (
+    <div className="resin-mode">
+      {readOnly ? (
+        <p className="resin-mode-current">Planned {RESIN_MODE_LABEL[planned].toLowerCase()}.</p>
+      ) : (
+        <div className="segmented" role="group" aria-label="How resin is split between the teams">
+          {RESIN_MODES.map((mode) => (
+            <button key={mode} type="button" aria-pressed={chosen === mode} onClick={() => void choose(mode)}>
+              {RESIN_MODE_LABEL[mode]}
+            </button>
+          ))}
+        </div>
+      )}
+      <p className="resin-mode-note" aria-live="polite">
+        {note}
+      </p>
+    </div>
   );
 }
 
@@ -499,7 +582,7 @@ export function TodayPage() {
         chipsFrom={behind > 0 ? planDay : null}
       />
 
-      <BuildingNow teams={buildingTeams(snapshot.teams, characters)} />
+      <BuildingNow teams={buildingTeams(snapshot.teams, characters)} mode={plan.mode ?? "balanced"} />
 
       <section className="today-section" aria-labelledby="spend-heading">
         <div className="section-head">
@@ -509,6 +592,7 @@ export function TodayPage() {
             {plan.total_condensed > 0 ? `, ${plan.total_condensed} condensed to craft` : ""}.
           </p>
         </div>
+        <ResinModeControl planned={plan.mode ?? "balanced"} />
         {runs.length === 0 ? (
           <p className="empty">Nothing to spend resin on today. Your builds have what they need.</p>
         ) : (

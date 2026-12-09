@@ -424,7 +424,9 @@ describe("Worker API, D1 & R2 integration", () => {
 
   it("keeps each team's account potential through ingest and rejects values outside 0-100", async () => {
     const [first, ...rest] = DEMO_SNAPSHOT.teams;
-    const payload = makeSnapshot({ teams: [{ ...first, account_potential: 77 }, ...rest] });
+    const payload = makeSnapshot({
+      teams: [{ ...first, account_potential: 77, state: "satisfied" }, ...rest],
+    });
     const res = await SELF.fetch("http://localhost/api/ingest", {
       method: "POST",
       headers: authHeaders(),
@@ -434,8 +436,20 @@ describe("Worker API, D1 & R2 integration", () => {
     const dash = (await (await SELF.fetch("http://localhost/api/dashboard")).json()) as DashboardResponse;
     const [stored, older] = dash.snapshot.teams;
     expect(stored.account_potential).toBe(77);
-    // Older snapshots don't carry it, and it stays absent rather than turning into 0.
+    expect(stored.state).toBe("satisfied");
+    // Older snapshots don't carry these, and they stay absent rather than getting a default.
     expect(older.account_potential).toBeUndefined();
+    expect(older.state).toBeUndefined();
+
+    const badState = makeSnapshot({
+      teams: [{ ...first, state: "resting" }, ...rest],
+    } as unknown as Partial<SnapshotV1>);
+    const rejectedState = await SELF.fetch("http://localhost/api/ingest", {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify(badState),
+    });
+    expect(rejectedState.status).toBe(400);
 
     const bad = makeSnapshot({ teams: [{ ...first, account_potential: 140 }, ...rest] });
     const rejected = await SELF.fetch("http://localhost/api/ingest", {
@@ -1198,7 +1212,7 @@ describe("Worker API, D1 & R2 integration", () => {
     };
 
     it("stores character settings, team pins and collections, and lists them", async () => {
-      expect(await getSettings()).toEqual({ characters: [], teams: [], collections: [], read_only: false });
+      expect(await getSettings()).toEqual({ characters: [], teams: [], collections: [], resin_mode: "balanced", read_only: false });
 
       const saved = await put("/api/settings/characters/10000096", arlecchino);
       expect(saved.status).toBe(200);
@@ -1213,10 +1227,26 @@ describe("Worker API, D1 & R2 integration", () => {
       const settings = await getSettings();
       expect(settings.characters).toHaveLength(1);
       expect(settings.characters[0]).toMatchObject({ hoyo_id: 10000096, priority: 2, manual_override: true });
+      // An older client that doesn't send `satisfied` leaves the team not satisfied.
       expect(settings.teams).toEqual([
-        expect.objectContaining({ team_key: "arle-vape", manual_override: true, active: false }),
+        expect.objectContaining({
+          team_key: "arle-vape",
+          manual_override: true,
+          active: false,
+          satisfied: false,
+        }),
       ]);
       expect(settings.collections).toEqual([{ item_key: "item:100055", collected_at: collectedAt }]);
+
+      expect(
+        (await put("/api/settings/teams/arle-vape", { manual_override: true, active: false, satisfied: true }))
+          .status,
+      ).toBe(200);
+      expect((await getSettings()).teams).toEqual([expect.objectContaining({ satisfied: true })]);
+      expect(
+        (await put("/api/settings/teams/arle-vape", { manual_override: true, active: false, satisfied: "yes" }))
+          .status,
+      ).toBe(400);
 
       // Unticking clears the collection.
       await put("/api/collections", { item_key: "item:100055", collected_at: null });
@@ -1227,7 +1257,7 @@ describe("Worker API, D1 & R2 integration", () => {
       await put("/api/settings/characters/10000096", arlecchino);
       const demo = (await (await SELF.fetch("http://localhost/api/dashboard")).json()) as DashboardResponse;
       expect(demo.mode).toBe("demo");
-      expect(demo.settings).toEqual({ characters: [], teams: [], collections: [] });
+      expect(demo.settings).toEqual({ characters: [], teams: [], collections: [], resin_mode: "balanced" });
 
       await SELF.fetch("http://localhost/api/ingest", {
         method: "POST",
@@ -1257,10 +1287,24 @@ describe("Worker API, D1 & R2 integration", () => {
         put("/api/collections", ["not", "an", "object"]),
       ];
       expect((await Promise.all(bad)).map((r) => r.status)).toEqual(bad.map(() => 400));
-      expect(await getSettings()).toEqual({ characters: [], teams: [], collections: [], read_only: false });
+      expect(await getSettings()).toEqual({ characters: [], teams: [], collections: [], resin_mode: "balanced", read_only: false });
 
       const big = await put("/api/settings/teams/ok-key", { manual_override: true, active: true, pad: "x".repeat(3000) });
       expect(big.status).toBe(413);
+    });
+
+    it("stores the resin mode and refuses one it doesn't know", async () => {
+      const saved = await put("/api/settings/resin-mode", { resin_mode: "finish_first" });
+      expect(saved.status).toBe(200);
+      expect(await saved.json()).toEqual({ resin_mode: "finish_first" });
+      expect((await getSettings()).resin_mode).toBe("finish_first");
+
+      expect((await put("/api/settings/resin-mode", { resin_mode: "hoard" })).status).toBe(400);
+      expect((await put("/api/settings/resin-mode", {})).status).toBe(400);
+      expect((await getSettings()).resin_mode).toBe("finish_first");
+
+      await put("/api/settings/resin-mode", { resin_mode: "balanced" });
+      expect((await getSettings()).resin_mode).toBe("balanced");
     });
 
     it("imports settings in bulk with the ingest token only", async () => {
@@ -1362,10 +1406,15 @@ describe("Worker API, D1 & R2 integration", () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ item_key: "item:1", collected_at: null }),
       }),
+      SELF.fetch("http://demo.example.com/api/settings/resin-mode", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ resin_mode: "finish_first" }),
+      }),
     ]);
-    expect(writes.map((r) => r.status)).toEqual([403, 403, 403, 403, 403, 403]);
+    expect(writes.map((r) => r.status)).toEqual([403, 403, 403, 403, 403, 403, 403]);
 
     const settings = (await (await SELF.fetch("http://demo.example.com/api/settings")).json()) as SettingsResponse;
-    expect(settings).toEqual({ characters: [], teams: [], collections: [], read_only: true });
+    expect(settings).toEqual({ characters: [], teams: [], collections: [], resin_mode: "balanced", read_only: true });
   });
 });
