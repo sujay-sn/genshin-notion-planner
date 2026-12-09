@@ -235,6 +235,7 @@ def _serialize_resin_plan(
             "overflow_resin": budget.overflow_resin,
             "is_estimated": budget.is_estimated,
         },
+        "mode": resin_plan.mode,
         "allocated_resin": resin_plan.allocated_resin,
         "unallocated_resin": resin_plan.unallocated_resin,
         "total_condensed": resin_plan.total_condensed,

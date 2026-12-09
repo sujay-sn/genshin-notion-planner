@@ -134,6 +134,12 @@ def test_parse_settings_reads_rows_and_skips_bad_ones() -> None:
     )
     assert data.collections == (MaterialCollection("item:101238", "2026-12-08T12:00:00.000Z"),)
     assert len(warnings) == 3
+    # No resin mode (an older app) plans balanced; a known one is kept; anything else warns.
+    assert data.resin_mode == "balanced"
+    assert parse_settings({**BODY, "resin_mode": "finish_first"})[0].resin_mode == "finish_first"
+    odd, odd_warnings = parse_settings({**BODY, "resin_mode": "hoard"})
+    assert odd.resin_mode == "balanced"
+    assert any("resin mode" in w for w in odd_warnings)
 
     with pytest.raises(WebIngestError):
         parse_settings([])

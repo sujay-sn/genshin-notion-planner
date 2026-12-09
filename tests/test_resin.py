@@ -28,6 +28,8 @@ from gplanner.planner.resin import (
     DEFAULT_ESTIMATED_DAILY_RESIN,
     FAIR_PASS1_CHAR_RESIN_CAP,
     NON_DOMAIN_ARTIFACT_SETS,
+    RESIN_MODE_BALANCED,
+    RESIN_MODE_FINISH_FIRST,
     RESIN_REGEN_SECONDS,
     compute_resin_budget,
     plan_resin_budget,
@@ -1432,3 +1434,122 @@ def test_d19_zero_resin_and_20_resin_leftover_uses_domain_over_boss(clock: Clock
         ("Forsaken Rift — Freedom", 2),
         ("Ley Line — Mora", 1),
     ]
+
+
+# --- Resin modes: Balanced vs Finish first team ---
+
+
+def _two_team_setup() -> tuple[
+    tuple[FarmCharacter, ...], tuple[FarmMaterial, ...], tuple[FarmNeed, ...], tuple[FarmTeam, ...]
+]:
+    chars = (
+        FarmCharacter("a1", "TeamOneDps", priority=1),
+        FarmCharacter(
+            "a2",
+            "TeamOneSupport",
+            priority=None,
+            building=False,
+            build_status="Building",
+            recommended_set="4pc Emblem of Severed Fate",
+            farm_artifacts=True,
+        ),
+        FarmCharacter("b1", "TeamTwoDps", priority=3),
+    )
+    mats = (
+        FarmMaterial(
+            "boss-a",
+            "Quelled Creeper",
+            "Boss drop",
+            source="Dendro Hypostasis",
+            farm_days=EVERY_DAY,
+            short_by=20,
+        ),
+        FarmMaterial(
+            "boss-b",
+            "Hurricane Seed",
+            "Boss drop",
+            source="Anemo Hypostasis",
+            farm_days=EVERY_DAY,
+            short_by=10,
+        ),
+    )
+    needs = (FarmNeed("a1", "boss-a", 20), FarmNeed("b1", "boss-b", 10))
+    teams = (
+        FarmTeam("t1", "Team One", "team-one", active=True, member_pages=("a1", "a2")),
+        FarmTeam("t2", "Team Two", "team-two", active=True, member_pages=("b1",)),
+    )
+    return chars, mats, needs, teams
+
+
+def test_balanced_mode_spreads_resin_over_both_teams(clock: Clock) -> None:
+    chars, mats, needs, teams = _two_team_setup()
+    plan = plan_resin_budget(
+        clock,
+        THU_20H_BEFORE_RESET,
+        notes=None,  # 180 resin
+        materials=mats,
+        characters=chars,
+        needs=needs,
+        teams=teams,
+        resin_mode=RESIN_MODE_BALANCED,
+    )
+    assert plan.mode == RESIN_MODE_BALANCED
+    runs = {s.source: s.runs for s in plan.steps}
+    # Each lead character is capped at 80 resin in pass 1, so both teams get bosses.
+    assert runs == {"Dendro Hypostasis": 2, "Anemo Hypostasis": 2}
+
+
+def test_finish_first_team_cascades_main_dps_then_artifacts_then_next_team(clock: Clock) -> None:
+    chars, mats, needs, teams = _two_team_setup()
+    domains = load_artifact_domains(ROOT / "data" / "artifact_domains.yaml")
+    plan = plan_resin_budget(
+        clock,
+        THU_20H_BEFORE_RESET,
+        notes=None,  # 180 resin
+        materials=mats,
+        characters=chars,
+        needs=needs,
+        teams=teams,
+        artifact_domains=domains,
+        resin_mode=RESIN_MODE_FINISH_FIRST,
+    )
+    assert plan.mode == RESIN_MODE_FINISH_FIRST
+    # Team One's DPS takes every boss run it needs (4 x 40), its artifacts get the last 20,
+    # even though that support is still levelling, and Team Two gets nothing today.
+    assert [(s.source, s.runs) for s in plan.steps] == [
+        ("Dendro Hypostasis", 4),
+        ("Momiji-Dyed Court", 1),
+    ]
+    assert plan.steps[1].characters == ("TeamOneSupport",)
+    assert any("Finish first team" in note for note in plan.notes)
+
+
+def test_finish_first_team_falls_through_when_the_first_team_is_done(clock: Clock) -> None:
+    chars, mats, needs, teams = _two_team_setup()
+    # Team One needs nothing today: its resin falls through to Team Two.
+    plan = plan_resin_budget(
+        clock,
+        THU_20H_BEFORE_RESET,
+        notes=None,
+        materials=mats,
+        characters=chars[2:],
+        needs=needs[1:],
+        teams=teams,
+        resin_mode=RESIN_MODE_FINISH_FIRST,
+    )
+    assert [(s.source, s.runs) for s in plan.steps] == [("Anemo Hypostasis", 4)]
+
+
+def test_unknown_resin_mode_plans_balanced(clock: Clock) -> None:
+    chars, mats, needs, teams = _two_team_setup()
+    plan = plan_resin_budget(
+        clock,
+        THU_20H_BEFORE_RESET,
+        notes=None,
+        materials=mats,
+        characters=chars,
+        needs=needs,
+        teams=teams,
+        resin_mode="hoard",
+    )
+    assert plan.mode == RESIN_MODE_BALANCED

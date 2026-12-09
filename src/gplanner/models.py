@@ -554,3 +554,5 @@ class AppSettings:
     characters: tuple[CharacterSetting, ...] = ()
     teams: tuple[TeamSetting, ...] = ()
     collections: tuple[MaterialCollection, ...] = ()
+    # How resin is split between the building teams: "balanced" or "finish_first".
+    resin_mode: str = "balanced"

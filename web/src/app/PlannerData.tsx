@@ -13,6 +13,7 @@ import type {
   CharacterEntrySnapshot,
   CharacterSettingsInput,
   DashboardResponse,
+  ResinMode,
   SnapshotV1,
   SyncLogEntry,
   TeamSettingsInput,
@@ -23,6 +24,7 @@ import {
   normalizeSettings,
   saveCharacterSettings,
   saveCollection,
+  saveResinMode,
   saveTeamSettings,
   withCharacterSettings,
   withCollection,
@@ -59,6 +61,8 @@ export interface PlannerData {
   /** Saves optimistically; resolves false (and rolls back) when the Worker refuses. */
   updateCharacterSettings: (hoyoId: number, input: CharacterSettingsInput) => Promise<boolean>;
   updateTeamSettings: (teamKey: string, input: TeamSettingsInput) => Promise<boolean>;
+  /** How the next run splits resin between the building teams. */
+  updateResinMode: (mode: ResinMode) => Promise<boolean>;
   /** Records (or clears, with null) when a material was last gathered, so its timer restarts. */
   recordCollection: (itemKey: string, collectedAt: string | null) => Promise<boolean>;
 }
@@ -180,6 +184,21 @@ export function PlannerDataProvider({ children }: { children: ReactNode }) {
     [readOnly],
   );
 
+  const updateResinMode = useCallback(
+    async (mode: ResinMode) => {
+      if (readOnly) return false;
+      const before = settingsRef.current;
+      setSettings({ ...before, resin_mode: mode });
+      const saved = await saveResinMode(mode);
+      if (!saved) {
+        setSettings(before);
+        return false;
+      }
+      return true;
+    },
+    [readOnly],
+  );
+
   const recordCollection = useCallback(
     async (itemKey: string, collectedAt: string | null) => {
       if (readOnly) return false;
@@ -221,6 +240,7 @@ export function PlannerDataProvider({ children }: { children: ReactNode }) {
       settings,
       updateCharacterSettings,
       updateTeamSettings,
+      updateResinMode,
       recordCollection,
     }),
     [
@@ -237,6 +257,7 @@ export function PlannerDataProvider({ children }: { children: ReactNode }) {
       settings,
       updateCharacterSettings,
       updateTeamSettings,
+      updateResinMode,
       recordCollection,
     ],
   );

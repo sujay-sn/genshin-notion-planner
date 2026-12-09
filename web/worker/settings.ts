@@ -2,6 +2,7 @@ import type {
   CharacterSettings,
   CharacterSettingsInput,
   MaterialCollection,
+  ResinMode,
   TeamSettings,
   TeamSettingsInput,
   UserSettings,
@@ -22,7 +23,24 @@ const TEAM_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/;
 const ITEM_ID_KEY_RE = /^item:[1-9]\d{0,11}$/;
 const MAX_NAME_KEY_LENGTH = 128;
 
-export const EMPTY_SETTINGS: UserSettings = { characters: [], teams: [], collections: [] };
+export const EMPTY_SETTINGS: UserSettings = {
+  characters: [],
+  teams: [],
+  collections: [],
+  resin_mode: "balanced",
+};
+
+export const RESIN_MODES: readonly ResinMode[] = ["balanced", "finish_first"];
+
+/** Body of PUT /api/settings/resin-mode: `{ "resin_mode": "balanced" | "finish_first" }`. */
+export function validateResinModeInput(raw: unknown): ResinMode {
+  const obj = asObject(raw, "body");
+  const mode = obj.resin_mode;
+  if (typeof mode !== "string" || !(RESIN_MODES as readonly string[]).includes(mode)) {
+    fail(`body.resin_mode must be one of ${RESIN_MODES.join(", ")}`);
+  }
+  return mode as ResinMode;
+}
 
 function fail(message: string): never {
   throw new HttpValidationError(400, message);
@@ -310,16 +328,31 @@ function teamStatement(
 }
 
 export async function readSettings(db: D1Database): Promise<UserSettings> {
-  const [characters, teams, collections] = await db.batch([
+  const [characters, teams, collections, mode] = await db.batch([
     db.prepare("SELECT * FROM character_settings ORDER BY hoyo_id"),
     db.prepare("SELECT * FROM team_settings ORDER BY team_key"),
     db.prepare("SELECT item_key, collected_at FROM material_collections ORDER BY item_key"),
+    db.prepare("SELECT value FROM app_preferences WHERE key = 'resin_mode'"),
   ]);
+  const stored = (mode.results as unknown as { value: string }[])[0]?.value;
   return {
     characters: (characters.results as unknown as CharacterRow[]).map(toCharacter),
     teams: (teams.results as unknown as TeamRow[]).map(toTeam),
     collections: collections.results as unknown as MaterialCollection[],
+    resin_mode: (RESIN_MODES as readonly string[]).includes(stored ?? "")
+      ? (stored as ResinMode)
+      : "balanced",
   };
+}
+
+export async function writeResinMode(db: D1Database, mode: ResinMode, updatedAt: string): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO app_preferences (key, value, updated_at) VALUES ('resin_mode', ?1, ?2)
+       ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+    )
+    .bind(mode, updatedAt)
+    .run();
 }
 
 export async function writeCharacterSettings(

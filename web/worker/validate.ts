@@ -29,6 +29,7 @@ import type {
   OverworldTaskSnapshot,
   RecommendedWeaponSnapshot,
   ResinBudgetSnapshot,
+  ResinMode,
   ResinPlanSnapshot,
   ResinStepSnapshot,
   RosterCharacterSnapshot,
@@ -514,7 +515,19 @@ function validateResinPlan(raw: unknown): ResinPlanSnapshot {
     overworld_tasks: overworldRaw.map((task, idx) =>
       validateOverworldTask(task, idx),
     ),
+    // Older snapshots don't say; they were all planned balanced.
+    ...(obj.mode === undefined ? {} : { mode: validateResinMode(obj.mode) }),
   };
+}
+
+const RESIN_MODES: readonly ResinMode[] = ["balanced", "finish_first"];
+
+function validateResinMode(raw: unknown): ResinMode {
+  const mode = asString(raw, "resin_plan.mode");
+  if (!(RESIN_MODES as readonly string[]).includes(mode)) {
+    fail400(`resin_plan.mode: must be one of ${RESIN_MODES.join(", ")}`);
+  }
+  return mode as ResinMode;
 }
 
 function validateMetaSummary(raw: unknown): MetaSummarySnapshot | null {

@@ -85,6 +85,8 @@ export interface OverworldTaskSnapshot {
 
 export interface ResinPlanSnapshot {
   budget: ResinBudgetSnapshot;
+  /** The resin mode this plan was made with. Absent in older snapshots. */
+  mode?: ResinMode;
   allocated_resin: number;
   unallocated_resin: number;
   total_condensed: number;
@@ -529,10 +531,18 @@ export interface MaterialCollection {
   collected_at: string;
 }
 
+/**
+ * How resin is split between the building teams. "balanced" gives every building character
+ * some; "finish_first" spends it one team at a time, main DPS first.
+ */
+export type ResinMode = "balanced" | "finish_first";
+
 export interface UserSettings {
   characters: CharacterSettings[];
   teams: TeamSettings[];
   collections: MaterialCollection[];
+  /** Missing from older Workers; the planner then plans balanced. */
+  resin_mode?: ResinMode;
 }
 
 export interface SettingsResponse extends UserSettings {

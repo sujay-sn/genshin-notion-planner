@@ -27,6 +27,7 @@ from gplanner.models import (
     TalentTargets,
     TeamSetting,
 )
+from gplanner.planner.resin import RESIN_MODE_BALANCED, RESIN_MODES
 from gplanner.web.client import HEADERS, WebIngestError
 
 _RETRYABLE_STATUSES = frozenset({429, 500, 502, 503, 504})
@@ -122,10 +123,16 @@ def parse_settings(body: Any) -> tuple[AppSettings, tuple[str, ...]]:
             continue
         collections[key] = MaterialCollection(item_key=key, collected_at=at)
 
+    resin_mode = body.get("resin_mode", RESIN_MODE_BALANCED)
+    if resin_mode not in RESIN_MODES:
+        warnings.append(f"App settings: resin mode {resin_mode!r} isn't known. Used balanced.")
+        resin_mode = RESIN_MODE_BALANCED
+
     data = AppSettings(
         characters=tuple(characters[k] for k in sorted(characters)),
         teams=tuple(teams[k] for k in sorted(teams)),
         collections=tuple(collections[k] for k in sorted(collections)),
+        resin_mode=resin_mode,
     )
     return data, tuple(warnings)
 
@@ -266,7 +273,11 @@ async def fetch_settings(
         assert isinstance(body, Mapping)
         try:
             _write_cache(
-                cache_dir, {k: body.get(k, []) for k in ("characters", "teams", "collections")}
+                cache_dir,
+                {
+                    **{k: body.get(k, []) for k in ("characters", "teams", "collections")},
+                    "resin_mode": data.resin_mode,
+                },
             )
         except OSError as exc:
             warnings = (*warnings, f"App settings weren't saved for next time: {exc}")

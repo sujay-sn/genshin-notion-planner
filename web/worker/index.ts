@@ -45,11 +45,13 @@ import {
   readSettings,
   validateCharacterSettingsInput,
   validateCollectionUpdate,
+  validateResinModeInput,
   validateSettingsImport,
   validateTeamKey,
   validateTeamSettingsInput,
   writeCharacterSettings,
   writeCollection,
+  writeResinMode,
   writeTeamSettings,
 } from "./settings.ts";
 import {
@@ -581,6 +583,12 @@ app.put("/api/settings/teams/:teamKey", async (c) => {
   );
   const saved = await writeTeamSettings(c.env.DB, teamKey, input, new Date().toISOString());
   return c.json(saved, 200);
+});
+
+app.put("/api/settings/resin-mode", async (c) => {
+  const mode = validateResinModeInput(await readBoundedJsonBody(c.req.raw, MAX_SETTINGS_BODY_BYTES));
+  await writeResinMode(c.env.DB, mode, new Date().toISOString());
+  return c.json({ resin_mode: mode }, 200);
 });
 
 app.put("/api/collections", async (c) => {

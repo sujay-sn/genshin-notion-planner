@@ -37,6 +37,7 @@ from gplanner.models import (
 )
 from gplanner.planner.keys import material_key
 from gplanner.planner.recommend import (
+    ROLE_PRIORITY,
     CharacterEvaluation,
     ManualCharacterOverride,
     RecommendationPlan,
@@ -181,21 +182,40 @@ def farm_characters(
 
 
 def farm_teams(plan: RecommendationPlan | None) -> list[FarmTeam]:
+    """Teams as the daily plan reads them: building teams first, in the order auto-pilot
+    picked them, and each team's members in role order (main DPS first).
+
+    The Finish first team resin mode cascades in exactly this order.
+    """
     if plan is None:
         return []
-    return [
-        FarmTeam(
-            page_id=team_key(team.key),
-            name=team.name,
-            team_key=team.key,
-            active=team.active,
-            member_pages=tuple(character_key(hid) for hid in team.member_hoyo_ids),
-            readiness_pct=team.readiness_pct,
-            archetype=team.archetype,
-            notes=team.notes,
+    picked = {key: i for i, key in enumerate(plan.active_team_keys)}
+    ordered = sorted(
+        enumerate(plan.teams),
+        key=lambda item: (picked.get(item[1].key, len(picked)), item[0]),
+    )
+    result: list[FarmTeam] = []
+    for _, team in ordered:
+        members = sorted(
+            (s for s in team.slots if s.assigned_hoyo_id is not None),
+            key=lambda s: (ROLE_PRIORITY.get(s.role, len(ROLE_PRIORITY)), s.slot_index),
         )
-        for team in plan.teams
-    ]
+        member_ids = [s.assigned_hoyo_id for s in members if s.assigned_hoyo_id is not None]
+        # Teams built without slot detail keep their member order.
+        member_ids += [hid for hid in team.member_hoyo_ids if hid not in member_ids]
+        result.append(
+            FarmTeam(
+                page_id=team_key(team.key),
+                name=team.name,
+                team_key=team.key,
+                active=team.active,
+                member_pages=tuple(character_key(hid) for hid in member_ids),
+                readiness_pct=team.readiness_pct,
+                archetype=team.archetype,
+                notes=team.notes,
+            )
+        )
+    return result
 
 
 def farm_needs(

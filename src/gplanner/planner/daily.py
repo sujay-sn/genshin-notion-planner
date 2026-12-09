@@ -34,6 +34,7 @@ from gplanner.planner.classify import (
 from gplanner.planner.keys import pickup_tick_key, run_tick_key
 from gplanner.planner.resin import (
     CONDENSED_RESIN_COST,
+    RESIN_MODE_BALANCED,
     OverworldTask,
     ResinBudget,
     ResinPlan,
@@ -453,6 +454,7 @@ def build_daily(
     ambr_data: AmbrData | None = None,
     warnings: Sequence[str] = (),
     map_block_id: str | None = None,
+    resin_mode: str = RESIN_MODE_BALANCED,
 ) -> DailyPage:
     """The whole page for the server day ``now`` falls in."""
     day = clock.server_day(now)
@@ -467,6 +469,7 @@ def build_daily(
         teams=teams,
         artifact_domains=artifact_domains,
         ambr_data=ambr_data,
+        resin_mode=resin_mode,
     )
     all_warnings = [*warnings, *unclassified_warnings(materials, characters, needs)]
 

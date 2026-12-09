@@ -129,6 +129,25 @@ describe("Today", () => {
     expect(await within(section).findByText(/next team in line takes its slot/)).toBeInTheDocument();
   });
 
+  it("chooses how resin is split and says when it starts", async () => {
+    const { calls } = installApi();
+    renderAt("/");
+    const group = await screen.findByRole("group", { name: "How resin is split between the teams" });
+    expect(within(group).getByRole("button", { name: "Balanced" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(within(group).getByRole("button", { name: "Finish first team" }));
+    await waitFor(() =>
+      expect(calls).toContainEqual(
+        expect.objectContaining({
+          method: "PUT",
+          url: "/api/settings/resin-mode",
+          body: { resin_mode: "finish_first" },
+        }),
+      ),
+    );
+    expect(within(group).getByRole("button", { name: "Finish first team" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText(/Finish first team starts from your next gplanner run/)).toBeInTheDocument();
+  });
+
   it("ticks a run, saves it to the server day and remembers it locally", async () => {
     const { calls } = installApi();
     renderAt("/");

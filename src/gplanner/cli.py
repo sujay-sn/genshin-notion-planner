@@ -938,6 +938,7 @@ async def _run(
         ambr_data=ambr_data,
         warnings=page_warnings,
         map_block_id=settings.notion_map_block_id,
+        resin_mode=app.data.resin_mode,
     )
     result.page = page
     result.warnings = list(page.warnings)

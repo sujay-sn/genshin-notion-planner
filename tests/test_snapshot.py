@@ -248,6 +248,7 @@ def test_snapshot_standalone_daily_shape_and_null_notes(clock: Clock) -> None:
     assert all(m["page_id"] is None for m in decoded["materials"])
     assert decoded["resin_plan"]["overworld_tasks"][0]["page_id"] is None
     assert decoded["resin_plan"]["budget"]["is_estimated"] is True
+    assert decoded["resin_plan"]["mode"] == "balanced"
     assert len(decoded["resin_plan"]["overworld_tasks"]) == 1
     assert decoded["resin_plan"]["overworld_tasks"][0]["back_at_utc"] == "2026-11-26T21:30:00+00:00"
     assert decoded["resin_plan"]["overworld_tasks"][0]["item_key"] == "item:101217"
