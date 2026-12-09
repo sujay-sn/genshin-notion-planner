@@ -423,7 +423,7 @@ export interface SyncLogsResponse {
 
 export interface DashboardResponse {
   mode: "demo" | "live";
-  read_only: true;
+  read_only: boolean;
   has_ingested: boolean;
   snapshot_id: string | null;
   ingested_at: string | null;
@@ -447,4 +447,18 @@ export interface MetaResponse {
 export interface ApiErrorResponse {
   error: string;
   has_ingested?: boolean;
+}
+
+// Daily tick-off state (D1 `daily_ticks`)
+
+export interface TicksResponse {
+  day: string;
+  done: string[];
+  read_only: boolean;
+}
+
+export interface TickUpdateRequest {
+  day: string;
+  key: string;
+  done: boolean;
 }

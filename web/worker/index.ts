@@ -9,6 +9,7 @@ import type {
   MetaIngestResponse,
   MetaResponse,
   SnapshotV1,
+  TicksResponse,
 } from "../src/types/snapshot.ts";
 import {
   optionalMetaReadAuth,
@@ -33,6 +34,13 @@ import {
   SNAPSHOT_LATEST_KEY,
 } from "./r2.ts";
 import {
+  isValidServerDay,
+  listTicks,
+  MAX_TICK_BODY_BYTES,
+  validateTickUpdate,
+  writeTick,
+} from "./ticks.ts";
+import {
   HttpValidationError,
   readBoundedJsonBody,
   validateMetaV1,
@@ -54,6 +62,20 @@ function logJson(
     console.error(payload);
   } else {
     console.log(payload);
+  }
+}
+
+/**
+ * The public showcase runs on a `demo.` hostname (or with DEMO_ONLY=1): it only
+ * ever serves the bundled, scrubbed demo snapshot and refuses every write, so it
+ * can never expose or change live data.
+ */
+function isDemoHost(c: Context<{ Bindings: WorkerEnv }>): boolean {
+  if (c.env.DEMO_ONLY?.trim() === "1") return true;
+  try {
+    return new URL(c.req.url).hostname.toLowerCase().startsWith("demo.");
+  } catch {
+    return false;
   }
 }
 
@@ -102,6 +124,14 @@ app.onError((err, c) => {
     error: message,
   });
   return c.json({ error: "Internal server error" }, 500);
+});
+
+app.use("/api/*", async (c, next) => {
+  const method = c.req.method.toUpperCase();
+  if (isDemoHost(c) && method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
+    return c.json({ error: "The demo is read-only" }, 403);
+  }
+  await next();
 });
 
 app.get("/api/health", async (c) => {
@@ -307,6 +337,19 @@ app.get("/api/dashboard", async (c) => {
     );
   }
 
+  if (isDemoHost(c)) {
+    const body: DashboardResponse = {
+      mode: "demo",
+      read_only: true,
+      has_ingested: false,
+      snapshot_id: null,
+      ingested_at: null,
+      snapshot: DEMO_SNAPSHOT,
+      sync_logs: [],
+    };
+    return c.json(body, 200);
+  }
+
   const [latestRow, syncLogs] = await Promise.all([
     getLatestSnapshotRow(c.env.DB),
     listSyncLogs(c.env.DB, 20),
@@ -340,7 +383,7 @@ app.get("/api/dashboard", async (c) => {
 
   const body: DashboardResponse = {
     mode: "live",
-    read_only: true,
+    read_only: false,
     has_ingested: true,
     snapshot_id: latestRow.id,
     ingested_at: latestRow.ingested_at,
@@ -359,8 +402,8 @@ app.get("/api/snapshot/latest", async (c) => {
     );
   }
 
-  const latestRow = await getLatestSnapshotRow(c.env.DB);
-  if (mode === "demo" || (mode === "auto" && !latestRow)) {
+  const latestRow = isDemoHost(c) ? null : await getLatestSnapshotRow(c.env.DB);
+  if (isDemoHost(c) || mode === "demo" || (mode === "auto" && !latestRow)) {
     const body: LatestSnapshotResponse = {
       mode: "demo",
       read_only: true,
@@ -448,8 +491,32 @@ app.get("/api/sync-logs", async (c) => {
     limit = Math.min(Math.max(parsed, 1), 100);
   }
 
-  const logs = await listSyncLogs(c.env.DB, limit);
+  const logs = isDemoHost(c) ? [] : await listSyncLogs(c.env.DB, limit);
   return c.json({ logs }, 200);
+});
+
+app.get("/api/ticks", async (c) => {
+  const day = c.req.query("day");
+  if (!isValidServerDay(day)) {
+    return c.json({ error: "day must be a valid YYYY-MM-DD server day" }, 400);
+  }
+  if (isDemoHost(c)) {
+    const body: TicksResponse = { day, done: [], read_only: true };
+    return c.json(body, 200);
+  }
+  const body: TicksResponse = { day, done: await listTicks(c.env.DB, day), read_only: false };
+  return c.json(body, 200);
+});
+
+app.put("/api/ticks", async (c) => {
+  const update = validateTickUpdate(await readBoundedJsonBody(c.req.raw, MAX_TICK_BODY_BYTES));
+  await writeTick(c.env.DB, update);
+  const body: TicksResponse = {
+    day: update.day,
+    done: await listTicks(c.env.DB, update.day),
+    read_only: false,
+  };
+  return c.json(body, 200);
 });
 
 app.all("/api/*", (c) => c.json({ error: "Not found" }, 404));
