@@ -4,7 +4,12 @@ import {
   addServerDays,
   buildCharacterIndex,
   buildDailyChips,
+  buildingTeams,
   canFieldTeam,
+  characterPlan,
+  remainingWork,
+  teamOf,
+  teamPlan,
   groupPickups,
   joinNames,
   sharedWithActive,
@@ -318,5 +323,80 @@ describe("tasks and teams", () => {
       summary: "Fast clears.",
       hints: ["Key C2 Furina (C1)", "Sub: Candace for Xingqiu"],
     });
+  });
+});
+
+describe("team build plans", () => {
+  const furinaTeam = () => DEMO.teams.find((t) => t.name === "Furina Double Hydro National")!;
+  const nahidaTeam = () => DEMO.teams.find((t) => t.name === "Nahida Aggravate")!;
+
+  function withWork(char: CharacterEntrySnapshot): CharacterEntrySnapshot {
+    return {
+      ...char,
+      build_check: "Set OK · Fix Goblet · ER 104%/160%",
+      roster: char.roster
+        ? {
+            ...char.roster,
+            level: 80,
+            talents: { normal: 1, skill: 4, burst: 6 },
+            weapon: { ...char.roster.weapon, level: 20 },
+          }
+        : null,
+      recommendation: char.recommendation
+        ? {
+            ...char.recommendation,
+            target_level: 90,
+            target_talents: { normal: 1, skill: 8, burst: 8 },
+            weapon_level_ready: false,
+          }
+        : null,
+    };
+  }
+
+  it("splits what's left into levels and artifacts", () => {
+    const furina = withWork(DEMO.characters.find((c) => c.name === "Furina")!);
+    const plan = characterPlan(furina);
+    expect(plan.guaranteed).toEqual(["Level 80 → 90", "Skill 4 → 8", "Burst 6 → 8", "Weapon 20 → 90"]);
+    expect(plan.artifacts).toEqual(["Swap Goblet", "Energy Recharge 104% of 160%"]);
+    expect(plan.left).toBe(6);
+    // Passed checks never count as work.
+    expect(remainingWork(furina).filter((w) => w.ok).map((w) => w.label)).toEqual(["Set"]);
+  });
+
+  it("lists the team's work member by member, with nothing for a missing member", () => {
+    const chars = DEMO.characters.map((c) => (c.name === "Furina" ? withWork(c) : c));
+    const plan = teamPlan(furinaTeam(), buildCharacterIndex(chars));
+    expect(plan.members.map((m) => m.member.name)).toEqual(["Furina", "Xiangling", "Bennett", "Xilonen"]);
+    const xiangling = plan.members[1];
+    expect(xiangling.member.character).toBeNull();
+    expect(xiangling.plan.left).toBe(0);
+    expect(plan.left).toBe(plan.members.reduce((sum, m) => sum + m.plan.left, 0));
+    expect(plan.left).toBeGreaterThanOrEqual(6);
+  });
+
+  it("puts the team holding the top build first", () => {
+    expect(buildingTeams(DEMO.teams, DEMO.characters).map((t) => t.name)).toEqual([
+      "Furina Double Hydro National",
+      "Nahida Aggravate",
+    ]);
+    // Make Fischl (Nahida's team) the top build: that team leads.
+    const swapped = DEMO.characters.map((c) =>
+      c.name === "Fischl" ? { ...c, priority: 0 } : c,
+    );
+    expect(buildingTeams(DEMO.teams, swapped).map((t) => t.name)).toEqual([
+      "Nahida Aggravate",
+      "Furina Double Hydro National",
+    ]);
+    // Benched teams never show up.
+    expect(buildingTeams(DEMO.teams, swapped)).not.toContainEqual(
+      DEMO.teams.find((t) => !t.active),
+    );
+  });
+
+  it("finds a character's team", () => {
+    const fischl = DEMO.characters.find((c) => c.name === "Fischl")!;
+    expect(teamOf(fischl, [furinaTeam(), nahidaTeam()])?.name).toBe("Nahida Aggravate");
+    expect(teamOf(fischl, [furinaTeam()])).toBeNull();
+    expect(teamOf(null, DEMO.teams)).toBeNull();
   });
 });

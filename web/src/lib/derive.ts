@@ -175,6 +175,73 @@ export function withMatchedSet(
   );
 }
 
+const TALENT_WORK: readonly (readonly ["normal" | "skill" | "burst", string])[] = [
+  ["normal", "Normal attack"],
+  ["skill", "Skill"],
+  ["burst", "Burst"],
+];
+
+/** Weapons are always levelled to 90 by the planner. */
+const WEAPON_TARGET_LEVEL = 90;
+
+/**
+ * Everything a character's build checks: level, talents and weapon level first, then the
+ * engine's artifact and stat checks. Items that are already done come back with `ok`.
+ */
+export function remainingWork(char: CharacterEntrySnapshot): CheckItem[] {
+  const items: CheckItem[] = [];
+  const roster = char.roster;
+  const rec = char.recommendation;
+  if (roster && rec?.target_level && roster.level < rec.target_level) {
+    items.push({ label: "Level", ok: false, current: roster.level, target: rec.target_level });
+  }
+  if (roster?.talents && rec) {
+    for (const [key, label] of TALENT_WORK) {
+      const target = rec.target_talents[key];
+      const current = roster.talents[key] ?? 0;
+      if (target !== null && current < target) {
+        items.push({ label, ok: false, current, target });
+      }
+    }
+  }
+  if (rec && !rec.weapon_level_ready && roster) {
+    items.push({ label: "Weapon level", ok: false, current: roster.weapon.level, target: WEAPON_TARGET_LEVEL });
+  }
+  const checks = withMatchedSet(
+    parseBuildCheck(char.build_check || rec?.build_check),
+    rec?.matched_set,
+    rec?.recommended_set || char.recommended_set,
+  );
+  return [...items, ...checks];
+}
+
+const GUARANTEED_LABELS = new Set(["Level", "Weapon level", ...TALENT_WORK.map(([, label]) => label)]);
+
+export interface CharacterPlan {
+  /** Level, talents and weapon: "Level 80 → 90", "Skill 4 → 8", "Weapon 20 → 90". */
+  guaranteed: string[];
+  /** Artifact set, main stats and stat targets still to reach. */
+  artifacts: string[];
+  /** How many items are left in all. */
+  left: number;
+}
+
+/** What's left on a character's build, split into guaranteed materials and artifacts. */
+export function characterPlan(char: CharacterEntrySnapshot): CharacterPlan {
+  const guaranteed: string[] = [];
+  const artifacts: string[] = [];
+  for (const item of remainingWork(char)) {
+    if (item.ok) continue;
+    if (GUARANTEED_LABELS.has(item.label) && item.current !== undefined && item.target !== undefined) {
+      const name = item.label === "Weapon level" ? "Weapon" : item.label;
+      guaranteed.push(`${name} ${item.current} → ${item.target}`);
+    } else {
+      artifacts.push(describeCheck(item));
+    }
+  }
+  return { guaranteed, artifacts, left: guaranteed.length + artifacts.length };
+}
+
 export function formatNumber(value: number): string {
   if (Math.abs(value) >= 1000) return Math.round(value).toLocaleString("en-US");
   return Number.isInteger(value) ? String(value) : value.toFixed(1);
@@ -581,6 +648,65 @@ export function sharedWithActive(team: TeamSnapshot, teams: readonly TeamSnapsho
 export function joinNames(names: readonly string[]): string {
   if (names.length <= 1) return names[0] ?? "";
   return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+export interface MemberPlan {
+  member: TeamMemberView;
+  plan: CharacterPlan;
+  pct: number | null;
+}
+
+export interface TeamPlan {
+  members: MemberPlan[];
+  /** Items left across the whole team. */
+  left: number;
+}
+
+/** A team's remaining work, member by member in slot order. Missing members have no plan. */
+export function teamPlan(team: TeamSnapshot, index: CharacterIndex): TeamPlan {
+  const members = teamMembers(team, index).map((member) => ({
+    member,
+    plan: member.character
+      ? characterPlan(member.character)
+      : { guaranteed: [], artifacts: [], left: 0 },
+    pct: member.character ? readinessPct(member.character) : null,
+  }));
+  return { members, left: members.reduce((sum, m) => sum + m.plan.left, 0) };
+}
+
+function teamHasCharacter(team: TeamSnapshot, char: CharacterEntrySnapshot): boolean {
+  const name = char.name.trim().toLowerCase();
+  const matches = (id: number | null, other: string | null) =>
+    (char.hoyo_id !== null && id === char.hoyo_id) || (other ?? "").trim().toLowerCase() === name;
+  if (team.slots.length > 0) {
+    return team.slots.some((slot) => matches(slot.assigned_hoyo_id, slot.assigned_character));
+  }
+  return team.members.some((m) => matches(m.hoyo_id, m.name));
+}
+
+/**
+ * The teams being built now, focus team first: the one holding the top-priority build.
+ * The rest keep the engine's order.
+ */
+export function buildingTeams(
+  teams: readonly TeamSnapshot[],
+  characters: readonly CharacterEntrySnapshot[],
+): TeamSnapshot[] {
+  const active = teams.filter((t) => t.active);
+  const focus = focusCharacter(characters);
+  if (!focus?.building) return active;
+  const lead = active.findIndex((t) => teamHasCharacter(t, focus));
+  if (lead <= 0) return active;
+  return [active[lead], ...active.slice(0, lead), ...active.slice(lead + 1)];
+}
+
+/** The building team a character belongs to, if any. */
+export function teamOf(
+  char: CharacterEntrySnapshot | null,
+  teams: readonly TeamSnapshot[],
+): TeamSnapshot | null {
+  if (!char) return null;
+  return teams.find((t) => teamHasCharacter(t, char)) ?? null;
 }
 
 export function sortTeamsForDisplay(teams: readonly TeamSnapshot[]): TeamSnapshot[] {

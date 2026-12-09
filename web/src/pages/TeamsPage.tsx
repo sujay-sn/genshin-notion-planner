@@ -5,6 +5,7 @@ import { usePlanner } from "../app/PlannerData.tsx";
 import { useScene } from "../app/Shell.tsx";
 import { Avatar, elementVar, Img } from "../components/Art.tsx";
 import {
+  buildingTeams,
   canFieldTeam,
   characterArt,
   characterKey,
@@ -15,6 +16,7 @@ import {
   splitTeamNotes,
   teamBottleneck,
   teamMembers,
+  teamPlan,
   unfilledKeySlots,
   type TeamMemberView,
 } from "../lib/derive.ts";
@@ -124,6 +126,56 @@ function TeamPinControl({
   );
 }
 
+/** What's left on the team, member by member: guaranteed materials, then artifacts. */
+function TeamBuildPlan({ team }: { team: TeamSnapshot }) {
+  const { index } = usePlanner();
+  const plan = teamPlan(team, index);
+  const headingId = `plan-${team.key}`;
+  return (
+    <section className="team-plan" aria-labelledby={headingId}>
+      <h3 id={headingId}>
+        {plan.left === 0
+          ? "Build plan: everything's done"
+          : `Build plan: ${plan.left} thing${plan.left === 1 ? "" : "s"} left`}
+      </h3>
+      <ol className="plan-members">
+        {plan.members.map(({ member, plan: work, pct }, i) => (
+          <li key={`${member.name}-${i}`} className="plan-member" style={elementVar(member.character?.roster?.element)}>
+            <div className="plan-member-head">
+              <Avatar char={member.character} name={member.name} size="sm" />
+              <span className="plan-member-name">
+                {member.character ? (
+                  <Link to={`/roster/${characterKey(member.character)}`}>{member.name}</Link>
+                ) : (
+                  member.name
+                )}
+                <span className="muted">{member.role}</span>
+              </span>
+              <span className="plan-member-status">
+                {member.missing
+                  ? "Not owned"
+                  : work.left === 0
+                    ? "Done"
+                    : `${pct ?? 0}%, ${work.left} left`}
+              </span>
+            </div>
+            {work.guaranteed.length > 0 ? (
+              <p className="plan-line">
+                <span className="plan-kind">Levels</span> {work.guaranteed.join(", ")}
+              </p>
+            ) : null}
+            {work.artifacts.length > 0 ? (
+              <p className="plan-line">
+                <span className="plan-kind">Artifacts</span> {work.artifacts.join(", ")}
+              </p>
+            ) : null}
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
 function ActiveTeam({ team, onPinSaved }: { team: TeamSnapshot; onPinSaved: (ok: boolean) => void }) {
   const { index } = usePlanner();
   const members = teamMembers(team, index);
@@ -162,6 +214,7 @@ function ActiveTeam({ team, onPinSaved }: { team: TeamSnapshot; onPinSaved: (ok:
           <Portrait key={`${member.name}-${i}`} member={member} bottleneck={bottleneck === member} />
         ))}
       </ol>
+      <TeamBuildPlan team={team} />
       {summary ? <p className="team-summary">{summary}</p> : null}
       {keyHints.length > 0 ? (
         <details className="team-hints">
@@ -226,9 +279,10 @@ function BenchRow({
 }
 
 export function TeamsPage() {
-  const { snapshot, index } = usePlanner();
+  const { snapshot, index, characters } = usePlanner();
   const teams = useMemo(() => sortTeamsForDisplay(snapshot?.teams ?? []), [snapshot]);
-  const active = teams.filter((t) => t.active);
+  // Focus team first, then the engine's order.
+  const active = useMemo(() => buildingTeams(snapshot?.teams ?? [], characters), [snapshot, characters]);
   const bench = teams.filter((t) => !t.active);
   const fieldable = teams.filter(canFieldTeam).length;
   const lead = active[0] ? teamMembers(active[0], index)[0]?.character ?? null : null;
