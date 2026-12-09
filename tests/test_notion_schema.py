@@ -13,13 +13,13 @@ from gplanner.config import ConfigError, Settings
 from gplanner.notion.client import NotionSchemaError
 from gplanner.notion.schema import (
     CHARACTERS,
-    CHARACTERS_AUTOPILOT,
-    CHARACTERS_USER_OWNED,
+    CHARACTERS_PLAN,
+    CHARACTERS_ROSTER,
+    DAILY,
     DATABASES,
     MATERIALS,
     NEEDS,
     TEAMS,
-    TEAMS_AUTOPILOT,
     check_workspace,
     init_workspace,
     require_schema,
@@ -83,23 +83,18 @@ def test_teams_members_relation_points_at_characters() -> None:
     assert teams["Members"]["relation"]["type"] == "single_property"
 
 
-def test_characters_and_teams_ownership_partitions() -> None:
+def test_notion_is_a_copy_so_the_script_owns_every_property_it_fills() -> None:
     assert len(CHARACTERS.properties) == 28
-    assert len(CHARACTERS.script_owned) == 20
-    assert len(CHARACTERS_AUTOPILOT) == 6
-    assert len(CHARACTERS_USER_OWNED) == 2
-    assert CHARACTERS.script_owned.isdisjoint(CHARACTERS_AUTOPILOT)
-    assert CHARACTERS.script_owned.isdisjoint(CHARACTERS_USER_OWNED)
-    assert CHARACTERS_AUTOPILOT.isdisjoint(CHARACTERS_USER_OWNED)
-    assert CHARACTERS.script_owned | CHARACTERS_AUTOPILOT | CHARACTERS_USER_OWNED == frozenset(
-        CHARACTERS.properties
-    )
+    assert CHARACTERS.script_owned == frozenset(CHARACTERS.properties)
+    assert len(CHARACTERS_ROSTER) == 14
+    assert CHARACTERS_ROSTER.isdisjoint(CHARACTERS_PLAN)
+    assert CHARACTERS_ROSTER | CHARACTERS_PLAN == CHARACTERS.script_owned
+    assert {"Manual override", "Ascended at cap", "Building", "Priority"} <= CHARACTERS_PLAN
 
-    expected_teams = TEAMS.expected_types()
-    assert len(expected_teams) == 9
-    assert len(TEAMS.script_owned) == 7
-    assert TEAMS_AUTOPILOT == frozenset({"Active"})
-    assert TEAMS.script_owned | TEAMS_AUTOPILOT | {"Manual override"} == frozenset(expected_teams)
+    assert TEAMS.script_owned == frozenset(TEAMS.expected_types())
+    assert MATERIALS.script_owned == frozenset(MATERIALS.properties)
+    # Daily Log Notes is free text the script never fills.
+    assert DAILY.script_owned == frozenset(DAILY.properties) - {"Notes"}
 
 
 def test_needs_relations_point_at_the_right_data_sources() -> None:

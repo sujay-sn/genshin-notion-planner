@@ -1,14 +1,13 @@
-"""Daily Log sync (DESIGN.md sections 6.1, 6.3 and 8).
+"""The Daily Log page, written from the plan (DESIGN.md sections 6.1, 6.3 and 8).
 
-Reading turns Characters, Materials and Needs pages into the planner's farm
-inputs. Planning is pure: ``plan_daily`` matches the day's page and works out
-which script-owned properties changed and what the body needs. ``apply_daily``
-then writes.
+Planning is pure: ``plan_daily`` matches the day's page and works out which
+properties changed and what the body needs. ``apply_daily`` then writes.
 
 The body follows section 6.3. The script owns everything from the top down
-to the map block. A to-do's tick is yours, so blocks are edited without
-``checked`` and a rewrite carries ticks over by the to-do's key. Blocks below
-the map are yours and never touched.
+to the map block. Ticks on to-dos the app also has (resin runs and pickups)
+follow the app's ticks for the day; the others are carried over as they are,
+including across a rewrite, by the to-do's key. Blocks below the map are left
+alone.
 """
 
 from __future__ import annotations
@@ -23,11 +22,6 @@ from notion_client.helpers import async_collect_paginated_api
 
 from gplanner.clock import Clock
 from gplanner.models import (
-    UNCLASSIFIED,
-    FarmCharacter,
-    FarmMaterial,
-    FarmNeed,
-    FarmTeam,
     PageBlock,
     Segment,
 )
@@ -50,123 +44,6 @@ MAP_EMBED_PREFIX = "https://act.hoyolab.com/ys/app/interactive-map/"
 # Notion's limit for one rich text object.
 MAX_TEXT = 2000
 TEXT_KINDS = ("heading_2", "paragraph", "bulleted_list_item", "to_do")
-
-
-# Reading the farm inputs
-
-
-def _whole(value: Any) -> int | None:
-    if not isinstance(value, bool) and isinstance(value, int | float) and float(value).is_integer():
-        return int(value)
-    return None
-
-
-def _formula(page: Mapping[str, Any], name: str) -> Any:
-    """A formula's value: a number, a date's start, a string or a boolean."""
-    prop = page["properties"].get(name)
-    if not prop or prop.get("type") != "formula":
-        return None
-    result = prop["formula"] or {}
-    value = result.get(result.get("type", ""))
-    if result.get("type") == "date":
-        return value["start"] if value else None
-    return value
-
-
-def read_farm(
-    characters: Sequence[dict[str, Any]],
-    materials: Sequence[dict[str, Any]],
-    needs: Sequence[dict[str, Any]],
-) -> tuple[list[FarmCharacter], list[FarmMaterial], list[FarmNeed]]:
-    """Notion pages as the planner's inputs. Page IDs come back without dashes."""
-    farm_characters = []
-    char_names = [
-        "Name",
-        "Priority",
-        "HoYo ID",
-        "Building",
-        "Build status",
-        "Recommended set",
-        "Build check",
-    ]
-    for page in characters:
-        v = page_values(page, char_names)
-        building = bool(v["Building"]) if "Building" in v else True
-        farm_characters.append(
-            FarmCharacter(
-                bare_id(page["id"]),
-                v.get("Name") or "(untitled)",
-                _whole(v.get("Priority")),
-                icon=external_url(page.get("icon")),
-                cover=external_url(page.get("cover")),
-                hoyo_id=_whole(v.get("HoYo ID")),
-                building=building,
-                build_status=v.get("Build status"),
-                recommended_set=v.get("Recommended set") or "",
-                build_check=v.get("Build check") or "",
-            )
-        )
-
-    farm_materials = []
-    mat_names = [
-        "Name",
-        "HoYo item ID",
-        "Type",
-        "Source",
-        "Region",
-        "Farm days",
-        "Resin cost",
-        "Map link",
-    ]
-    for page in materials:
-        v = page_values(page, mat_names)
-        farm_materials.append(
-            FarmMaterial(
-                page_id=bare_id(page["id"]),
-                name=v.get("Name") or "(untitled)",
-                type=v.get("Type") or UNCLASSIFIED,
-                source=v.get("Source") or "",
-                region=v.get("Region"),
-                farm_days=tuple(v.get("Farm days") or ()),
-                map_link=v.get("Map link"),
-                short_by=_whole(_formula(page, "Short by")),
-                back_at=_formula(page, "Back at"),
-                icon=external_url(page.get("icon")),
-                item_id=_whole(v.get("HoYo item ID")),
-                resin_cost=_whole(v.get("Resin cost")),
-            )
-        )
-
-    farm_needs = []
-    for page in needs:
-        v = page_values(page, ["Character", "Material", "Quantity"])
-        chars, mats = v.get("Character") or (), v.get("Material") or ()
-        quantity = _whole(v.get("Quantity"))
-        if len(chars) == 1 and len(mats) == 1 and quantity:
-            farm_needs.append(FarmNeed(chars[0], mats[0], quantity))
-    return farm_characters, farm_materials, farm_needs
-
-
-def read_teams(pages: Sequence[dict[str, Any]]) -> list[FarmTeam]:
-    """Teams pages as the daily planner and snapshot exporter read them."""
-    names = ["Name", "Team key", "Active", "Members", "Readiness %", "Archetype", "Notes"]
-    teams: list[FarmTeam] = []
-    for page in pages:
-        v = page_values(page, names)
-        members = tuple(bare_id(m) for m in (v.get("Members") or ()))
-        teams.append(
-            FarmTeam(
-                page_id=bare_id(page["id"]),
-                name=v.get("Name") or "(untitled)",
-                team_key=(v.get("Team key") or "").strip(),
-                active=bool(v.get("Active")),
-                member_pages=members,
-                readiness_pct=_whole(v.get("Readiness %")),
-                archetype=v.get("Archetype") or "",
-                notes=v.get("Notes") or "",
-            )
-        )
-    return teams
 
 
 # Blocks
@@ -223,8 +100,8 @@ def encode_block(block: PageBlock, *, checked: bool = False) -> dict[str, Any]:
     return {"type": block.kind, block.kind: body}
 
 
-def encode_block_update(block: PageBlock) -> dict[str, Any]:
-    """The payload for ``notion.blocks.update`` (without ``to_do.checked``)."""
+def encode_block_update(block: PageBlock, *, checked: bool | None = None) -> dict[str, Any]:
+    """The payload for ``notion.blocks.update``. ``checked`` None leaves a to-do's tick."""
     if block.kind == "embed":
         return {"embed": {"url": block.url}}
     if block.kind == "image":
@@ -232,7 +109,9 @@ def encode_block_update(block: PageBlock) -> dict[str, Any]:
     if block.kind == "divider":
         return {"divider": {}}
     body: dict[str, Any] = {"rich_text": _rich_text(block.segments)}
-    if block.kind == "callout" and block.icon:
+    if block.kind == "to_do" and checked is not None:
+        body["checked"] = checked
+    elif block.kind == "callout" and block.icon:
         body["icon"] = external_file(block.icon)
     return {block.kind: body}
 
@@ -295,18 +174,28 @@ class BodyPlan:
     insert_after: str | None = None
     trash: tuple[str, ...] = ()
     warning: str | None = None
+    # To-dos whose tick changes: (block ID, checked).
+    checks: tuple[tuple[str, bool], ...] = ()
 
     @property
     def writes(self) -> int:
-        return len(self.updates) + (1 if self.insert else 0) + len(self.trash)
+        updated = {block_id for block_id, _ in self.updates}
+        extra_checks = sum(1 for block_id, _ in self.checks if block_id not in updated)
+        return len(self.updates) + extra_checks + (1 if self.insert else 0) + len(self.trash)
 
 
 def plan_body(
     desired: Sequence[PageBlock],
     existing: Sequence[ExistingBlock],
     map_block_id: str | None,
+    *,
+    ticks: Mapping[str, bool] | None = None,
 ) -> BodyPlan:
-    """What the script-owned part of an existing page needs (section 6.3)."""
+    """What the script-owned part of an existing page needs (section 6.3).
+
+    ``ticks`` maps to-do keys to how they should be ticked; other to-dos keep theirs.
+    """
+    ticks = ticks or {}
     last_map = max(
         (i for i in range(len(existing)) if _is_map(existing, i, map_block_id)), default=None
     )
@@ -323,13 +212,19 @@ def plan_body(
             for e, new in zip(owned, desired, strict=True)
             if not same_block_content(e.block, new)
         )
-        return BodyPlan(updates=updates)
+        checks = tuple(
+            (e.id, ticks[new.key])
+            for e, new in zip(owned, desired, strict=True)
+            if new.kind == "to_do" and new.key in ticks and e.checked != ticks[new.key]
+        )
+        return BodyPlan(updates=updates, checks=checks)
 
-    ticks: dict[str, bool] = {}
+    kept: dict[str, bool] = {}
     for e in owned:
         if e.block.kind == "to_do":
-            ticks[e.block.key] = ticks.get(e.block.key, False) or e.checked
-    insert = tuple(encode_block(b, checked=ticks.get(b.key, False)) for b in desired)
+            kept[e.block.key] = kept.get(e.block.key, False) or e.checked
+    kept.update(ticks)
+    insert = tuple(encode_block(b, checked=kept.get(b.key, False)) for b in desired)
     return BodyPlan(insert=insert, insert_after=owned[-1].id, trash=tuple(e.id for e in owned))
 
 
@@ -418,12 +313,15 @@ def plan_daily(
     clock: Clock,
     synced_at: str,
     map_block_id: str | None,
+    ticks: Mapping[str, bool] | None = None,
 ) -> DailyPlan:
     """What to write so the day's Daily Log page matches ``page``.
 
     ``pages`` are the Daily Log pages. ``existing_blocks`` are the matched
-    page's top-level blocks, or None when there's no single match.
+    page's top-level blocks, or None when there's no single match. ``ticks``
+    maps to-do keys to how they should be ticked (see ``plan_body``).
     """
+    ticks = ticks or {}
     desired = daily_values(page)
     matches = find_daily_pages(pages, page)
     if len(matches) > 1:
@@ -443,7 +341,7 @@ def plan_daily(
             None,
             changes={name: (None, value) for name, value in values.items()},
             properties=_encode(values),
-            children=tuple(encode_block(b) for b in page.blocks),
+            children=tuple(encode_block(b, checked=ticks.get(b.key, False)) for b in page.blocks),
             icon=page.icon,
             cover=page.cover,
         )
@@ -458,7 +356,7 @@ def plan_daily(
     icon_write = page.icon if page.icon and page.icon != old_icon else None
     old_cover = external_url(matches[0].get("cover"))
     cover_write = page.cover if page.cover and page.cover != old_cover else None
-    body = plan_body(page.blocks, existing_blocks or (), map_block_id)
+    body = plan_body(page.blocks, existing_blocks or (), map_block_id, ticks=ticks)
     values = {name: new for name, (_, new) in changes.items()}
     if changes or body.writes or icon_write or cover_write:
         values[SYNCED_AT] = synced_at
@@ -523,10 +421,17 @@ async def apply_daily(
         first = False
 
     body = plan.body
+    checks = dict(body.checks)
     for block_id, block in body.updates:
         await pace()
-        change = encode_block_update(block)
+        change = encode_block_update(block, checked=checks.pop(block_id, None))
         await call("Update a daily page block", notion.blocks.update(block_id=block_id, **change))
+    for block_id, checked in checks.items():
+        await pace()
+        await call(
+            "Tick a daily page to-do",
+            notion.blocks.update(block_id=block_id, to_do={"checked": checked}),
+        )
     if body.insert:
         await pace()
         await call(

@@ -13,8 +13,10 @@ docs/endpoints.md describes the unofficial map endpoints.
   planner/ and clock.py are pure and make no network calls.
 - All date and time logic lives in clock.py. Compare in UTC or server time, and
   convert to local only for display. Offsets and zones come from config.
-- Notion ownership rule (DESIGN.md 6.2): the script writes only script-owned
-  properties. Never overwrite a property I own.
+- Notion is a one-way copy (DESIGN.md 6.2): D1 is the source of truth for
+  everything I set. When Notion is configured, run writes the plan there and
+  reads Notion only to find the pages to update. Never plan from a value read
+  back from Notion.
 - genshin.py changes monthly. Before using any genshin.py method, check the installed
   version's source or docs. Don't guess method names.
 - Don't invent game data. If domain_schedule.yaml or overrides need entries you're

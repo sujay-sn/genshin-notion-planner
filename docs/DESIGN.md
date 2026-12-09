@@ -225,7 +225,7 @@ Each material the calculator returns gets a type, a source, farm days, an icon, 
 
 ### 6.1 Databases
 
-`init-notion` creates all five databases (`Characters`, `Materials`, `Needs`, `Daily Log`, and `Teams` in M9) under `NOTION_PARENT_PAGE_ID` and writes each data source ID to `.env` as soon as that database exists. It's safe to run again: databases whose ID is set are skipped, existing databases gain any newly added schema properties without touching existing ones, and the Materials finishing steps (naming the Needs relation, then the rollup and formulas) only add what's missing. `init-notion --dry-run` prints what it would create. `init-notion --check` confirms every property is still there with the right type, and names any that isn't. sync-roster runs the same check on Characters first, and stops if anything is wrong. The first real run on 28 Nov 2026 settled the API details the docs left open:
+`init-notion` creates all five databases (`Characters`, `Materials`, `Needs`, `Daily Log`, and `Teams` in M9) under `NOTION_PARENT_PAGE_ID` and writes each data source ID to `.env` as soon as that database exists. It's safe to run again: databases whose ID is set are skipped, existing databases gain any newly added schema properties without touching existing ones, and the Materials finishing steps (naming the Needs relation, then the rollup and formulas) only add what's missing. `init-notion --dry-run` prints what it would create. `init-notion --check` confirms every property is still there with the right type, and names any that isn't. `run` checks all of them before it copies the plan, and skips the copy with a warning if anything is wrong. The first real run on 28 Nov 2026 settled the API details the docs left open:
 
 - Notion kept the reverse relation name given on create (`synced_property_name`). The rename step stays as a fallback.
 - It accepted select properties created with an explicit empty `options` list.
@@ -247,13 +247,13 @@ That run created 66 Characters rows, and a second sync-roster made zero writes.
 | Equipped set, Build check *(M6/M9)* | text (e.g. `4pc Deepwood Memories`, `Main stats OK · ER 142%/160%`) | script |
 | Meta role, Meta tier, Build status *(M9)* | select (`On-Field DPS`/`Sub-DPS`/`Support`/`Sustain`; `S+`–`C`; `Ready`/`Needs Artifacts`/`Building`/`Queued`) | script |
 | Recommended set, Weapon target *(M9)* | text | script |
-| Manual override *(M9)* | checkbox | you |
-| Building | checkbox | auto-pilot (you when `Manual override` is ticked) |
-| Ascended at cap | checkbox | you |
-| Priority | number (1 = first) | auto-pilot (you when `Manual override` is ticked) |
-| Target level, Target Normal / Skill / Burst | number | auto-pilot (you when `Manual override` is ticked) |
+| Manual override *(M9)* | checkbox | script (your app setting) |
+| Building | checkbox | script (your app setting when `Manual override` is on, auto-pilot otherwise) |
+| Ascended at cap | checkbox | script (your app setting) |
+| Priority | number (1 = first) | script (your app setting when `Manual override` is on, auto-pilot otherwise) |
+| Target level, Target Normal / Skill / Burst | number | script (your app setting when `Manual override` is on, auto-pilot otherwise) |
 
-Default auto-pilot build targets (when `Manual override` is unchecked): **Character target level honoring `meta_char.stop_points.target_level`** (`80` or `90`, defaulting to Lv `90` when `meta_char` is absent on a team slot) and **Weapon Lv 90** on all active characters, with **resin-efficient talent stop-points** (key talents to 8–9, skipping unused Normal Attacks).
+Default auto-pilot build targets (when `Manual override` is off): **Character target level honoring `meta_char.stop_points.target_level`** (`80` or `90`, defaulting to Lv `90` when `meta_char` is absent on a team slot) and **Weapon Lv 90** on all active characters, with **resin-efficient talent stop-points** (key talents to 8–9, skipping unused Normal Attacks).
 
 **Character Build Card page body (M7, updated in `D-09`):** Everything above a script `divider` block is script-owned and updated in place/diffed cleanly; anything you write below the divider is yours and untouched. Inside `gplanner run`, Build Cards run **after `recommend`** (using fresh Notion `Building` flags, targets, `RecommendationPlan` `valid_weapons`/`build_check`, `MetaCharacter`, `AmbrData`, and `data/artifact_domains.yaml`); standalone `gplanner sync-roster` / `--all-cards` also loads cached/configured meta and `artifact_domains.yaml` best-effort so manual runs produce the same complete 5-section card: (1) character portrait & header, (2) equipped weapon callout + **Recommended Weapon** callout banner (top 1–2 valid weapons with Ambr icon), (3) talent priority (`skill > burst > normal`), base → target levels, and 3 talent icons, (4) equipped set callout, **Target Build** summary (top set, sands/goblet/circlet, ER threshold), **Build Check**, artifact bullets, and key stats, and (5) **Farm Domain** callout banner (with Ambr set icon).
 
@@ -268,12 +268,12 @@ Default auto-pilot build targets (when `Manual override` is unchecked): **Charac
 | Members | relation to Characters | script |
 | Readiness % | number | script |
 | Notes | text (synergy, key constellations, missing slot if any) | script |
-| Active | checkbox | auto-pilot (you when `Manual override` is ticked; top 2 non-overlapping Spiral Abyss teams = 8 chars, expanding to a 3rd non-overlapping 4/4 team = 12 chars once both are `Ready`) |
-| Manual override *(M9)* | checkbox | you |
+| Active | checkbox | script (your pin in the app when `Manual override` is on, auto-pilot otherwise; top 2 non-overlapping Spiral Abyss teams = 8 chars, expanding to a 3rd non-overlapping 4/4 team = 12 chars once both are `Ready`) |
+| Manual override *(M9)* | checkbox | script (your app pin) |
 
 Talent levels are base levels: what the talent books raise, what targets mean, and what the calculator expects. A C5 character showing 13 in game has 10 here. Section 4.1 explains how they're worked out.
 
-Ascension is the lowest value consistent with the level, since HoYoLAB doesn't report it. Tick **Ascended at cap** when a character sits at a cap level (20, 40, 50, 60, 70 or 80) and has already ascended. The planner then counts one more ascension. The calculator only takes a level, so the request starts one level up (80 becomes 81). That drops the ascension materials, but it also drops the EXP for that one level, so EXP books and Mora come out slightly low (at 80: 10 Hero's Wit and about 37,000 Mora, open question 10). Away from a cap the level settles ascension, and the box is ignored. The script can't untick the box, because you own it. If it's still ticked once the character has left the cap, sync-roster warns you to untick it, so it doesn't count at the next cap.
+Ascension is the lowest value consistent with the level, since HoYoLAB doesn't report it. Turn on *Already ascended* in the app when a character sits at a cap level (20, 40, 50, 60, 70 or 80) and has already ascended; the copy shows it as **Ascended at cap**. The planner then counts one more ascension. The calculator only takes a level, so the request starts one level up (80 becomes 81). That drops the ascension materials, but it also drops the EXP for that one level, so EXP books and Mora come out slightly low (at 80: 10 Hero's Wit and about 37,000 Mora, open question 10). Away from a cap the level settles ascension, and the setting is ignored, with a warning on the plan so you can turn it off before the next cap.
 
 **Materials:** one row per material used by any character you're building. Page `icon` is the material's HoYoLAB icon (M7).
 
@@ -292,10 +292,10 @@ Ascension is the lowest value consistent with the level, since HoYoLAB doesn't r
 | Needed | rollup, sum of Needs quantity | formula |
 | Owned | number *(M3–M5: you; M6+: synced from `v3/batch_compute` `num - lack_num`, including craftable lower tiers)* | script (M6+) |
 | Short by | formula, max(Needed minus Owned, 0) *(matches HoYoLAB `lack_num` in M6+)* | formula |
-| Last collected | date | you |
+| Last collected | date, from ticking the pickup in the app | script |
 | Back at | formula, Last collected plus respawn hours | formula |
 
-Type is one of Talent book, Weapon material, Local specialty, Common enemy drop, Boss drop, Weekly boss drop, Mora, Character EXP, Crown, Ascension gem, or Unclassified. Farm days use Mon to Sun. Materials no character needs any more stay, since Last collected is yours. Their Needed drops to 0.
+Type is one of Talent book, Weapon material, Local specialty, Common enemy drop, Boss drop, Weekly boss drop, Mora, Character EXP, Crown, Ascension gem, or Unclassified. Farm days use Mon to Sun. Materials no character needs any more stay, and their Needed drops to 0.
 
 **Needs:** the join table. One row per character and material pair.
 
@@ -320,19 +320,22 @@ A Notion relation can't carry a quantity on its own, and that's why this table e
 | Commissions | text, e.g. "2/4" | script |
 | Weekly boss discounts left | number | script |
 | Synced at | date and time | script |
-| Notes | text | you |
+| Notes | text, never filled by the script | you |
 
 ### 6.2 The ownership rule
 
-Each property belongs to the script or to you, never both. The script reads your properties and writes only its own. Formulas and rollups belong to Notion. `init-notion` writes them, and nothing touches them after that.
+D1 is the source of truth for everything you set, and Notion, when configured, is a one-way copy of the plan (since M13 stage 5). `run` reads Notion only to find which pages to update. It never plans from a value it reads there.
 
-In v3 (M9), both `Characters` and `Teams` add an explicit **`Manual override`** checkbox (owned by you):
-- On `Characters`: when **`Manual override` is unchecked** (default), the recommender owns `Building`, `Priority`, `Target level`, and `Target Normal / Skill / Burst`—driving them automatically from your active `Teams` and `meta.json` stop-points. When **`Manual override` is checked**, you own those fields and the script never touches them on that character.
-- On `Teams`: when **`Manual override` is unchecked** (default), the recommender owns `Active` (activating the top 2 non-overlapping teams, expanding to a 3rd once both are `Ready`, and deactivating stale teams). When **`Manual override` is checked**, you own `Active` (either pinning a team active or locking it inactive) and the script never overwrites it.
+- **Every property is the script's.** That includes the ones you used to own: `Manual override`, `Building`, `Priority` and the targets on Characters (your app settings when the override is on, auto-pilot's otherwise), `Ascended at cap`, `Active` and `Manual override` on Teams (your pins), and `Last collected` on Materials (your pickup ticks). An edit made in Notion is overwritten by the next run. Make changes in the app.
+- **Daily to-dos** for resin runs and overworld pickups are ticked from the app's ticks for that server day. When the app can't be reached, the ticks already in Notion are left as they are. The checklist and weekly to-dos have no tick in the app, so they keep whatever Notion has.
+- **Each daily page opens with a callout** saying it's a copy of the plan in the web app and that edits made there are overwritten.
+- **What stays yours:** the Daily Log `Notes` property, anything below a build card's divider and anything below a daily page's map. The script never writes there (question 16).
+- Formulas and rollups belong to Notion. `init-notion` writes them, and nothing touches them after that.
+- A second run with nothing new makes no writes.
 
 ### 6.3 Daily page layout
 
-Top to bottom:
+Top to bottom, after the callout saying the page is a copy (section 6.2):
 
 1. **Header:** "Server: Thursday. Next reset 3:00 PM." Resin now, when it fills, and commissions.
 2. **Warnings, if any:** expired cookies, unclassified materials, map or meta data served from an old cache.
@@ -355,11 +358,11 @@ Top to bottom:
 
 The farm list skips materials marked Unclassified (they're under warnings instead) and materials with no farm days (Crown of Insight). A local specialty whose "Back at" is still in the future stays on the list, marked with the local time it's back.
 
-**Who owns the page body.** Everything from the top of the page down to the map block is the script's, except a to-do's tick, which is yours. Anything you add below the map is yours too, and the script never touches it. When `daily` runs again for the same server day, it compares its blocks with what it would write now:
+**Who owns the page body.** Everything from the top of the page down to the map block is the script's, ticks included where the app has them (section 6.2). Anything you add below the map is yours, and the script never touches it. When `run` copies the same server day again, it compares its blocks with what it would write now:
 
 - Nothing changed: no writes.
-- Same blocks in the same order, with different text (resin went up, say): only those blocks are edited in place. Ticks are left alone, since an edit that leaves out `checked` keeps it.
-- A block was added or removed (a material came in or is done): the new blocks go in at the top, then the old ones are moved to the trash, so they can be restored. Each to-do keeps its tick, matched by the text before its colon ("Glaze Lily", "Commissions"). New blocks go in first: if a run stops halfway, the next run finds both sets above the last map block and tidies up.
+- Same blocks in the same order, with different text (resin went up, say): only those blocks are edited in place. A to-do whose tick differs from the app's gets just its `checked` changed; the others keep theirs, since an edit that leaves out `checked` keeps it.
+- A block was added or removed (a material came in or is done): the new blocks go in at the top, then the old ones are moved to the trash, so they can be restored. Each to-do takes the app's tick, or else keeps its old one, matched by the text before its colon ("Glaze Lily", "Commissions"). New blocks go in first: if a run stops halfway, the next run finds both sets above the last map block and tidies up.
 - No map block on the page (you deleted it): the body is left alone, with a warning.
 
 Blocks you type between the script's blocks count as the script's and go to the trash the next time the layout changes. Put your own blocks below the map.
@@ -389,7 +392,7 @@ Two consequences to keep in mind. After 3 PM Boston time, the server is already 
 
 ## 8. Flows
 
-`run` plans the whole day in memory. It reads HoYoLAB, the map, Project Amber, `meta.json` and your settings from the web app, works the plan out in `planner/`, and writes one thing: `snapshot.json`, which it then pushes to the web app. It makes no Notion request. Every source it reads is re-read on the next run, so a run that fails halfway leaves nothing to clean up: the next one starts from scratch.
+`run` plans the whole day in memory. It reads HoYoLAB, the map, Project Amber, `meta.json` and your settings from the web app, works the plan out in `planner/`, and writes `snapshot.json`, which it then pushes to the web app. Nothing is read from Notion to plan. When Notion is set up, the plan is then copied there (step 8). Every source it reads is re-read on the next run, so a run that fails halfway leaves nothing to clean up: the next one starts from scratch.
 
 **`refresh-map`** (inside every `run`): fetch `map/info`. If `map_version` changed, fetch the label tree, `game_item` and area labels into a new cache folder. Otherwise keep the existing cache.
 
@@ -402,12 +405,13 @@ Two consequences to keep in mind. After 3 PM Boston time, the server is already 
 5. **Recommend.** Load `meta.json` (`META_FILE`, `META_URL`, local `meta-n8n/output/meta.json`, or cache fallback). Pure `planner/recommend.py` matches it against the roster. Characters with *Set this build myself* on are passed in as manual overrides, and pinned teams as forced active or benched (`planner/inputs.py`). The ranking, playability gate, two-team optimisation, third-team expansion, artifact and stop-point checks and auto-pilot targets are as before (Building, Priority, Target level from `stop_points.target_level`, talent 8–9 targets). Without meta data configured this step is skipped and only characters you set by hand are built; meta that's configured but unreadable is a failure.
 6. **Needs.** `planner/inputs.py` turns the plan and your settings into build targets: your own building, priority and targets when the override is on (a blank target still means no change), auto-pilot's otherwise. *Already ascended* always applies, but only at a cap level, with a warning elsewhere. The equipped weapon comes from the roster with a level 90 target; a `< 3★` placeholder skips weapon costing with a note. Costs come from HoYoLAB (`v3/batch_compute` when available, with live inventory, or per-character `v2/compute` cached in `.cache/calculator/`). Each material is classified (section 5). Its shortage is what all builds need minus what you own (0 when unknown), and a local specialty you ticked in the app gets `back_at` from that collection plus `SPECIALTY_RESPAWN_HOURS`, worked out by `Clock.respawn_at`.
 7. **Plan.** Fetch Real-Time Notes (`autoauth=False`), build `Today's Resin Plan` and `0-Resin Overworld Tasks` (section 6.3) from the in-memory characters, materials, needs and teams, and write `snapshot.json` atomically (unless `--no-snapshot` or `--dry-run`). Then push it to `POST /api/ingest` when `WEB_INGEST_URL` is set (unless `--no-ingest`).
+8. **Notion** (`src/gplanner/notion/mirror.py`). Only with `NOTION_TOKEN` and the Characters, Materials, Needs and Daily Log IDs set, and not with `--no-notion`; a token without the IDs gets a warning to run `init-notion`, and no `NOTION_TOKEN` means no Notion request at all. It runs after the snapshot is written and pushed, so a Notion problem can't touch either. It reads today's ticks with `GET /api/ticks?day=`, checks the databases, then writes the same in-memory plan with the existing writers: the roster (creating pages for new characters), each character's plan properties and Teams (skipped with a note when `NOTION_DS_TEAMS` isn't set), build cards, Materials and Needs (a character whose calculator request failed keeps its Needs rows), and the day's page with its copy callout and ticks. It prints how many pages it created and updated. Any failure is a warning, never a failed run.
 
-A step that fails is reported and the run goes on, and the plan lists each failed or skipped step under its warnings (section 11). App-settings problems, Project Amber or meta coming from an old cache, a map fallback and *Already ascended* away from a cap also go on the plan; ordinary warnings, such as an unclassified material, go to the log only. Each warning is printed once. The exit code is non-zero if any step failed or the cookies were rejected, so Task Scheduler's "Last Run Result" shows it. `run` appends everything it prints to `logs/run.log`, starting with a line giving the local and UTC time and the server day, and ending with "run finished" or what went wrong. `--log-file` picks another file and `--no-log` keeps none; `--snapshot-file` picks another snapshot path and `--no-snapshot` skips `snapshot.json`.
+A step that fails is reported and the run goes on, and the plan lists each failed or skipped step under its warnings (section 11). App-settings problems, Project Amber or meta coming from an old cache, a map fallback and *Already ascended* away from a cap also go on the plan; ordinary warnings, such as an unclassified material, go to the log only. Each warning is printed once. The exit code is non-zero if any step failed or the cookies were rejected, so Task Scheduler's "Last Run Result" shows it. `run` appends everything it prints to `logs/run.log`, starting with a line giving the local and UTC time and the server day, and ending with "run finished" or what went wrong. `--log-file` picks another file and `--no-log` keeps none; `--snapshot-file` picks another snapshot path and `--no-snapshot` skips `snapshot.json`. `--no-notion` skips the Notion copy.
 
-`--dry-run` plans and prints but writes and pushes nothing. The local caches in `.cache/` still fill, since they hold only public map, Amber and meta data, calculator answers and a copy of your own settings. `refresh-map --dry-run` only checks the map version.
+`--dry-run` plans and prints but writes and pushes nothing. With Notion set up it still reads Notion and prints what the copy would create and update. The local caches in `.cache/` still fill, since they hold only public map, Amber and meta data, calculator answers and a copy of your own settings. `refresh-map --dry-run` only checks the map version.
 
-`init-notion` still creates and checks the five Notion databases, for the optional mirror (section 16, M13 stage 5). Nothing writes to them until then.
+`init-notion` creates and checks the five Notion databases for that copy.
 
 *History.* Until 9 Dec 2026 the planner kept its working state in Notion: `sync-roster`, `recommend`, `sync-needs` and `daily` each read and wrote Notion, and `run` chained them. The first real runs (28 Nov and 4 Dec 2026) verified that flow against the live account, including calculator quantities matching the game's cost tables. Those commands were removed when `run` moved to planning in memory; `tests/fixtures/parity/notion_run.json` records what the Notion-based run produced on the test fixtures, and `test_run_matches_the_recorded_notion_based_run` checks the in-memory run against it.
 
@@ -581,14 +585,16 @@ The day's plan should get written even when parts of a run fail, with a warning 
 | `META_URL` / `META_FILE` unreachable or invalid | Degrade to the newest valid `.cache/meta/<version>/meta.json` with a warning (`gplanner sync-meta` exits 0 on old cache, or 1 if no valid cache exists). |
 | Weekly n8n workflow LLM or schema check fails | Workflow throws before writing or uploading `meta.json`, leaving the previous snapshot untouched. |
 | Notion 429 | notion-client waits for the time Notion's Retry-After header says, then retries. |
-| Notion property missing or renamed | Fail fast and name the property. `init-notion --check` explains how to fix it. `run` doesn't read Notion, so it isn't affected. |
+| Notion property missing or renamed | The copy stops before any write and names the property, as a warning. `init-notion --check` explains how to fix it. The plan, snapshot and push aren't affected. |
+| Any other Notion failure (unreachable, an API error part-way) | A warning, never a failed run: the plan and snapshot were already written. The next run copies everything again, and only what differs gets written. |
+| App ticks unreadable when copying to Notion | The daily to-dos keep the ticks Notion already has, with a warning. |
 
 ## 12. Testing
 
 - **`clock.py`:** frozen times at 2:59 PM and 3:01 PM Boston, both DST switch dates, Saturday afternoon into Sunday, and Sunday afternoon into Monday.
 - **`classify.py` and `needs.py`:** fixtures built from real responses with personal data removed. `tools/har_summary.py` helps check the structure first.
 - **`daily.py`:** given Materials and a server day, the farm list and page blocks come out as expected.
-- **`notion/`:** tested against `tests/fake_notion.py`, an in-memory client that keeps schemas and pages and records every call. It checks idempotency (a second run makes zero writes) and that no payload ever holds a property you own. It also mimics the API details the docs leave open: Notion's own name for a reverse relation, and a create response without the data source list.
+- **`notion/`:** tested against `tests/fake_notion.py`, an in-memory client that keeps schemas and pages and records every call. It checks idempotency (a second run makes zero writes), that an edit made in Notion is overwritten, and that the roster sync and the plan write only their own properties. It also mimics the API details the docs leave open: Notion's own name for a reverse relation, and a create response without the data source list.
 - **CI** runs tests and lint only. It never touches live APIs.
 
 ## 13. Scheduling
@@ -650,9 +656,9 @@ GitHub Actions is worth trying once the local run is reliable (`cron: "10 20 * *
 11. ~~**Domain days for Natlan, Nod-Krai and Snezhnaya.**~~ Resolved on 2 Dec 2026 (and finalized for post-Natlan artifact domains on 6 Dec 2026): **yes, automatic from both `v3/batch_compute` and `ambr` for Mastery/Forgery domains, and mapped in `data/artifact_domains.yaml` for Domain of Blessing.** Live `v3/batch_compute` returned `dungeon_calendar: {dungeon_name: "Steeple of Ignorance", drop_day: ["6", "1", "4"]}` (`0=Mon..6=Sun`), plus `MT_MONSTER` / `MT_WEEKLY_DUNGEON` boss names and icons (`classify.py` distinguishes `MT_MONSTER` `112xxx` common enemies from `113xxx` normal bosses and prefers `ambr_domain.days` over event-skewed `drop_days`). Live `gi.yatta.moe/api/v2/en/dailyDungeon` returned all 48 Mastery/Forgery domains across all 8 regions, while omitting Domain of Blessing; `data/artifact_domains.yaml` now includes the 4 verified post-Natlan artifact domains (`Frostladen Machinery`, `Moonchild's Treasures`, `Thorny Crown of the Mountain Wind`, `Inverted Glacier`).
 12. ~~**Do external asset CDNs load cleanly inside Notion?**~~ Resolved on 2 Dec 2026: **yes.** All 8 tested URLs across `act-webstatic.hoyoverse.com` (display portrait, weapon, talent, artifact, material), `enka.network/ui` (avatar icon), and `gi.yatta.moe/assets/UI` (avatar icon, namecard banner) returned `HTTP 200 image/png` without a `Referer` header, and a live Notion test page visually confirmed page `icon`, page `cover`, and all 7 inline `image` blocks render cleanly.
 13. ~~**Team `Manual override` and LLM `meta.json` edge cases (M9).**~~ Resolved in M9: `Teams` adds the same user-owned `Manual override` checkbox as `Characters` so progressive 2→3 team expansion works on existing `Teams` rows without overwriting pinned active/inactive overrides; `planner/recommend.py` cross-checks `ranked_weapons` against `ambr_data` weapon types (filtering mismatched LLM weapon classes with a warning) and assigns `(8, 8, 8)` / `(1, 8, 8)` fallback targets when a `teams[*].slots` character is absent from `meta.characters`.
-14. ~~**The ownership rule after M13.**~~ Resolved on 9 Dec 2026: approved. Once Notion is a mirror you own nothing in it, so every property, including the old user-owned ones and to-do ticks, is written from D1. Section 6.2 and the CLAUDE.md hard rule change in the stage 5 commit, when the mirror lands, to: "D1 is the source of truth for everything the user sets. Notion, when configured, is a one-way mirror written from the plan and never read." Until then the current rule stands.
+14. ~~**The ownership rule after M13.**~~ Resolved on 9 Dec 2026: approved. Once Notion is a mirror you own nothing in it, so every property, including the old user-owned ones and to-do ticks, is written from D1. Section 6.2 and the CLAUDE.md hard rule changed in stage 5: D1 is the source of truth for everything you set, and Notion, when configured, is a one-way copy written from the plan. It's read only to find which pages to update, never to plan.
 15. ~~**Standalone `sync-roster`, `recommend`, `sync-needs` and `daily`.**~~ Resolved on 9 Dec 2026: removed in stage 4. Without Notion carrying state between them they can't run on their own and still agree, and `run --dry-run` already prints every step's output, so print-only copies would add code to test without adding anything. `run` is the one pipeline command. `refresh-map`, `refresh-ambr`, `sync-meta`, `push-web`, `init-notion` and the new `migrate-settings` stay.
-16. ~~**Notes below a build card's divider.**~~ Resolved on 9 Dec 2026: the mirror stops preserving them in stage 5. Since it isn't certain the cards are empty, the stage 3 import first saves any notes it finds to `out/notion-notes.md` (git-ignored) and lists them, so nothing is lost.
+16. ~~**Notes below a build card's divider.**~~ Resolved on 9 Dec 2026: the mirror stops preserving them in stage 5. Since it isn't certain the cards are empty, the stage 3 import first saves any notes it finds to `out/notion-notes.md` (git-ignored) and lists them, so nothing is lost. *Changed in stage 5:* stage 3 was skipped, so nothing saved those notes, and the copy keeps leaving everything below a card's divider (and below a daily page's map) alone. Deleting them would only lose text, and the copy callout already says where changes belong.
 17. ~~**Editing priority in the web.**~~ Resolved on 9 Dec 2026: a number field (1 = first) on the Character page, shown only when `Manual override` is on, matching how `Priority` works in Notion today. A drag-to-reorder list would mix manual and auto-pilot priorities in one list, so it stays a later idea (section 17).
 
 ## 16. Build plan
@@ -673,7 +679,7 @@ GitHub Actions is worth trying once the local run is reliable (`cron: "10 20 * *
 | M11a | Done *(remediated, local verified)* | **Local Web App, Hono API & `gplanner` Ingest Sink (`web/`, `src/gplanner/web/`):** React + Vite + TypeScript (Cloudflare Vite plugin on Workers) + Hono API + D1 (`D1_MAX_PAYLOAD_BYTES = 900_000`) + R2 running locally (`wrangler`/`vite` dev); visual Genshin build cards (readiness bar, ER/EM-prioritized stats, deterministic sort), meta teams, live reset/resin countdowns & live stale-snapshot detection, interactive resin budgeter (deferred bosses, step notes, icons), materials tracker (`Event / None` & shortage sort), sync logs (including `api-meta` errors), public demo mode, `WEB_INGEST_URL` / `WEB_INGEST_TOKEN` config, `POST /api/ingest` sink from `gplanner daily`/`run` (`--no-ingest`), `gplanner push-web`, and aligned Worker meta routes (`PUT`/`POST /api/meta/upload` & `/api/meta`, raw `GET /api/meta.json`, `GET /api/meta` `"none"` fallback) | Full end-to-end build (`gplanner` + local n8n + Notion + local `web/` app) runs and passes locally with zero cloud deploy yet |
 | M11b | **Not started** | **Staged Cloudflare Deployment:** Deploy `web/` to `genshin.<yourdomain>` (D1 + R2 + Access), deploy `meta-n8n/` to `n8n.<yourdomain>` (Cloudflare Containers + Neon Postgres + Access), and run the HoYoLAB cloud-IP check to either promote `gplanner` to a Cloudflare Container Cron or keep it as a lightweight local ingest collector | Both custom subdomains live over HTTPS, weekly n8n updates R2, daily sync updates D1 + Notion cleanly, and public showcase mode works for portfolio viewing |
 | M12 | Done *(local verified)* | **Web UI overhaul, daily ticks & demo host (`web/`):** routed Today / Roster / Character / Teams / Log pages (section 10), liquid-glass shell over official character art, mobile tab bar, View Transitions, live server-day + projected reset for stale snapshots, `daily_ticks` + `GET`/`PUT /api/ticks`, and a locked demo host (`demo.` hostname or `DEMO_ONLY=1` serves only the bundled demo snapshot, skips D1 reads, and answers `403` to every write) | Today is the landing page and works on phone and desktop with real art; ticks persist per server day in D1; demo host refuses writes; worker + UI tests, typecheck and build pass |
-| M13 | In progress *(stages 1–2 and 4 done, 3 skipped)* | **D1 as the source of truth, Notion as an optional mirror:** settings, collections and ticks live in D1 and are edited in the web app; `gplanner run` reads settings from the Worker and plans in memory with no Notion reads; Notion, when configured, is written one way from the same plan (plan below) | Every setting is edited in the web and stored in D1, the real account's `gplanner run` makes no Notion request with Notion off and matches the last Notion-based run, Notion (when on) mirrors the plan and overwrites edits made there; pytest, ruff, web typecheck, tests and build pass |
+| M13 | In progress *(stages 1–2, 4 and 5 done, 3 skipped)* | **D1 as the source of truth, Notion as an optional mirror:** settings, collections and ticks live in D1 and are edited in the web app; `gplanner run` reads settings from the Worker and plans in memory with no Notion reads; Notion, when configured, is written one way from the same plan (plan below) | Every setting is edited in the web and stored in D1, the real account's `gplanner run` makes no Notion request with Notion off and matches the last Notion-based run, Notion (when on) mirrors the plan and overwrites edits made there; pytest, ruff, web typecheck, tests and build pass |
 
 ### M13 plan: D1 as the source of truth
 
@@ -725,7 +731,8 @@ flowchart LR
    - `PLANNER_READS_APP_SETTINGS` in `web/src/lib/settings.ts` is set to `true` in the same commit that switches `run` over. *Done by removing the flag: the app now always says a saved change applies from the next run.*
    - The planner reads D1 collections too and works out each specialty's `back_at_utc` in `clock.py`; the web keeps its own merge only as a fallback for collections made after the last run.
    - Done when: offline tests cover the whole pipeline without `FakeNotion`, the network-guard test sees no Notion request with Notion off, and a live `gplanner run` on the real account matches the last Notion-based run.
-5. **Notion as an optional one-way mirror.**
+5. **Notion as an optional one-way mirror.** *Done 9 Dec 2026 (`notion/mirror.py`, step 8 in section 8), verified offline; the live check with Notion on is still to do.* Offline, `tests/test_cli.py` runs `gplanner run` against the fake Notion: the first run creates every page, a second run makes no writes, an edit to `Building` or `Target level` is put back, app ticks tick and untick the daily to-dos, `--dry-run` and `--no-notion` write nothing, and a broken schema is only a warning. With Notion off, the run fixture fails the test on any Notion client.
+   - *Changed from the plan:* blocks below a build card's divider and a daily page's map are still left alone (question 16). The Daily Log `Notes` property stays yours too. Tick keys are built in `planner/keys.py` (`run:<step key>`, `pickup:<item key>`), which `material_key` moved into.
    - The mirror runs only when `NOTION_TOKEN` and the data source IDs are set; `--no-notion` skips it. The existing writers take the in-memory models. Every Notion property becomes script-owned: settings are written from D1, daily to-dos are ticked from D1 ticks, and each daily page opens with a callout saying it's a mirror and changes belong in the app. A mirror failure is a warning on the run, never a failed run.
    - Section 6.2 and the CLAUDE.md ownership rule are rewritten in this stage's commit (question 14).
    - Done when: with Notion on, pages look as they do today and an edit made in Notion is overwritten by the next run; with Notion off, a run makes no Notion request.

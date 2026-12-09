@@ -1,8 +1,10 @@
 """The five Notion databases (DESIGN.md section 6.1), init-notion and --check.
 
-Every property is owned by the script, by you, or by Notion (formulas and
-rollups). ``script_owned`` lists the only properties the script ever writes
-to existing pages (section 6.2).
+Notion is a copy of the plan in the web app (section 6.2). ``script_owned``
+lists what the script writes, which is every property except Notion's own
+formulas and rollups and the Daily Log's free-text Notes, which it never
+fills. An edit made in Notion to a script-owned property is overwritten on
+the next run.
 
 init-notion is safe to run again. Each data source ID is written to .env as
 soon as that database exists, databases whose ID is already set are skipped,
@@ -101,21 +103,21 @@ CHARACTERS = DatabaseSpec(
         "Weapon": _text(),
         "Equipped set": _text(),
         "Last synced": _date(),
-        # Script-owned (M9)
+        # From the recommendation
         "Build check": _text(),
         "Meta role": _select("On-Field DPS", "Sub-DPS", "Support", "Sustain"),
         "Meta tier": _select("S+", "S", "A", "B", "C"),
         "Build status": _select("Ready", "Needs Artifacts", "Building", "Queued"),
         "Recommended set": _text(),
         "Weapon target": _text(),
-        # Auto-pilot (you when Manual override is ticked)
+        # The build as planned (your own values when Manual override is on in the app)
         "Building": _checkbox(),
         "Priority": _number(),
         "Target level": _number(),
         "Target Normal": _number(),
         "Target Skill": _number(),
         "Target Burst": _number(),
-        # Yours
+        # Your app settings
         "Manual override": _checkbox(),
         "Ascended at cap": _checkbox(),
     },
@@ -141,21 +143,39 @@ CHARACTERS = DatabaseSpec(
             "Build status",
             "Recommended set",
             "Weapon target",
+            "Building",
+            "Priority",
+            "Target level",
+            "Target Normal",
+            "Target Skill",
+            "Target Burst",
+            "Manual override",
+            "Ascended at cap",
         }
     ),
 )
 
-CHARACTERS_AUTOPILOT: frozenset[str] = frozenset(
+# What the roster sync writes: the character as HoYoLAB reports them.
+CHARACTERS_ROSTER: frozenset[str] = frozenset(
     {
-        "Building",
-        "Priority",
-        "Target level",
-        "Target Normal",
-        "Target Skill",
-        "Target Burst",
+        "Name",
+        "HoYo ID",
+        "Element",
+        "Weapon type",
+        "Rarity",
+        "Level",
+        "Ascension",
+        "Constellation",
+        "Normal",
+        "Skill",
+        "Burst",
+        "Weapon",
+        "Equipped set",
+        "Last synced",
     }
 )
-CHARACTERS_USER_OWNED: frozenset[str] = frozenset({"Manual override", "Ascended at cap"})
+# What the plan writes: the recommendation, the build and your app settings.
+CHARACTERS_PLAN: frozenset[str] = CHARACTERS.script_owned - CHARACTERS_ROSTER
 
 MATERIALS = DatabaseSpec(
     title="Materials",
@@ -173,7 +193,7 @@ MATERIALS = DatabaseSpec(
         "Spawn points": _number(),
         "Map link": _url(),
         "Owned": _number(),
-        # Yours
+        # From the app: when you ticked it as gathered
         "Last collected": _date(),
     },
     script_owned=frozenset(
@@ -188,6 +208,7 @@ MATERIALS = DatabaseSpec(
             "Spawn points",
             "Map link",
             "Owned",
+            "Last collected",
         }
     ),
     # Notion's: the reverse side of Needs.Material, and what's built on it.
@@ -222,7 +243,7 @@ DAILY = DatabaseSpec(
         "Commissions": _text(),
         "Weekly boss discounts left": _number(),
         "Synced at": _date(),
-        # Yours
+        # Free text the script never fills
         "Notes": _text(),
     },
     script_owned=frozenset(
@@ -251,18 +272,26 @@ TEAMS = DatabaseSpec(
         "Meta rank / Usage %": _number(),
         "Readiness %": _number(),
         "Notes": _text(),
-        # Auto-pilot (you when Manual override is ticked)
+        # As planned (your pin when Manual override is on in the app)
         "Active": _checkbox(),
-        # Yours
+        # Your app setting
         "Manual override": _checkbox(),
     },
     script_owned=frozenset(
-        {"Name", "Team key", "Archetype", "Meta rank / Usage %", "Members", "Readiness %", "Notes"}
+        {
+            "Name",
+            "Team key",
+            "Archetype",
+            "Meta rank / Usage %",
+            "Members",
+            "Readiness %",
+            "Notes",
+            "Active",
+            "Manual override",
+        }
     ),
     linked={"Members": "relation"},
 )
-
-TEAMS_AUTOPILOT: frozenset[str] = frozenset({"Active"})
 
 # Creation order matters: Needs relates to Characters and Materials; Teams relates to Characters.
 DATABASES: tuple[DatabaseSpec, ...] = (CHARACTERS, MATERIALS, NEEDS, DAILY, TEAMS)

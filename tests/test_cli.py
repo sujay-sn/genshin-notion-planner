@@ -33,6 +33,7 @@ from gplanner.models import (
     TeamSetting,
     WeaponSnapshot,
 )
+from gplanner.notion.props import decode
 from gplanner.web import IngestResult, SettingsResult, WebIngestError
 
 ROOT = Path(__file__).parent.parent
@@ -382,6 +383,7 @@ def run_workspace(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, 
     )
     monkeypatch.setattr(cli, "fetch_settings", fake_fetch_settings)
     monkeypatch.setattr(cli, "make_client", no_notion)
+    monkeypatch.setattr(cli.notion_mirror, "make_client", no_notion)
     monkeypatch.setattr(cli, "MapApi", FakeMapApi)
     monkeypatch.setattr(cli, "AmbrApi", FakeAmbrApi)
     monkeypatch.setattr(cli, "Clock", FixedClock)
@@ -959,6 +961,162 @@ def test_run_pushes_to_the_web_app_and_warns_without_failing(
     del run_workspace["env"]["WEB_INGEST_TOKEN"]
     assert cli.main(["run", "--no-log"]) == cli.EXIT_OK
     assert "warning: Web ingest skipped: WEB_INGEST_TOKEN is not set." in capsys.readouterr().err
+
+
+# run, copying into Notion
+
+
+@pytest.fixture
+def notion_copy(
+    run_workspace: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> FakeNotion:
+    """``run`` with the five databases made by init-notion in a fake Notion."""
+    fake = FakeNotion()
+    env = run_workspace["env"]
+    env.update({"NOTION_TOKEN": "fake", "NOTION_PARENT_PAGE_ID": "parent-page"})
+    monkeypatch.setattr(cli, "make_client", lambda settings: fake)
+    monkeypatch.setattr(cli, "save_env_values", lambda values: env.update(values))
+    monkeypatch.setattr(cli.notion_mirror, "make_client", lambda settings: fake)
+    monkeypatch.setattr(cli.notion_mirror, "pace_writes", no_sleep)
+    assert cli.main(["init-notion"]) == cli.EXIT_OK
+    capsys.readouterr()
+    fake.calls.clear()
+    return fake
+
+
+def _pages_in(fake: FakeNotion, ds_id: str) -> list[dict[str, Any]]:
+    return [p for p in fake.pages_by_id.values() if p["data_source_id"] == ds_id]
+
+
+def _text(block: dict[str, Any]) -> str:
+    return "".join(part["plain_text"] for part in block[block["type"]].get("rich_text", []))
+
+
+def _prop(page: dict[str, Any], name: str) -> Any:
+    return decode(page["properties"][name])
+
+
+def test_run_copies_the_plan_into_notion_and_overwrites_edits_made_there(
+    run_workspace: dict[str, Any],
+    notion_copy: FakeNotion,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    env = run_workspace["env"]
+    assert cli.main(["run", "--no-log"]) == cli.EXIT_OK
+    out, err = capsys.readouterr()
+    assert "-- notion" in out
+    assert "Characters: 1 created" in out
+    assert "Daily page " in out and ": created." in out
+    assert "Notion copy not updated" not in err
+    assert notion_copy.closed
+
+    (char_page,) = _pages_in(notion_copy, env["NOTION_DS_CHARACTERS"])
+    assert _prop(char_page, "HoYo ID") == 90000001
+    assert _prop(char_page, "Building") is True
+    assert _prop(char_page, "Manual override") is True
+    assert _prop(char_page, "Target level") == 90
+    assert _pages_in(notion_copy, env["NOTION_DS_NEEDS"])
+
+    (daily_page,) = _pages_in(notion_copy, env["NOTION_DS_DAILY"])
+    first = notion_copy.visible_blocks(daily_page["id"])[0]
+    assert first["type"] == "callout"
+    assert _text(first) == cli.notion_mirror.COPY_NOTE
+
+    # Nothing new: the copy makes no writes.
+    notion_copy.calls.clear()
+    assert cli.main(["run", "--no-log"]) == cli.EXIT_OK
+    assert ": unchanged." in capsys.readouterr().out
+    assert notion_copy.writes() == []
+
+    # An edit made in Notion is put back by the next run.
+    notion_copy.set_property(char_page["id"], "Building", {"checkbox": False})
+    notion_copy.set_property(char_page["id"], "Target level", {"number": 80})
+    assert cli.main(["run", "--no-log"]) == cli.EXIT_OK
+    capsys.readouterr()
+    assert _prop(char_page, "Building") is True
+    assert _prop(char_page, "Target level") == 90
+
+
+def test_run_ticks_the_daily_to_dos_done_in_the_app(
+    notion_copy: FakeNotion,
+    run_workspace: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    done: dict[str, Any] = {"ticks": frozenset({"pickup:item:100030"})}
+    days: list[str] = []
+
+    async def fake_fetch_ticks(settings: Settings, day: str, **_: Any) -> Any:
+        days.append(day)
+        return done["ticks"], ()
+
+    monkeypatch.setattr(cli, "fetch_ticks", fake_fetch_ticks)
+
+    def lily() -> dict[str, Any]:
+        (page,) = _pages_in(notion_copy, run_workspace["env"]["NOTION_DS_DAILY"])
+        blocks = notion_copy.visible_blocks(page["id"])
+        (todo,) = [b for b in blocks if b["type"] == "to_do" and "Glaze Lily" in _text(b)]
+        return todo
+
+    assert cli.main(["run", "--no-log"]) == cli.EXIT_OK
+    assert days == ["2026-11-26"]
+    assert lily()["to_do"]["checked"] is True
+
+    done["ticks"] = frozenset()
+    assert cli.main(["run", "--no-log"]) == cli.EXIT_OK
+    assert lily()["to_do"]["checked"] is False
+
+    # Ticks that couldn't be read leave Notion's as they are.
+    lily_id = lily()["id"]
+    notion_copy.block(lily_id)["to_do"]["checked"] = True
+    done["ticks"] = None
+    assert cli.main(["run", "--no-log"]) == cli.EXIT_OK
+    capsys.readouterr()
+    assert lily()["to_do"]["checked"] is True
+
+
+def test_run_dry_run_and_no_notion_write_nothing_to_notion(
+    notion_copy: FakeNotion, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert cli.main(["run", "--no-log", "--dry-run"]) == cli.EXIT_OK
+    out = capsys.readouterr().out
+    assert "Characters: 1 to create" in out
+    assert ": to create." in out
+    assert notion_copy.writes() == []
+
+    notion_copy.calls.clear()
+    assert cli.main(["run", "--no-log", "--no-notion"]) == cli.EXIT_OK
+    assert "-- notion" not in capsys.readouterr().out
+    assert notion_copy.calls == []
+
+
+def test_a_notion_failure_is_only_a_warning(
+    notion_copy: FakeNotion,
+    run_workspace: dict[str, Any],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    props = notion_copy.sources[run_workspace["env"]["NOTION_DS_CHARACTERS"]]["properties"]
+    props["Lvl"] = props.pop("Level")
+
+    assert cli.main(["run", "--no-log"]) == cli.EXIT_OK
+    out, err = capsys.readouterr()
+    assert out.rstrip().endswith("== run finished.")
+    assert "warning: Notion copy not updated: " in err
+    assert "'Level'" in err
+    assert _snapshot(run_workspace)["server_day"] == "2026-11-26"
+    assert notion_copy.writes() == []
+
+
+def test_run_with_a_token_but_no_databases_says_to_run_init_notion(
+    run_workspace: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    run_workspace["env"]["NOTION_TOKEN"] = "fake"
+    assert cli.main(["run", "--no-log"]) == cli.EXIT_OK
+    out, err = capsys.readouterr()
+    assert "-- notion" in out
+    assert "Run init-notion." in err
 
 
 def test_removed_commands_are_gone() -> None:

@@ -18,7 +18,7 @@ from gplanner.models import (
 )
 from gplanner.notion.props import decode, encode, external_url
 from gplanner.notion.repo import apply_plan, fetch_pages, plan_roster
-from gplanner.notion.schema import CHARACTERS
+from gplanner.notion.schema import CHARACTERS, CHARACTERS_PLAN, CHARACTERS_ROSTER
 
 SYNC_1 = "2026-11-28T20:05:00+00:00"
 SYNC_2 = "2026-11-29T20:05:00+00:00"
@@ -74,7 +74,7 @@ def value(fake: FakeNotion, name: str, prop: str) -> Any:
     return decode(page_of(fake, name)["properties"][prop])
 
 
-def test_first_sync_creates_pages_with_script_owned_properties_only() -> None:
+def test_first_sync_creates_pages_with_roster_properties_only() -> None:
     fake, ds_id = characters_db()
     plan = sync(fake, ds_id, [character(), character(90000002, "Fixture B", level=90)])
 
@@ -82,7 +82,7 @@ def test_first_sync_creates_pages_with_script_owned_properties_only() -> None:
     creates = [c[1] for c in fake.calls if c[0] == "pages.create"]
     assert all(c["parent"] == {"type": "data_source_id", "data_source_id": ds_id} for c in creates)
     for payload in creates:
-        assert set(payload["properties"]) <= CHARACTERS.script_owned
+        assert set(payload["properties"]) <= CHARACTERS_ROSTER
     assert value(fake, "Fixture A", "Level") == 80
     assert value(fake, "Fixture A", "Rarity") == "5"
     assert value(fake, "Fixture A", "Weapon") == "Fixture Sword Lv80 R1"
@@ -118,7 +118,7 @@ def test_a_change_updates_only_that_property_and_last_synced() -> None:
     assert value(fake, "Fixture A", "Last synced") == SYNC_2
 
 
-def test_your_properties_are_never_written_or_overwritten() -> None:
+def test_the_roster_sync_leaves_the_plans_properties_to_the_plan() -> None:
     fake, ds_id = characters_db()
     sync(fake, ds_id, [character()])
     page_id = page_of(fake, "Fixture A")["id"]
@@ -133,9 +133,8 @@ def test_your_properties_are_never_written_or_overwritten() -> None:
 
     sync(fake, ds_id, [character(level=90, ascension=6, constellation=2)], SYNC_2)
 
-    owned_by_you = set(CHARACTERS.properties) - CHARACTERS.script_owned
     for method, payload in fake.writes():
-        assert not set(payload.get("properties", {})) & owned_by_you, method
+        assert not set(payload.get("properties", {})) & CHARACTERS_PLAN, method
     assert value(fake, "Fixture A", "Building") is True
     assert value(fake, "Fixture A", "Priority") == 1
     assert value(fake, "Fixture A", "Target Skill") == 10
@@ -164,25 +163,6 @@ def test_writes_are_paced_under_notions_rate_limit() -> None:
     sleep = NoSleep()
     run(apply_plan(fake, ds_id, plan, sleep=sleep))
     assert sleep.delays == [0.35, 0.35, 0.35]
-
-
-def test_ticked_ascended_at_cap_away_from_a_cap_warns() -> None:
-    fake, ds_id = characters_db()
-    sync(fake, ds_id, [character()])
-    fake.set_property(page_of(fake, "Fixture A")["id"], "Ascended at cap", encode("checkbox", True))
-
-    at_cap = plan_roster([character()], run(fetch_pages(fake, ds_id)), SYNC_2)
-    past_cap = plan_roster(
-        [character(level=81, ascension=6, ascension_ambiguous=False)],
-        run(fetch_pages(fake, ds_id)),
-        SYNC_2,
-    )
-
-    assert at_cap.warnings == ()
-    assert past_cap.warnings == (
-        "Fixture A: 'Ascended at cap' is ticked but level 81 isn't a cap. "
-        "Untick it so it doesn't count at the next cap.",
-    )
 
 
 def test_duplicate_pages_for_one_character_are_skipped_with_a_warning() -> None:

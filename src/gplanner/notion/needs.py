@@ -1,21 +1,18 @@
-"""Materials and Needs sync (DESIGN.md sections 6.1 and 8).
+"""Materials and Needs, written from the plan (DESIGN.md sections 6.1, 6.2 and 8).
 
-Planning is pure. ``read_build_targets`` turns Characters pages into the
-characters you're building. ``plan_materials`` diffs classified materials
-against Materials by HoYo item ID. ``plan_needs`` diffs each character's
-needs against their Needs rows. ``apply_needs_plan`` then writes, materials
-first, since a new Needs row links to its Materials page.
+Planning is pure. ``plan_materials`` diffs the run's materials against
+Materials by HoYo item ID, including Owned and the Last collected time from
+the app. ``plan_needs`` diffs each character's needs against their Needs
+rows. ``apply_needs_plan`` then writes, materials first, since a new Needs
+row links to its Materials page.
 
-Only script-owned properties are compared or written (section 6.2), so
-Owned and Last collected are never touched, and a second run with nothing
-changed makes no writes. Needs rows of characters you've stopped building
-are moved to the trash. A character whose calculator request failed keeps
-their rows as they are.
+A second run with nothing changed makes no writes. Needs rows of characters
+no longer being built are moved to the trash. A character whose calculator
+request failed keeps their rows as they are.
 """
 
 from __future__ import annotations
 
-import re
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -23,15 +20,8 @@ from typing import Any
 from notion_client import AsyncClient
 from notion_client.helpers import async_collect_paginated_api
 
-from gplanner.models import (
-    AmbrData,
-    AmbrWeapon,
-    BuildTarget,
-    CharacterSnapshot,
-    Material,
-    Talents,
-    TalentTargets,
-)
+from gplanner.clock import Clock
+from gplanner.models import Material
 from gplanner.notion.client import call
 from gplanner.notion.props import (
     bare_id,
@@ -45,11 +35,6 @@ from gplanner.notion.repo import WRITE_INTERVAL_SECONDS
 from gplanner.notion.schema import MATERIALS, NEEDS
 
 MATERIAL_KEY = "HoYo item ID"
-TARGET_WEAPON_LEVEL = 90
-_WEAPON_LABEL_RE = re.compile(r"^(.+?)\s+Lv(\d+)\s+R\d+$")
-
-
-# Reading Characters
 
 
 def _whole(value: Any) -> int | None:
@@ -58,143 +43,16 @@ def _whole(value: Any) -> int | None:
     return None
 
 
-def _normalize_weapon_name(name: str) -> str:
-    return " ".join(name.split()).casefold()
-
-
-def _index_ambr_weapons(ambr_data: AmbrData | None) -> dict[str, list[AmbrWeapon]]:
-    index: dict[str, list[AmbrWeapon]] = {}
-    if ambr_data is None:
-        return index
-    for weapon in ambr_data.weapons.values():
-        key = _normalize_weapon_name(weapon.name)
-        if key:
-            index.setdefault(key, []).append(weapon)
-    return index
-
-
-def _resolve_ambr_weapon(
-    name: str, weapons_by_name: Mapping[str, Sequence[AmbrWeapon]]
-) -> AmbrWeapon | None:
-    matches = weapons_by_name.get(_normalize_weapon_name(name))
-    if not matches:
-        return None
-    # Prefer playable weapon IDs (< 300_000) over trial/quest duplicates (e.g. Exaiphanes Blade).
-    return min(matches, key=lambda weapon: (0 if weapon.id < 300_000 else 1, weapon.id))
-
-
-def read_build_targets(
-    pages: Sequence[dict[str, Any]],
-    *,
-    ambr_data: AmbrData | None = None,
-    roster: Sequence[CharacterSnapshot] = (),
-) -> tuple[list[BuildTarget], list[str]]:
-    """Characters with Building ticked, plus warnings for rows that can't be used."""
-    names = [
-        "Name",
-        "HoYo ID",
-        "Element",
-        "Level",
-        "Normal",
-        "Skill",
-        "Burst",
-        "Weapon",
-        "Building",
-        "Priority",
-        "Ascended at cap",
-        "Target level",
-        "Target Normal",
-        "Target Skill",
-        "Target Burst",
-    ]
-    roster_by_id = {char.hoyo_id: char for char in roster}
-    weapons_by_name = _index_ambr_weapons(ambr_data)
-    targets: list[BuildTarget] = []
-    warnings: list[str] = []
-    seen: dict[int, str] = {}
-    for page in pages:
-        v = page_values(page, names)
-        if not v.get("Building"):
-            continue
-        name = v.get("Name") or "(untitled)"
-        hoyo_id = _whole(v.get("HoYo ID"))
-        level = _whole(v.get("Level"))
-        if hoyo_id is None or level is None:
-            warnings.append(f"{name}: Building is ticked but HoYo ID or Level is blank. Skipped.")
-            continue
-        if hoyo_id in seen:
-            warnings.append(f"{name}: another Building row has HoYo ID {hoyo_id}. Skipped.")
-            continue
-        seen[hoyo_id] = name
-
-        def number(prop: str, row: Mapping[str, Any] = v, row_name: str = name) -> int | None:
-            raw = row.get(prop)
-            value = _whole(raw)
-            if raw is not None and value is None:
-                warnings.append(f"{row_name}: {prop} {raw} isn't a whole number. Ignored.")
-            return value
-
-        current = [_whole(v.get(slot)) for slot in ("Normal", "Skill", "Burst")]
-        talents = None if None in current else Talents(*current)  # type: ignore[arg-type]
-
-        weapon_name: str | None = None
-        weapon_id: int | None = None
-        weapon_rarity: int | None = None
-        weapon_level_current: int | None = None
-        weapon_level_target: int | None = None
-        snap = roster_by_id.get(hoyo_id)
-        if snap is not None:
-            weapon_name = snap.weapon.name
-            weapon_id = snap.weapon.hoyo_id
-            weapon_rarity = snap.weapon.rarity
-            weapon_level_current = snap.weapon.level
-            weapon_level_target = TARGET_WEAPON_LEVEL
-        else:
-            raw_weapon = (v.get("Weapon") or "").strip()
-            match = _WEAPON_LABEL_RE.match(raw_weapon) if raw_weapon else None
-            if match is not None:
-                parsed_name = match.group(1).strip()
-                parsed_level = int(match.group(2))
-                matched = _resolve_ambr_weapon(parsed_name, weapons_by_name)
-                if matched is not None:
-                    weapon_name = matched.name
-                    weapon_id = matched.id
-                    weapon_rarity = matched.rarity
-                    weapon_level_current = parsed_level
-                    weapon_level_target = TARGET_WEAPON_LEVEL
-
-        targets.append(
-            BuildTarget(
-                page_id=page["id"],
-                hoyo_id=hoyo_id,
-                name=name,
-                element=v.get("Element"),
-                priority=number("Priority"),
-                level=level,
-                ascended_at_cap=bool(v.get("Ascended at cap")),
-                talents=talents,
-                target_level=number("Target level"),
-                target_talents=TalentTargets(
-                    normal=number("Target Normal"),
-                    skill=number("Target Skill"),
-                    burst=number("Target Burst"),
-                ),
-                weapon_name=weapon_name,
-                weapon_id=weapon_id,
-                weapon_rarity=weapon_rarity,
-                weapon_level_current=weapon_level_current,
-                weapon_level_target=weapon_level_target,
-            )
-        )
-    return targets, warnings
-
-
 # Materials
 
 
-def material_values(m: Material) -> dict[str, Any]:
-    """Script-owned Materials values for one material."""
-    values: dict[str, Any] = {
+def material_values(m: Material, collected_at: str | None = None) -> dict[str, Any]:
+    """Materials values for one material, as the plan has them.
+
+    ``collected_at`` is when you last ticked it as gathered in the app. A blank Owned
+    or Last collected is written as blank, so Notion's Short by and Back at match the plan.
+    """
+    return {
         "Name": m.name,
         MATERIAL_KEY: m.item_id,
         "Type": m.type,
@@ -204,10 +62,9 @@ def material_values(m: Material) -> dict[str, Any]:
         "Resin cost": m.resin_cost,
         "Spawn points": m.spawn_points,
         "Map link": m.map_link,
+        "Owned": m.owned,
+        "Last collected": collected_at,
     }
-    if m.owned is not None:
-        values["Owned"] = m.owned
-    return values
 
 
 @dataclass(frozen=True)
@@ -234,9 +91,24 @@ def _encode(spec_types: Mapping[str, str], values: Mapping[str, Any]) -> dict[st
     return {name: encode(spec_types[name], value) for name, value in values.items()}
 
 
-def plan_materials(materials: Iterable[Material], pages: Sequence[dict[str, Any]]) -> MaterialsPlan:
+def plan_materials(
+    materials: Iterable[Material],
+    pages: Sequence[dict[str, Any]],
+    *,
+    collected: Mapping[int, str] | None = None,
+    clock: Clock | None = None,
+) -> MaterialsPlan:
+    """``collected`` maps HoYo item ID -> when it was last gathered. With ``clock``, dates
+    are compared as instants, since Notion may read a time back in another form."""
     types = MATERIALS.expected_types()
     compared = sorted(MATERIALS.script_owned)
+    collected = collected or {}
+
+    def same(name: str, old: Any, new: Any) -> bool:
+        if types[name] == "date" and clock is not None and old and new:
+            return clock.parse(str(old)) == clock.parse(str(new))
+        return normalize(types[name], old) == normalize(types[name], new)
+
     by_key: dict[int, list[dict[str, Any]]] = {}
     for page in pages:
         key = _whole(page_values(page, [MATERIAL_KEY]).get(MATERIAL_KEY))
@@ -257,9 +129,10 @@ def plan_materials(materials: Iterable[Material], pages: Sequence[dict[str, Any]
     updates: list[MaterialWrite] = []
     unchanged = 0
     for material in sorted(materials, key=lambda m: m.item_id):
-        desired = material_values(material)
+        desired = material_values(material, collected.get(material.item_id))
         matches = by_key.get(material.item_id, [])
         if not matches:
+            desired = {name: value for name, value in desired.items() if value is not None}
             changes = {name: (None, value) for name, value in desired.items()}
             if material.icon:
                 changes["Icon"] = (None, material.icon)
@@ -280,7 +153,7 @@ def plan_materials(materials: Iterable[Material], pages: Sequence[dict[str, Any]
         changes = {
             name: (current.get(name), new)
             for name, new in desired.items()
-            if normalize(types[name], current.get(name)) != normalize(types[name], new)
+            if not same(name, current.get(name), new)
         }
         old_icon = external_url(matches[0].get("icon"))
         icon_write = material.icon if material.icon and material.icon != old_icon else None
