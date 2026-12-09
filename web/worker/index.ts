@@ -8,8 +8,11 @@ import type {
   MetaDataV1,
   MetaIngestResponse,
   MetaResponse,
+  SettingsImportResponse,
+  SettingsResponse,
   SnapshotV1,
   TicksResponse,
+  UserSettings,
 } from "../src/types/snapshot.ts";
 import {
   optionalMetaReadAuth,
@@ -33,6 +36,22 @@ import {
   putJsonObject,
   SNAPSHOT_LATEST_KEY,
 } from "./r2.ts";
+import {
+  EMPTY_SETTINGS,
+  importSettings,
+  MAX_SETTINGS_BODY_BYTES,
+  MAX_SETTINGS_IMPORT_BYTES,
+  parseHoyoId,
+  readSettings,
+  validateCharacterSettingsInput,
+  validateCollectionUpdate,
+  validateSettingsImport,
+  validateTeamKey,
+  validateTeamSettingsInput,
+  writeCharacterSettings,
+  writeCollection,
+  writeTeamSettings,
+} from "./settings.ts";
 import {
   isValidServerDay,
   listTicks,
@@ -346,6 +365,7 @@ app.get("/api/dashboard", async (c) => {
       ingested_at: null,
       snapshot: DEMO_SNAPSHOT,
       sync_logs: [],
+      settings: EMPTY_SETTINGS,
     };
     return c.json(body, 200);
   }
@@ -365,6 +385,7 @@ app.get("/api/dashboard", async (c) => {
       ingested_at: null,
       snapshot: DEMO_SNAPSHOT,
       sync_logs: syncLogs,
+      settings: EMPTY_SETTINGS,
     };
     return c.json(body, 200);
   }
@@ -376,7 +397,10 @@ app.get("/api/dashboard", async (c) => {
     );
   }
 
-  const snapshot = await resolveSnapshotFromRow(latestRow, c.env.BUCKET, false);
+  const [snapshot, settings] = await Promise.all([
+    resolveSnapshotFromRow(latestRow, c.env.BUCKET, false),
+    readSettings(c.env.DB),
+  ]);
   if (snapshot === null) {
     return c.json({ error: "Ingested snapshot payload not found" }, 500);
   }
@@ -389,6 +413,7 @@ app.get("/api/dashboard", async (c) => {
     ingested_at: latestRow.ingested_at,
     snapshot,
     sync_logs: syncLogs,
+    settings,
   };
   return c.json(body, 200);
 });
@@ -517,6 +542,54 @@ app.put("/api/ticks", async (c) => {
     read_only: false,
   };
   return c.json(body, 200);
+});
+
+/* ---------- user settings (M13 stage 1) ---------- */
+
+app.get("/api/settings", async (c) => {
+  const settings: UserSettings = isDemoHost(c) ? EMPTY_SETTINGS : await readSettings(c.env.DB);
+  const body: SettingsResponse = { ...settings, read_only: isDemoHost(c) };
+  return c.json(body, 200);
+});
+
+// Bulk import for `gplanner migrate-settings` (stage 3). Bearer-protected like ingest.
+app.put("/api/settings", requireBearerAuth, async (c) => {
+  const now = new Date();
+  const data = validateSettingsImport(
+    await readBoundedJsonBody(c.req.raw, MAX_SETTINGS_IMPORT_BYTES),
+    now.getTime(),
+  );
+  const counts = await importSettings(c.env.DB, data, now.toISOString());
+  logJson("info", "settings_imported", counts);
+  const body: SettingsImportResponse = { ok: true, counts };
+  return c.json(body, 200);
+});
+
+app.put("/api/settings/characters/:hoyoId", async (c) => {
+  const hoyoId = parseHoyoId(c.req.param("hoyoId"));
+  const input = validateCharacterSettingsInput(
+    await readBoundedJsonBody(c.req.raw, MAX_SETTINGS_BODY_BYTES),
+  );
+  const saved = await writeCharacterSettings(c.env.DB, hoyoId, input, new Date().toISOString());
+  return c.json(saved, 200);
+});
+
+app.put("/api/settings/teams/:teamKey", async (c) => {
+  const teamKey = validateTeamKey(c.req.param("teamKey"));
+  const input = validateTeamSettingsInput(
+    await readBoundedJsonBody(c.req.raw, MAX_SETTINGS_BODY_BYTES),
+  );
+  const saved = await writeTeamSettings(c.env.DB, teamKey, input, new Date().toISOString());
+  return c.json(saved, 200);
+});
+
+app.put("/api/collections", async (c) => {
+  const update = validateCollectionUpdate(
+    await readBoundedJsonBody(c.req.raw, MAX_SETTINGS_BODY_BYTES),
+    Date.now(),
+  );
+  await writeCollection(c.env.DB, update);
+  return c.json(update, 200);
 });
 
 app.all("/api/*", (c) => c.json({ error: "Not found" }, 404));
