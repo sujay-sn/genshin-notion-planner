@@ -1,13 +1,17 @@
 # CLAUDE.md
 
+Leyline: a Python planning engine (`src/gplanner/`, CLI `gplanner`), a React app on
+Cloudflare Workers (`web/`) and a weekly n8n meta pipeline (`meta-n8n/`).
+
 ## Source of truth
 docs/DESIGN.md is the design. Read it before starting any task. If the code needs to
 differ from it, update DESIGN.md in the same commit and tell me why.
 docs/endpoints.md describes the unofficial map endpoints.
 
 ## Hard rules
-- Never read, print, or commit .env or any *.har file. Secrets reach the code only
-  through config.py. Never ask me to paste cookies or tokens into the chat.
+- Never read, print, or commit .env, web/.dev.vars or any *.har file. Secrets reach
+  the Python code only through config.py, and the Worker only through its env.
+  Never ask me to paste cookies or tokens into the chat.
 - Only src/gplanner/hoyolab/, src/gplanner/ambr/, src/gplanner/meta/,
   src/gplanner/notion/, and src/gplanner/web/ make network calls.
   planner/ and clock.py are pure and make no network calls.
@@ -26,17 +30,32 @@ docs/endpoints.md describes the unofficial map endpoints.
 - pytest, no live API calls by default. Live tests get @pytest.mark.live and are
   skipped unless I run them on purpose.
 - Fixtures must be scrubbed: no UIDs, cookies, device IDs or nicknames.
+- Web changes get Worker or UI tests in web/test/.
 
 ## Git
-- One milestone per branch, small commits, conventional commit messages.
+- One feature or fix per branch, named feat/..., fix/..., docs/... or chore/...
+  Small commits with conventional commit messages.
+- Planning numbers (milestone, stage and open-question numbers) stay out of commit
+  messages, PR titles and descriptions, and code comments. DESIGN.md may use them.
 - Run git status and show me the staged files before every commit.
-- Never push. The repo is public, so I push after I've reviewed the changes.
+- Push only when I ask. The repo is public, so I review first.
+- I open and merge PRs myself. When a branch is ready, give me a PR title and a
+  short markdown description of what changed and how it was tested.
 
 ## Commands
+Python, from the repo root:
 - pip install -e ".[dev]"
 - pytest
 - ruff check . && ruff format --check .
 
+Web, from web/:
+- npm ci
+- npm run typecheck
+- npm test (Worker and UI tests; set NODE_ENV=test if the UI tests fail locally)
+- npm run build
+
 ## Done means
-The "Done when" column for the milestone in DESIGN.md section 16 is met, tests and
-ruff pass, and any open question from section 15 you resolved is updated there.
+Tests and ruff pass, and for changes under web/ the typecheck, web tests and build
+pass too. DESIGN.md matches the code. For a milestone in DESIGN.md section 16, its
+"Done when" column is met, and any open question from section 15 you resolved is
+updated there.
