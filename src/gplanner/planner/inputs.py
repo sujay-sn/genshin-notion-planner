@@ -34,12 +34,12 @@ from gplanner.models import (
     Material,
     MaterialCost,
 )
+from gplanner.planner.keys import material_key
 from gplanner.planner.recommend import (
     CharacterEvaluation,
     ManualCharacterOverride,
     RecommendationPlan,
 )
-from gplanner.planner.snapshot import material_key
 
 TARGET_WEAPON_LEVEL = 90
 

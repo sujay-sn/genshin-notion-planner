@@ -31,6 +31,7 @@ from gplanner.planner.classify import (
     WEAPON_MATERIAL,
     ArtifactDomainMap,
 )
+from gplanner.planner.keys import pickup_tick_key, run_tick_key
 from gplanner.planner.resin import (
     CONDENSED_RESIN_COST,
     OverworldTask,
@@ -88,6 +89,8 @@ class DailyPage:
     icon: str | None = None
     cover: str | None = None
     warnings: tuple[str, ...] = ()
+    # To-do key (text before the colon) -> the web app's tick key for the same task.
+    app_ticks: tuple[tuple[str, str], ...] = ()
 
 
 def _priority_key(character: FarmCharacter) -> tuple[bool, int, str]:
@@ -499,6 +502,7 @@ def build_daily(
     resin_limit = body_limit - _OVERWORLD_MIN_BLOCKS
 
     checklist = _checklist(notes)
+    app_ticks: list[tuple[str, str]] = []
     used_todo_keys: set[str] = {
         b.key.casefold() for b in [*checklist, *weekly_tail] if b.kind == "to_do"
     }
@@ -554,6 +558,7 @@ def build_daily(
         for step in shown_steps:
             step_key = _unique_todo_key(step.key, used_todo_keys)
             blocks.append(_resin_step_block(step, key=step_key))
+            app_ticks.append((step_key, run_tick_key(step.key)))
         if len(shown_steps) < len(resin_plan.steps) and len(blocks) < resin_limit:
             hidden_steps = len(resin_plan.steps) - len(shown_steps)
             blocks.append(_paragraph(f"And {hidden_steps} more steps in Materials."))
@@ -569,18 +574,16 @@ def build_daily(
     if not resin_plan.overworld_tasks:
         if remaining >= 1:
             blocks.append(_paragraph("No 0-resin overworld materials short today."))
-    elif len(resin_plan.overworld_tasks) <= remaining:
-        for task in resin_plan.overworld_tasks:
-            task_key = _unique_todo_key(task.material.name, used_todo_keys)
-            blocks.append(farm_block(task, clock, now, key=task_key))
     else:
-        cap = max(remaining - 1, 0)
-        shown_tasks = resin_plan.overworld_tasks[:cap]
+        fits = len(resin_plan.overworld_tasks) <= remaining
+        shown_tasks = resin_plan.overworld_tasks[: None if fits else max(remaining - 1, 0)]
         for task in shown_tasks:
             task_key = _unique_todo_key(task.material.name, used_todo_keys)
             blocks.append(farm_block(task, clock, now, key=task_key))
+            mat = task.material
+            app_ticks.append((task_key, pickup_tick_key(mat.item_id, mat.name)))
         hidden = len(resin_plan.overworld_tasks) - len(shown_tasks)
-        if len(blocks) < body_limit:
+        if hidden and len(blocks) < body_limit:
             blocks.append(_paragraph(f"And {hidden} more in Materials."))
 
     blocks.extend(weekly_tail)
@@ -601,4 +604,5 @@ def build_daily(
         icon=page_icon,
         cover=page_cover,
         warnings=tuple(all_warnings),
+        app_ticks=tuple(app_ticks),
     )
