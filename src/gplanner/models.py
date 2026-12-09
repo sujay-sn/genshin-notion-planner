@@ -486,3 +486,44 @@ class FarmNeed:
     character_page: str
     material_page: str
     quantity: int
+
+
+# Settings made in the web app
+
+
+@dataclass(frozen=True)
+class CharacterSetting:
+    """A character's row from the app. While ``manual_override`` is off, auto-pilot decides
+    ``building``, ``priority`` and the targets; ``ascended_at_cap`` always applies."""
+
+    hoyo_id: int
+    manual_override: bool = False
+    building: bool = False
+    priority: int | None = None
+    target_level: int | None = None
+    target_talents: TalentTargets = TalentTargets()
+    ascended_at_cap: bool = False
+
+
+@dataclass(frozen=True)
+class TeamSetting:
+    """A team pin from the app. While ``manual_override`` is off, auto-pilot picks."""
+
+    team_key: str
+    manual_override: bool = False
+    active: bool = False
+
+
+@dataclass(frozen=True)
+class MaterialCollection:
+    """When a material was last gathered, keyed like the snapshot's ``item_key``."""
+
+    item_key: str
+    collected_at: str  # ISO 8601 with an offset
+
+
+@dataclass(frozen=True)
+class AppSettings:
+    characters: tuple[CharacterSetting, ...] = ()
+    teams: tuple[TeamSetting, ...] = ()
+    collections: tuple[MaterialCollection, ...] = ()

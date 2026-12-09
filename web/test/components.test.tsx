@@ -272,7 +272,7 @@ describe("Settings stored in the app", () => {
         }),
       ),
     );
-    expect(await within(panel).findByText(/doesn't change the plan yet/)).toBeInTheDocument();
+    expect(await within(panel).findByText(/picks this up on your next gplanner run/)).toBeInTheDocument();
     expect(within(panel).getByText("Saved in the app")).toBeInTheDocument();
   });
 
@@ -329,7 +329,7 @@ describe("Settings stored in the app", () => {
         }),
       ),
     );
-    expect(screen.getAllByText(/doesn't change the plan yet/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/picks this up on your next gplanner run/).length).toBeGreaterThan(0);
   });
 
   it("shows no settings controls on the read-only demo", async () => {

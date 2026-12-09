@@ -1,4 +1,4 @@
-"""Web ingest network client for pushing ``snapshot.json`` to Sink 2 (M11a).
+"""Talks to the web app: pushes ``snapshot.json`` and reads the settings made there.
 
 This module is one of the dedicated network-boundary packages (alongside
 ``hoyolab/``, ``ambr/``, ``meta/``, and ``notion/``). Pure planning modules
@@ -15,14 +15,24 @@ from gplanner.web.client import (
     resolve_ingest_url,
     validate_snapshot_payload,
 )
+from gplanner.web.settings import (
+    SettingsResult,
+    fetch_settings,
+    parse_settings,
+    resolve_settings_url,
+)
 
 __all__ = [
     "HEADERS",
     "IngestResult",
+    "SettingsResult",
     "WebIngestApi",
     "WebIngestError",
+    "fetch_settings",
     "load_snapshot_file",
+    "parse_settings",
     "push_snapshot",
     "resolve_ingest_url",
+    "resolve_settings_url",
     "validate_snapshot_payload",
 ]

@@ -552,7 +552,7 @@ app.get("/api/settings", async (c) => {
   return c.json(body, 200);
 });
 
-// Bulk import for the one-time copy of settings out of Notion. Bearer-protected like ingest.
+// Bulk import, for restoring a settings backup. Bearer-protected like ingest.
 app.put("/api/settings", requireBearerAuth, async (c) => {
   const now = new Date();
   const data = validateSettingsImport(

@@ -198,9 +198,10 @@ def test_snapshot_standalone_daily_shape_and_null_notes(clock: Clock) -> None:
     assert decoded["meta"] is None
     assert decoded["warnings"] == ["Real-Time Notes unavailable"]
 
+    # page_id is an in-memory join key and is never published.
     assert decoded["characters"] == [
         {
-            "page_id": "char-nahida",
+            "page_id": None,
             "hoyo_id": 10000073,
             "name": "Nahida",
             "priority": 1,
@@ -226,8 +227,11 @@ def test_snapshot_standalone_daily_shape_and_null_notes(clock: Clock) -> None:
     assert len(decoded["teams"]) == 1
     assert decoded["teams"][0]["key"] == "nahida-hyperbloom"
     assert decoded["teams"][0]["members"] == [
-        {"page_id": "char-nahida", "hoyo_id": 10000073, "name": "Nahida"}
+        {"page_id": None, "hoyo_id": 10000073, "name": "Nahida"}
     ]
+    assert decoded["teams"][0]["page_id"] is None
+    assert all(m["page_id"] is None for m in decoded["materials"])
+    assert decoded["resin_plan"]["overworld_tasks"][0]["page_id"] is None
     assert decoded["resin_plan"]["budget"]["is_estimated"] is True
     assert len(decoded["resin_plan"]["overworld_tasks"]) == 1
     assert decoded["resin_plan"]["overworld_tasks"][0]["back_at_utc"] == "2026-11-26T21:30:00+00:00"
@@ -458,7 +462,7 @@ def test_snapshot_full_run_merges_roster_recommendations_meta_and_excludes_secre
     assert all("slots" in t and "members" in t for t in decoded["teams"])
 
     nahida = next(c for c in decoded["characters"] if c["hoyo_id"] == 10000073)
-    assert nahida["page_id"] == "p-nahida"
+    assert nahida["page_id"] is None
     assert nahida["roster"]["weapon"]["label"] == "A Thousand Floating Dreams Lv90 R1"
     assert nahida["roster"]["artifacts"][0]["set_name"] == "Deepwood Memories"
     assert nahida["roster"]["stats"][0]["final"] == "890"
@@ -466,7 +470,7 @@ def test_snapshot_full_run_merges_roster_recommendations_meta_and_excludes_secre
     assert nahida["recommendation"]["meta_tier"] == "S+"
     assert isinstance(nahida["recommendation"]["target_talents"], dict)
 
-    # Unmatched roster character still serializes cleanly with page_id=None
+    # A roster character with no farm entry still serializes cleanly
     collei = next(c for c in decoded["characters"] if c["hoyo_id"] == 10000067)
     assert collei["page_id"] is None
     assert collei["roster"]["constellation"] == 6

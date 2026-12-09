@@ -86,7 +86,7 @@ def test_unknown_current_talents_skip_talent_targets() -> None:
     plan = cost_request(target(talents=None))
     assert plan.request.talents == ()
     assert plan.request.level_target == 90
-    assert all("current talent levels are unknown" in w for w in plan.warnings)
+    assert all("didn't report current talent levels" in w for w in plan.warnings)
 
 
 # Calculator cache

@@ -1,0 +1,191 @@
+{
+  "characters": [
+    {
+      "build_status": "Building",
+      "building": true,
+      "hoyo_id": 10000025,
+      "priority": 2,
+      "target_level": 80,
+      "target_talents": [
+        1,
+        8,
+        9
+      ]
+    },
+    {
+      "build_status": "Building",
+      "building": true,
+      "hoyo_id": 10000065,
+      "priority": 4,
+      "target_level": 90,
+      "target_talents": [
+        1,
+        9,
+        6
+      ]
+    },
+    {
+      "build_status": "Building",
+      "building": true,
+      "hoyo_id": 10000073,
+      "priority": 1,
+      "target_level": 90,
+      "target_talents": [
+        1,
+        9,
+        9
+      ]
+    },
+    {
+      "build_status": "Building",
+      "building": true,
+      "hoyo_id": 10000089,
+      "priority": 3,
+      "target_level": 90,
+      "target_talents": [
+        1,
+        9,
+        9
+      ]
+    }
+  ],
+  "materials": [
+    {
+      "farm_days": [
+        "Fri",
+        "Mon",
+        "Sat",
+        "Sun",
+        "Thu",
+        "Tue",
+        "Wed"
+      ],
+      "item_id": 202,
+      "region": null,
+      "source": "Ley Line Outcrop (Blossom of Wealth)",
+      "type": "Mora"
+    },
+    {
+      "farm_days": [
+        "Fri",
+        "Mon",
+        "Sat",
+        "Sun",
+        "Thu",
+        "Tue",
+        "Wed"
+      ],
+      "item_id": 100030,
+      "region": "Liyue",
+      "source": "Map: Glaze Lily",
+      "type": "Local specialty"
+    },
+    {
+      "farm_days": [
+        "Mon",
+        "Sun",
+        "Thu"
+      ],
+      "item_id": 90000001,
+      "region": "Mondstadt",
+      "source": "Forsaken Rift",
+      "type": "Talent book"
+    },
+    {
+      "farm_days": [],
+      "item_id": 90000002,
+      "region": null,
+      "source": "",
+      "type": "Unclassified"
+    }
+  ],
+  "needs": [
+    {
+      "hoyo_id": 10000025,
+      "item_id": 202,
+      "quantity": 0
+    },
+    {
+      "hoyo_id": 10000025,
+      "item_id": 100030,
+      "quantity": 168
+    },
+    {
+      "hoyo_id": 10000025,
+      "item_id": 90000001,
+      "quantity": 9
+    },
+    {
+      "hoyo_id": 10000025,
+      "item_id": 90000002,
+      "quantity": 18
+    },
+    {
+      "hoyo_id": 10000065,
+      "item_id": 202,
+      "quantity": 10000
+    },
+    {
+      "hoyo_id": 10000065,
+      "item_id": 100030,
+      "quantity": 168
+    },
+    {
+      "hoyo_id": 10000065,
+      "item_id": 90000001,
+      "quantity": 9
+    },
+    {
+      "hoyo_id": 10000065,
+      "item_id": 90000002,
+      "quantity": 18
+    },
+    {
+      "hoyo_id": 10000073,
+      "item_id": 202,
+      "quantity": 10000
+    },
+    {
+      "hoyo_id": 10000073,
+      "item_id": 100030,
+      "quantity": 168
+    },
+    {
+      "hoyo_id": 10000073,
+      "item_id": 90000001,
+      "quantity": 9
+    },
+    {
+      "hoyo_id": 10000073,
+      "item_id": 90000002,
+      "quantity": 18
+    },
+    {
+      "hoyo_id": 10000089,
+      "item_id": 202,
+      "quantity": 10000
+    },
+    {
+      "hoyo_id": 10000089,
+      "item_id": 100030,
+      "quantity": 168
+    },
+    {
+      "hoyo_id": 10000089,
+      "item_id": 90000001,
+      "quantity": 9
+    },
+    {
+      "hoyo_id": 10000089,
+      "item_id": 90000002,
+      "quantity": 18
+    }
+  ],
+  "teams": [
+    {
+      "active": true,
+      "key": "nahida-hyperbloom",
+      "readiness_pct": 59
+    }
+  ]
+}

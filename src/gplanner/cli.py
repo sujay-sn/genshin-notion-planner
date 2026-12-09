@@ -32,58 +32,14 @@ from gplanner.models import (
     BatchMaterialSource,
     BuildTarget,
     CharacterSnapshot,
-    FarmTeam,
+    DailyNotes,
     Material,
     MaterialCost,
     RosterResult,
-    TalentTargets,
 )
-from gplanner.notion.build_card import CardPlan, apply_build_cards, plan_build_card
-from gplanner.notion.client import NotionError, NotionSchemaError, make_client
-from gplanner.notion.daily import (
-    DailyPlan,
-    apply_daily,
-    fetch_blocks,
-    find_daily_pages,
-    plan_daily,
-    read_farm,
-    read_teams,
-)
-from gplanner.notion.needs import (
-    MaterialsPlan,
-    NeedRow,
-    NeedsPlan,
-    apply_needs_plan,
-    fetch_all,
-    material_items,
-    plan_materials,
-    plan_needs,
-    read_build_targets,
-)
-from gplanner.notion.props import page_values
-from gplanner.notion.recommend import (
-    CharacterRecommendPlan,
-    TeamsPlan,
-    apply_recommendations,
-    fetch_teams,
-    plan_character_recommendations,
-    plan_teams,
-    read_character_overrides,
-    read_team_overrides,
-)
-from gplanner.notion.repo import RosterPlan, apply_plan, fetch_pages, plan_roster
-from gplanner.notion.schema import (
-    CHARACTERS,
-    DAILY,
-    MATERIALS,
-    NEEDS,
-    TEAMS,
-    check_workspace,
-    init_workspace,
-    require_schema,
-)
+from gplanner.notion.client import NotionError, make_client
+from gplanner.notion.schema import check_workspace, init_workspace
 from gplanner.planner import classify
-from gplanner.planner.build_card import build_character_card
 from gplanner.planner.daily import (
     CHECKLIST_HEADING,
     OVERWORLD_HEADING,
@@ -91,23 +47,31 @@ from gplanner.planner.daily import (
     DailyPage,
     build_daily,
 )
+from gplanner.planner.inputs import (
+    build_targets,
+    farm_characters,
+    farm_materials,
+    farm_needs,
+    farm_teams,
+    overrides_from_settings,
+)
 from gplanner.planner.needs import cost_request
-from gplanner.planner.recommend import RecommendationPlan, _resolve_meta_character
+from gplanner.planner.recommend import RecommendationPlan
 from gplanner.planner.recommend import recommend as build_recommendations
 from gplanner.planner.snapshot import build_snapshot
 from gplanner.web import (
+    SettingsResult,
     WebIngestError,
+    fetch_settings,
     load_snapshot_file,
     push_snapshot,
     resolve_ingest_url,
 )
+from gplanner.web import settings as web_settings
 
 EXIT_OK = 0
 EXIT_FAILED = 1
 EXIT_USAGE = 2
-
-# The wait between Notion writes. Tests swap it for one that doesn't sleep.
-pace_writes = asyncio.sleep
 
 _COLUMNS = ("Name", "Element", "Weapon type", "Rarity", "Lv", "Asc", "C", "N/S/B", "Weapon")
 
@@ -147,263 +111,12 @@ def format_roster(result: RosterResult) -> str:
     return "\n".join(lines)
 
 
-def _show(value: Any) -> str:
-    return "blank" if value in (None, "") else str(value)
-
-
-def format_plan(plan: RosterPlan, *, dry_run: bool) -> str:
-    """Creates and updates, one line per page, with what changed."""
-    lines = []
-    for write in plan.creates:
-        lines.append(f"+ {write.name}")
-    for write in plan.updates:
-        changed = ", ".join(
-            f"{name} {_show(old)} -> {_show(new)}" for name, (old, new) in write.changes.items()
-        )
-        lines.append(f"~ {write.name}: {changed}")
-    verb = "to create" if dry_run else "created"
-    verb_update = "to update" if dry_run else "updated"
-    lines.append(
-        f"Characters: {len(plan.creates)} {verb}, {len(plan.updates)} {verb_update}, "
-        f"{plan.unchanged} unchanged."
-    )
-    return "\n".join(lines)
-
-
 def _report(problems: Sequence[str], label: str) -> None:
     for line in problems:
         print(f"{label}: {line}", file=sys.stderr)
 
 
-@dataclass
-class RosterRun:
-    roster: RosterResult
-    plan: RosterPlan
-    cards: tuple[CardPlan, ...] = ()
-    warnings: tuple[str, ...] = ()
-    ambr_data: AmbrData | None = None
-    ambr_warnings: tuple[str, ...] = ()
-
-
-def _whole_int(value: Any) -> int | None:
-    if isinstance(value, int | float) and float(value).is_integer():
-        return int(value)
-    return None
-
-
-def format_cards_summary(cards: Sequence[CardPlan], *, dry_run: bool) -> str | None:
-    if not cards:
-        return None
-    changed = sum(1 for c in cards if c.body.writes > 0)
-    unchanged = sum(1 for c in cards if c.body.writes == 0 and not c.body.warning)
-    verb = "to update" if dry_run else "updated"
-    return f"Build cards: {changed} {verb}, {unchanged} unchanged."
-
-
-def _load_artifact_domains_best_effort() -> classify.ArtifactDomainMap:
-    path = classify.default_data_dir() / "artifact_domains.yaml"
-    if path.is_file():
-        return classify.load_artifact_domains(path)
-    return classify.ArtifactDomainMap(())
-
-
-async def _plan_build_cards(
-    notion: Any,
-    pages: Sequence[dict[str, Any]],
-    roster_characters: Sequence[CharacterSnapshot],
-    *,
-    all_cards: bool = False,
-    meta_data: MetaData | None = None,
-    recommendation_plan: RecommendationPlan | None = None,
-    ambr_data: AmbrData | None = None,
-    artifact_domains: classify.ArtifactDomainMap | None = None,
-) -> tuple[CardPlan, ...]:
-    by_hoyo: dict[int, list[dict[str, Any]]] = {}
-    for page in pages:
-        hid = _whole_int(page_values(page, ["HoYo ID"]).get("HoYo ID"))
-        if hid is not None:
-            by_hoyo.setdefault(hid, []).append(page)
-
-    eval_by_id = (
-        {ev.hoyo_id: ev for ev in recommendation_plan.characters}
-        if recommendation_plan is not None
-        else {}
-    )
-
-    card_plans: list[CardPlan] = []
-    for character in roster_characters:
-        matches = by_hoyo.get(character.hoyo_id, [])
-        if len(matches) != 1:
-            continue
-        page = matches[0]
-        v = page_values(
-            page,
-            ["Building", "Target level", "Target Normal", "Target Skill", "Target Burst"],
-        )
-        if not (all_cards or v.get("Building")):
-            continue
-        ev = eval_by_id.get(character.hoyo_id)
-        meta_char = (
-            _resolve_meta_character(character, meta_data.characters)
-            if meta_data is not None
-            else None
-        )
-        desired_blocks = build_character_card(
-            character,
-            target_level=_whole_int(v.get("Target level")),
-            target_talents=TalentTargets(
-                normal=_whole_int(v.get("Target Normal")),
-                skill=_whole_int(v.get("Target Skill")),
-                burst=_whole_int(v.get("Target Burst")),
-            ),
-            meta_char=meta_char,
-            valid_weapons=ev.valid_weapons if ev is not None else (),
-            build_check=ev.build_check if ev is not None else "",
-            ambr_data=ambr_data,
-            artifact_domains=artifact_domains,
-        )
-        existing_blocks = await fetch_blocks(notion, page["id"])
-        card_plans.append(
-            plan_build_card(character.name, page["id"], desired_blocks, existing_blocks)
-        )
-    return tuple(card_plans)
-
-
-async def _sync_build_cards(
-    settings: Settings,
-    *,
-    dry_run: bool,
-    roster_characters: Sequence[CharacterSnapshot],
-    meta_data: MetaData | None = None,
-    recommendation_plan: RecommendationPlan | None = None,
-    ambr_data: AmbrData | None = None,
-) -> tuple[tuple[CardPlan, ...], tuple[str, ...]]:
-    artifact_domains = classify.load_artifact_domains(
-        classify.default_data_dir() / "artifact_domains.yaml"
-    )
-    notion = make_client(settings)
-    try:
-        ds_id = await require_schema(notion, CHARACTERS, settings.notion_ds_characters)
-        pages = await fetch_pages(notion, ds_id)
-        card_plans = await _plan_build_cards(
-            notion,
-            pages,
-            roster_characters,
-            all_cards=False,
-            meta_data=meta_data,
-            recommendation_plan=recommendation_plan,
-            ambr_data=ambr_data,
-            artifact_domains=artifact_domains,
-        )
-        if not dry_run and card_plans:
-            await apply_build_cards(notion, card_plans, sleep=pace_writes)
-        warnings = tuple(c.body.warning for c in card_plans if c.body.warning)
-        return card_plans, warnings
-    finally:
-        await notion.aclose()
-
-
-async def _sync_roster(
-    settings: Settings,
-    *,
-    dry_run: bool,
-    all_cards: bool = False,
-    write_cards: bool = True,
-) -> RosterRun:
-    notion = make_client(settings)
-    try:
-        # Check Notion first: it's cheap, and a broken schema should stop the run
-        # before any HoYoLAB requests.
-        ds_id = await require_schema(notion, CHARACTERS, settings.notion_ds_characters)
-        roster = await HoyolabClient.from_settings(settings).fetch_roster()
-        async with AmbrApi() as fetch:
-            ambr_result = await load_ambr(fetch, ambr_client.default_cache_dir())
-        pages = await fetch_pages(notion, ds_id)
-        synced_at = Clock(settings).now_utc().isoformat(timespec="seconds")
-        plan = plan_roster(roster.characters, pages, synced_at, ambr_data=ambr_result.data)
-
-        card_plans: tuple[CardPlan, ...] = ()
-        extra_warnings: list[str] = []
-        if write_cards:
-            by_hoyo: dict[int, list[dict[str, Any]]] = {}
-            for page in pages:
-                hid = _whole_int(page_values(page, ["HoYo ID"]).get("HoYo ID"))
-                if hid is not None:
-                    by_hoyo.setdefault(hid, []).append(page)
-            has_card_targets = any(
-                len(by_hoyo.get(c.hoyo_id, [])) == 1
-                and (all_cards or page_values(by_hoyo[c.hoyo_id][0], ["Building"]).get("Building"))
-                for c in roster.characters
-            )
-            meta_data: MetaData | None = None
-            rec_plan: RecommendationPlan | None = None
-            artifact_domains: classify.ArtifactDomainMap | None = None
-            if has_card_targets:
-                artifact_domains = _load_artifact_domains_best_effort()
-                meta_result = await load_meta_from_settings(
-                    settings, meta_client.default_cache_dir(), dry_run=dry_run
-                )
-                meta_data = meta_result.data
-                if (
-                    settings.meta_file is not None or settings.meta_url is not None
-                ) and meta_result.warnings:
-                    extra_warnings.extend(meta_result.warnings)
-                if meta_data is not None:
-                    rec_plan = build_recommendations(
-                        roster.characters, meta_data, ambr_data=ambr_result.data
-                    )
-            card_plans = await _plan_build_cards(
-                notion,
-                pages,
-                roster.characters,
-                all_cards=all_cards,
-                meta_data=meta_data,
-                recommendation_plan=rec_plan,
-                ambr_data=ambr_result.data,
-                artifact_domains=artifact_domains,
-            )
-
-        if not dry_run:
-            await apply_plan(notion, ds_id, plan, sleep=pace_writes)
-            if card_plans:
-                await apply_build_cards(notion, card_plans, sleep=pace_writes)
-
-        warnings = (
-            *ambr_result.warnings,
-            *roster.warnings,
-            *plan.warnings,
-            *extra_warnings,
-            *(c.body.warning for c in card_plans if c.body.warning),
-        )
-        return RosterRun(
-            roster=roster,
-            plan=plan,
-            cards=card_plans,
-            warnings=warnings,
-            ambr_data=ambr_result.data,
-            ambr_warnings=ambr_result.warnings,
-        )
-    finally:
-        await notion.aclose()
-
-
-def cmd_sync_roster(args: argparse.Namespace) -> int:
-    try:
-        settings = Settings.load()
-        result = asyncio.run(_sync_roster(settings, dry_run=args.dry_run, all_cards=args.all_cards))
-    except (ConfigError, HoyolabError, NotionError, classify.DataFileError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return EXIT_FAILED
-
-    print(format_plan(result.plan, dry_run=args.dry_run))
-    if summary := format_cards_summary(result.cards, dry_run=args.dry_run):
-        print(summary)
-    if args.dry_run:
-        print("Dry run: nothing was written.")
-    for note in result.roster.notes:
-        print(f"note: {note}")
-    _report(result.warnings, "warning")
-    return EXIT_OK
+# init-notion
 
 
 async def _init_notion(settings: Settings, *, check: bool, dry_run: bool) -> list[str]:
@@ -444,20 +157,20 @@ def cmd_init_notion(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
-# sync-needs
+# Material costs
 
 
 @dataclass
 class NeedsRun:
-    materials: MaterialsPlan = field(default_factory=MaterialsPlan)
-    needs: NeedsPlan = field(default_factory=NeedsPlan)
-    map_line: str = ""
-    ambr_line: str = ""
     calculator_line: str = ""
     notes: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
-    ambr_data: AmbrData | None = None
-    ambr_warnings: list[str] = field(default_factory=list)
+
+
+_NO_TARGET_NOTE = (
+    "{name}: no target above the current levels, so nothing is needed. "
+    "Set targets on their Character page in the app."
+)
 
 
 async def _costs(
@@ -469,7 +182,7 @@ async def _costs(
 ) -> tuple[dict[str, tuple[MaterialCost, ...]], set[str]]:
     """Each character's materials, from the cache when their request hasn't changed.
 
-    Returns costs by character page ID, and the page IDs whose request failed.
+    Returns costs by character key, and the keys whose request failed.
     The HoYoLAB client is only built if the calculator is actually needed.
     """
     cache = cost_cache.CostCache(cost_cache.default_cache_dir())
@@ -484,10 +197,7 @@ async def _costs(
         if request.is_empty:
             at_target += 1
             costs[target.page_id] = ()
-            run.notes.append(
-                f"{target.name}: no target above the current levels, so nothing is needed. "
-                "Set Target level or Target Normal/Skill/Burst in Characters."
-            )
+            run.notes.append(_NO_TARGET_NOTE.format(name=target.name))
             continue
         hit = cache.get(request)
         if hit is not None:
@@ -502,7 +212,8 @@ async def _costs(
             raise
         except HoyolabError as exc:
             run.warnings.append(
-                f"{target.name}: calculator failed ({exc}). Their Needs rows are left as they are."
+                f"{target.name}: calculator failed ({exc}). Their materials are left out of "
+                "today's plan."
             )
             failed.add(target.page_id)
             continue
@@ -537,10 +248,7 @@ async def _resolve_costs(
         if plan.request.is_empty:
             at_target += 1
             costs[target.page_id] = ()
-            notes.append(
-                f"{target.name}: no target above the current levels, so nothing is needed. "
-                "Set Target level or Target Normal/Skill/Burst in Characters."
-            )
+            notes.append(_NO_TARGET_NOTE.format(name=target.name))
         else:
             active.append((target, plan.request))
 
@@ -627,129 +335,7 @@ def _unclassified_warnings(
     return warnings
 
 
-async def _sync_needs(
-    settings: Settings,
-    *,
-    dry_run: bool,
-    ambr_data: AmbrData | None = None,
-    roster_characters: Sequence[CharacterSnapshot] = (),
-) -> NeedsRun:
-    run = NeedsRun()
-    # Bad data files stop the run before any request.
-    data_dir = classify.default_data_dir()
-    schedule = classify.load_domain_schedule(data_dir / "domain_schedule.yaml")
-    overrides = classify.load_overrides(data_dir / "material_overrides.yaml")
-    notion = make_client(settings)
-    try:
-        characters_ds = await require_schema(notion, CHARACTERS, settings.notion_ds_characters)
-        materials_ds = await require_schema(notion, MATERIALS, settings.notion_ds_materials)
-        needs_ds = await require_schema(notion, NEEDS, settings.notion_ds_needs)
-
-        if ambr_data is None:
-            async with AmbrApi() as fetch:
-                ambr_result = await load_ambr(fetch, ambr_client.default_cache_dir())
-            run.ambr_line = _ambr_line(ambr_result)
-            run.warnings.extend(ambr_result.warnings)
-            run.ambr_warnings.extend(ambr_result.warnings)
-            ambr_data = ambr_result.data
-        else:
-            run.ambr_line = f"Ambr: version {ambr_data.version} (cached)."
-        run.ambr_data = ambr_data
-
-        pages = await fetch_all(notion, characters_ds, "Characters")
-        targets, warnings = read_build_targets(pages, ambr_data=ambr_data, roster=roster_characters)
-        run.warnings.extend(warnings)
-        costs, failed, batch_sources, owned_by_item = await _resolve_costs(settings, targets, run)
-
-        async with MapApi() as fetch:
-            map_result = await load_map(fetch, hoyomap.default_cache_dir())
-        run.map_line = _map_line(map_result)
-        run.warnings.extend(map_result.warnings)
-
-        all_costs = [cost for page_costs in costs.values() for cost in page_costs]
-        materials = classify.classify_all(
-            all_costs,
-            schedule,
-            map_result.data,
-            overrides,
-            batch_sources=batch_sources,
-            ambr_data=ambr_data,
-            owned_by_item=owned_by_item,
-        )
-        run.warnings.extend(_unclassified_warnings(materials, targets, costs, map_result))
-
-        material_pages = await fetch_all(notion, materials_ds, "Materials")
-        needs_pages = await fetch_all(notion, needs_ds, "Needs")
-        run.materials = plan_materials(materials.values(), material_pages)
-        desired = {
-            target.page_id: [
-                NeedRow(target.page_id, target.name, cost.item_id, cost.name, cost.quantity)
-                for cost in costs[target.page_id]
-            ]
-            for target in targets
-            if target.page_id in costs
-        }
-        run.needs = plan_needs(desired, failed, needs_pages, material_items(material_pages))
-        run.warnings.extend(run.materials.warnings)
-        run.warnings.extend(run.needs.warnings)
-        if not dry_run:
-            await apply_needs_plan(
-                notion, materials_ds, needs_ds, run.materials, run.needs, sleep=pace_writes
-            )
-        return run
-    finally:
-        await notion.aclose()
-
-
-def _changes(changes: Mapping[str, tuple[Any, Any]]) -> str:
-    return ", ".join(f"{name} {_show(old)} -> {_show(new)}" for name, (old, new) in changes.items())
-
-
-def format_needs_run(run: NeedsRun, *, dry_run: bool) -> str:
-    lines = [run.calculator_line, run.map_line, run.ambr_line]
-    for write in run.materials.creates:
-        lines.append(f"+ material {write.name} ({write.changes['Type'][1]})")
-    for write in run.materials.updates:
-        lines.append(f"~ material {write.name}: {_changes(write.changes)}")
-    for need in run.needs.creates:
-        lines.append(f"+ need {need.key} x{need.changes['Quantity'][1]}")
-    for need in run.needs.updates:
-        lines.append(f"~ need {need.key}: {_changes(need.changes)}")
-    for removal in run.needs.removals:
-        lines.append(f"- need {removal.key} ({removal.reason})")
-    if dry_run:
-        create, update, remove = "to create", "to update", "to remove"
-    else:
-        create, update, remove = "created", "updated", "removed"
-    m, n = run.materials, run.needs
-    lines.append(
-        f"Materials: {len(m.creates)} {create}, {len(m.updates)} {update}, {m.unchanged} unchanged."
-    )
-    lines.append(
-        f"Needs: {len(n.creates)} {create}, {len(n.updates)} {update}, "
-        f"{len(n.removals)} {remove}, {n.unchanged} unchanged."
-    )
-    return "\n".join(line for line in lines if line)
-
-
-def cmd_sync_needs(args: argparse.Namespace) -> int:
-    try:
-        settings = Settings.load()
-        run = asyncio.run(_sync_needs(settings, dry_run=args.dry_run))
-    except (ConfigError, HoyolabError, NotionError, classify.DataFileError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return EXIT_FAILED
-
-    print(format_needs_run(run, dry_run=args.dry_run))
-    if args.dry_run:
-        print("Dry run: nothing was written to Notion.")
-    for note in run.notes:
-        print(f"note: {note}")
-    _report(run.warnings, "warning")
-    return EXIT_OK
-
-
-# daily
+# Snapshot
 
 
 def default_snapshot_file() -> Path:
@@ -781,269 +367,6 @@ def _write_snapshot(path: Path, payload: Mapping[str, Any]) -> None:
     except BaseException:
         tmp_path.unlink(missing_ok=True)
         raise
-
-
-@dataclass
-class DailyRun:
-    page: DailyPage
-    plan: DailyPlan
-    map_line: str
-    warnings: list[str]
-    cookies_expired: bool
-    snapshot_path: Path | None = None
-    snapshot_written: bool = False
-    ingest_status: str | None = None
-    ingest_snapshot_id: str | None = None
-
-
-async def _daily(
-    settings: Settings,
-    *,
-    dry_run: bool,
-    run_warnings: Sequence[str] = (),
-    cookies_expired: bool = False,
-    snapshot_path: Path | None = None,
-    no_ingest: bool = False,
-    roster_characters: Sequence[CharacterSnapshot] = (),
-    recommendation_plan: RecommendationPlan | None = None,
-    meta_data: MetaData | None = None,
-    ambr_data: AmbrData | None = None,
-) -> DailyRun:
-    """Build and write the day's page.
-
-    ``run_warnings`` are problems from earlier steps of ``run``, shown on the
-    page. With ``cookies_expired`` already known, Real-Time Notes aren't asked
-    for again.
-    """
-    # Bad data files stop the run before any request.
-    artifact_domains = classify.load_artifact_domains(
-        classify.default_data_dir() / "artifact_domains.yaml"
-    )
-    clock = Clock(settings)
-    now = clock.now_utc()
-    notion = make_client(settings)
-    try:
-        characters_ds = await require_schema(notion, CHARACTERS, settings.notion_ds_characters)
-        materials_ds = await require_schema(notion, MATERIALS, settings.notion_ds_materials)
-        needs_ds = await require_schema(notion, NEEDS, settings.notion_ds_needs)
-        daily_ds = await require_schema(notion, DAILY, settings.notion_ds_daily)
-        teams_ds = (
-            await require_schema(notion, TEAMS, settings.notion_ds_teams)
-            if settings.notion_ds_teams
-            else None
-        )
-
-        # The page gets written even when HoYoLAB or the map fail (DESIGN.md section 11).
-        page_warnings: list[str] = list(run_warnings)
-        notes = None
-        if not cookies_expired:
-            hoyolab = HoyolabClient.from_settings(settings)
-            try:
-                notes = await hoyolab.fetch_notes()
-            except HoyolabAuthError as exc:
-                cookies_expired = True
-                page_warnings.append(str(exc))
-            except HoyolabError as exc:
-                page_warnings.append(str(exc))
-
-        async with MapApi() as fetch:
-            map_result = await load_map(fetch, hoyomap.default_cache_dir())
-        if map_result.source not in ("fetched", "cached"):
-            page_warnings.extend(map_result.warnings)
-
-        if ambr_data is None:
-            try:
-                async with AmbrApi() as fetch:
-                    ambr_result = await load_ambr(fetch, ambr_client.default_cache_dir())
-                ambr_data = ambr_result.data
-                if ambr_result.source not in ("fetched", "cached"):
-                    for warning in ambr_result.warnings:
-                        if warning not in page_warnings:
-                            page_warnings.append(warning)
-            except AmbrError as exc:
-                msg = f"Ambr: {exc}"
-                if msg not in page_warnings:
-                    page_warnings.append(msg)
-
-        characters, materials, needs = read_farm(
-            await fetch_all(notion, characters_ds, "Characters"),
-            await fetch_all(notion, materials_ds, "Materials"),
-            await fetch_all(notion, needs_ds, "Needs"),
-        )
-        teams: list[FarmTeam] = (
-            read_teams(await fetch_all(notion, teams_ds, "Teams")) if teams_ds is not None else []
-        )
-        page = build_daily(
-            clock,
-            now,
-            notes=notes,
-            materials=materials,
-            characters=characters,
-            needs=needs,
-            teams=teams,
-            artifact_domains=artifact_domains,
-            ambr_data=ambr_data,
-            warnings=page_warnings,
-            map_block_id=settings.notion_map_block_id,
-        )
-        pages = await fetch_all(notion, daily_ds, "Daily Log")
-        matches = find_daily_pages(pages, page)
-        blocks = await fetch_blocks(notion, matches[0]["id"]) if len(matches) == 1 else None
-        plan = plan_daily(
-            page,
-            pages,
-            blocks,
-            clock=clock,
-            synced_at=now.isoformat(timespec="seconds"),
-            map_block_id=settings.notion_map_block_id,
-        )
-        if not dry_run:
-            await apply_daily(notion, daily_ds, plan, sleep=pace_writes)
-
-        warnings = [*page.warnings, *plan.warnings]
-        snapshot_written = False
-        ingest_status: str | None = None
-        ingest_snapshot_id: str | None = None
-        if snapshot_path is not None:
-            snapshot_payload = build_snapshot(
-                clock,
-                now,
-                local_tz=settings.local_tz,
-                notes=notes,
-                page=page,
-                resin_plan=page.resin_plan,
-                characters=characters,
-                materials=materials,
-                teams=teams,
-                roster=roster_characters,
-                recommendations=recommendation_plan,
-                meta=meta_data,
-                warnings=warnings,
-                needs=needs,
-                respawn_hours=settings.specialty_respawn_hours,
-            )
-            if dry_run:
-                if settings.web_ingest_url is not None and not no_ingest:
-                    ingest_status = "dry_run"
-            else:
-                _write_snapshot(snapshot_path, snapshot_payload)
-                snapshot_written = True
-                if settings.web_ingest_url is not None:
-                    if no_ingest:
-                        ingest_status = "skipped"
-                    elif not settings.web_ingest_token or not settings.web_ingest_token.strip():
-                        warnings.append("Web ingest skipped: WEB_INGEST_TOKEN is not set.")
-                        ingest_status = "failed"
-                    else:
-                        try:
-                            ingest_result = await push_snapshot(settings, snapshot_payload)
-                        except WebIngestError as exc:
-                            warnings.append(f"Web ingest failed: {exc}")
-                            ingest_status = "failed"
-                        else:
-                            ingest_status = "pushed"
-                            ingest_snapshot_id = ingest_result.snapshot_id
-                            warnings.extend(
-                                f"Web ingest: {item}" for item in ingest_result.warnings
-                            )
-
-        return DailyRun(
-            page=page,
-            plan=plan,
-            map_line=_map_line(map_result),
-            warnings=warnings,
-            cookies_expired=cookies_expired,
-            snapshot_path=snapshot_path,
-            snapshot_written=snapshot_written,
-            ingest_status=ingest_status,
-            ingest_snapshot_id=ingest_snapshot_id,
-        )
-    finally:
-        await notion.aclose()
-
-
-def format_daily_run(run: DailyRun, *, dry_run: bool) -> str:
-    page, plan = run.page, run.plan
-    lines = [f"Server day: {page.title}.", run.map_line]
-    heading = ""
-    for block in page.blocks:
-        if block.kind == "heading_2":
-            heading = block.text
-            if heading == CHECKLIST_HEADING:
-                lines.append(f"{CHECKLIST_HEADING}:")
-            elif heading == RESIN_PLAN_HEADING:
-                steps_count = len(page.resin_plan.steps)
-                step_word = "step" if steps_count == 1 else "steps"
-                lines.append(
-                    f"{RESIN_PLAN_HEADING}: {steps_count} {step_word} "
-                    f"({page.resin_plan.allocated_resin}/"
-                    f"{page.resin_plan.budget.total_available} resin)."
-                )
-            elif heading == OVERWORLD_HEADING:
-                tasks_count = len(page.resin_plan.overworld_tasks)
-                task_word = "task" if tasks_count == 1 else "tasks"
-                lines.append(f"{OVERWORLD_HEADING}: {tasks_count} {task_word}.")
-        elif block.kind == "to_do" and heading in (
-            CHECKLIST_HEADING,
-            RESIN_PLAN_HEADING,
-            OVERWORLD_HEADING,
-        ):
-            lines.append(f"  {block.text}")
-    if plan.skipped:
-        lines.append(f"Daily page {page.title}: skipped.")
-    elif plan.page_id is None:
-        lines.append(f"Daily page {page.title}: {'to create' if dry_run else 'created'}.")
-    elif not plan.writes:
-        lines.append(f"Daily page {page.title}: unchanged.")
-    else:
-        parts = []
-        if plan.changes:
-            parts.append(_changes(plan.changes))
-        body = plan.body
-        if body.updates:
-            parts.append(f"{len(body.updates)} blocks edited")
-        if body.insert:
-            parts.append(f"body rewritten ({len(body.insert)} blocks, {len(body.trash)} trashed)")
-        verb = "to update" if dry_run else "updated"
-        lines.append(f"Daily page {page.title} {verb}: {'; '.join(parts)}.")
-    if run.snapshot_path is not None:
-        if dry_run:
-            lines.append(f"Snapshot: {run.snapshot_path} (dry run, not written).")
-        else:
-            lines.append(f"Snapshot: {run.snapshot_path}.")
-    if run.ingest_status == "dry_run":
-        lines.append("Web ingest: dry run, not pushed.")
-    elif run.ingest_status == "pushed":
-        if run.ingest_snapshot_id:
-            lines.append(f"Web ingest: pushed (snapshot {run.ingest_snapshot_id}).")
-        else:
-            lines.append("Web ingest: pushed.")
-    return "\n".join(line for line in lines if line)
-
-
-def cmd_daily(args: argparse.Namespace) -> int:
-    try:
-        settings = Settings.load()
-        snapshot_path = _resolve_snapshot_path(
-            settings, snapshot_file=args.snapshot_file, no_snapshot=args.no_snapshot
-        )
-        run = asyncio.run(
-            _daily(
-                settings,
-                dry_run=args.dry_run,
-                snapshot_path=snapshot_path,
-                no_ingest=args.no_ingest,
-            )
-        )
-    except (ConfigError, NotionError, classify.DataFileError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return EXIT_FAILED
-
-    print(format_daily_run(run, dry_run=args.dry_run))
-    if args.dry_run:
-        print("Dry run: nothing was written to Notion.")
-    _report(run.warnings, "warning")
-    return EXIT_FAILED if run.cookies_expired else EXIT_OK
 
 
 # push-web
@@ -1244,149 +567,6 @@ def cmd_sync_meta(args: argparse.Namespace) -> int:
     return EXIT_OK if ok else EXIT_FAILED
 
 
-# recommend
-
-
-@dataclass
-class RecommendRun:
-    meta: MetaResult
-    plan: RecommendationPlan | None = None
-    characters: CharacterRecommendPlan = field(default_factory=CharacterRecommendPlan)
-    teams: TeamsPlan = field(default_factory=TeamsPlan)
-    warnings: list[str] = field(default_factory=list)
-    ambr_data: AmbrData | None = None
-    ambr_warnings: tuple[str, ...] = ()
-
-
-async def _recommend(
-    settings: Settings,
-    *,
-    dry_run: bool,
-    file_override: Path | None = None,
-    roster_characters: Sequence[CharacterSnapshot] | None = None,
-    ambr_data: AmbrData | None = None,
-) -> RecommendRun:
-    notion = make_client(settings)
-    try:
-        characters_ds = await require_schema(notion, CHARACTERS, settings.notion_ds_characters)
-        teams_ds = await require_schema(notion, TEAMS, settings.notion_ds_teams)
-
-        meta_result = await load_meta_from_settings(
-            settings, meta_client.default_cache_dir(), file_override=file_override, dry_run=dry_run
-        )
-        if meta_result.data is None:
-            return RecommendRun(
-                meta=meta_result, warnings=list(meta_result.warnings), ambr_data=ambr_data
-            )
-
-        roster_warnings: tuple[str, ...] = ()
-        if roster_characters is None:
-            roster = await HoyolabClient.from_settings(settings).fetch_roster()
-            roster_characters = roster.characters
-            roster_warnings = roster.warnings
-
-        ambr_warnings: tuple[str, ...] = ()
-        if ambr_data is None:
-            async with AmbrApi() as fetch:
-                ambr_result = await load_ambr(fetch, ambr_client.default_cache_dir())
-            ambr_data = ambr_result.data
-            ambr_warnings = ambr_result.warnings
-
-        character_pages = await fetch_pages(notion, characters_ds)
-        team_pages = await fetch_teams(notion, teams_ds)
-        char_pages_by_id, manual_overrides, char_override_warnings = read_character_overrides(
-            character_pages
-        )
-        _, forced_active, forced_inactive, team_override_warnings = read_team_overrides(team_pages)
-
-        rec_plan = build_recommendations(
-            roster_characters,
-            meta_result.data,
-            ambr_data=ambr_data,
-            manual_overrides=manual_overrides,
-            forced_active_team_keys=forced_active,
-            forced_inactive_team_keys=forced_inactive,
-        )
-
-        synced_at = Clock(settings).now_utc().isoformat(timespec="seconds")
-        char_plan = plan_character_recommendations(rec_plan.characters, character_pages, synced_at)
-        teams_plan = plan_teams(rec_plan.teams, team_pages, char_pages_by_id)
-
-        if not dry_run:
-            await apply_recommendations(notion, teams_ds, char_plan, teams_plan, sleep=pace_writes)
-
-        warnings = [
-            *meta_result.warnings,
-            *ambr_warnings,
-            *roster_warnings,
-            *char_override_warnings,
-            *team_override_warnings,
-            *rec_plan.warnings,
-            *char_plan.warnings,
-            *teams_plan.warnings,
-        ]
-        return RecommendRun(
-            meta=meta_result,
-            plan=rec_plan,
-            characters=char_plan,
-            teams=teams_plan,
-            warnings=warnings,
-            ambr_data=ambr_data,
-            ambr_warnings=ambr_warnings,
-        )
-    finally:
-        await notion.aclose()
-
-
-def format_recommend_run(run: RecommendRun, *, dry_run: bool) -> str:
-    lines = [_meta_line(run.meta)]
-    if run.plan is None:
-        return lines[0]
-
-    create_verb = "to create" if dry_run else "created"
-    update_verb = "to update" if dry_run else "updated"
-
-    for write in run.teams.creates:
-        lines.append(f"+ team {write.name}")
-    for write in run.teams.updates:
-        lines.append(f"~ team {write.name}: {_changes(write.changes)}")
-    t = run.teams
-    lines.append(
-        f"Teams: {len(t.creates)} {create_verb}, {len(t.updates)} {update_verb}, "
-        f"{t.unchanged} unchanged."
-    )
-
-    active_names = [team.name for team in run.plan.teams if team.active]
-    active_text = ", ".join(active_names) if active_names else "none"
-    if run.plan.expanded_to_three:
-        active_text += " (expanded to 3)"
-    lines.append(f"Active teams: {active_text}.")
-
-    c = run.characters
-    lines.append(
-        f"Characters (auto-pilot): {len(c.updates)} {update_verb}, {c.unchanged} unchanged."
-    )
-    return "\n".join(lines)
-
-
-def cmd_recommend(args: argparse.Namespace) -> int:
-    try:
-        settings = Settings.load()
-        run = asyncio.run(_recommend(settings, dry_run=args.dry_run, file_override=args.file))
-    except (ConfigError, HoyolabError, NotionError, MetaError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return EXIT_FAILED
-
-    print(format_recommend_run(run, dry_run=args.dry_run))
-    if args.dry_run:
-        print("Dry run: nothing was written to Notion.")
-    if run.plan is not None:
-        for note in run.plan.notes:
-            print(f"note: {note}")
-    _report(run.warnings, "warning")
-    return EXIT_OK if run.meta.data is not None else EXIT_FAILED
-
-
 # run
 
 
@@ -1430,14 +610,111 @@ def _logging_to(path: Path | None) -> Iterator[None]:
 
 @dataclass
 class RunResult:
-    # Steps that failed or were skipped, worded for the daily page's warnings.
+    # Steps that failed or were skipped, worded for the plan's warnings.
     failures: list[str] = field(default_factory=list)
     cookies_expired: bool = False
-    daily: DailyRun | None = None
+    page: DailyPage | None = None
+    warnings: list[str] = field(default_factory=list)
+    snapshot_path: Path | None = None
+    snapshot_written: bool = False
+    ingest_status: str | None = None
+    ingest_snapshot_id: str | None = None
 
 
 def _section(name: str) -> None:
     print(f"-- {name}")
+
+
+def _settings_line(result: SettingsResult) -> str:
+    data = result.data
+    counts = (
+        f"{len(data.characters)} characters, {len(data.teams)} teams, "
+        f"{len(data.collections)} gathered"
+    )
+    if result.source == "fetched":
+        return f"Settings: from the app ({counts})."
+    if result.source == "cached":
+        return f"Settings: last saved copy ({counts})."
+    return "Settings: none, so auto-pilot decides everything."
+
+
+def format_plan(result: RunResult, *, dry_run: bool) -> str:
+    page = result.page
+    lines: list[str] = []
+    if page is not None:
+        lines.append(f"Server day: {page.title}.")
+        heading = ""
+        for block in page.blocks:
+            if block.kind == "heading_2":
+                heading = block.text
+                if heading == CHECKLIST_HEADING:
+                    lines.append(f"{CHECKLIST_HEADING}:")
+                elif heading == RESIN_PLAN_HEADING:
+                    steps_count = len(page.resin_plan.steps)
+                    step_word = "step" if steps_count == 1 else "steps"
+                    lines.append(
+                        f"{RESIN_PLAN_HEADING}: {steps_count} {step_word} "
+                        f"({page.resin_plan.allocated_resin}/"
+                        f"{page.resin_plan.budget.total_available} resin)."
+                    )
+                elif heading == OVERWORLD_HEADING:
+                    tasks_count = len(page.resin_plan.overworld_tasks)
+                    task_word = "task" if tasks_count == 1 else "tasks"
+                    lines.append(f"{OVERWORLD_HEADING}: {tasks_count} {task_word}.")
+            elif block.kind == "to_do" and heading in (
+                CHECKLIST_HEADING,
+                RESIN_PLAN_HEADING,
+                OVERWORLD_HEADING,
+            ):
+                lines.append(f"  {block.text}")
+    if result.snapshot_path is not None:
+        if dry_run:
+            lines.append(f"Snapshot: {result.snapshot_path} (dry run, not written).")
+        else:
+            lines.append(f"Snapshot: {result.snapshot_path}.")
+    if result.ingest_status == "dry_run":
+        lines.append("Web ingest: dry run, not pushed.")
+    elif result.ingest_status == "pushed":
+        if result.ingest_snapshot_id:
+            lines.append(f"Web ingest: pushed (snapshot {result.ingest_snapshot_id}).")
+        else:
+            lines.append("Web ingest: pushed.")
+    return "\n".join(lines)
+
+
+async def _publish(
+    settings: Settings,
+    result: RunResult,
+    payload: Mapping[str, Any],
+    *,
+    dry_run: bool,
+    no_ingest: bool,
+) -> None:
+    """Write snapshot.json and push it to the web app."""
+    if dry_run:
+        if settings.web_ingest_url is not None and not no_ingest:
+            result.ingest_status = "dry_run"
+        return
+    assert result.snapshot_path is not None
+    _write_snapshot(result.snapshot_path, payload)
+    result.snapshot_written = True
+    if settings.web_ingest_url is None:
+        return
+    if no_ingest:
+        result.ingest_status = "skipped"
+    elif not settings.web_ingest_token or not settings.web_ingest_token.strip():
+        result.warnings.append("Web ingest skipped: WEB_INGEST_TOKEN is not set.")
+        result.ingest_status = "failed"
+    else:
+        try:
+            ingest = await push_snapshot(settings, payload)
+        except WebIngestError as exc:
+            result.warnings.append(f"Web ingest failed: {exc}")
+            result.ingest_status = "failed"
+        else:
+            result.ingest_status = "pushed"
+            result.ingest_snapshot_id = ingest.snapshot_id
+            result.warnings.extend(f"Web ingest: {item}" for item in ingest.warnings)
 
 
 async def _run(
@@ -1447,166 +724,239 @@ async def _run(
     snapshot_path: Path | None = None,
     no_ingest: bool = False,
 ) -> RunResult:
-    """refresh-map, sync-roster, recommend, sync-needs, then daily (DESIGN.md sections 8 and 11).
+    """Plan the day in memory and publish it (DESIGN.md sections 8 and 11).
 
-    A failed step is reported and the run goes on, so the daily page still
-    gets written with a warning saying what's missing. Expired cookies skip
-    roster, recommend, and needs. A broken Notion schema stops everything.
+    Roster from HoYoLAB, then your app settings, auto-pilot, material costs and the
+    resin plan. Nothing is read from Notion. A failed step is reported and the run
+    goes on, so a plan still comes out with a warning saying what's missing.
+    Expired cookies skip everything that needs HoYoLAB.
     """
-    result = RunResult()
-    roster_run: RosterRun | None = None
-    rec_run: RecommendRun | None = None
-    ambr_data: AmbrData | None = None
-    ambr_warnings: list[str] = []
-    meta_warnings: list[str] = []
+    # Bad data files stop the run before any request.
+    data_dir = classify.default_data_dir()
+    artifact_domains = classify.load_artifact_domains(data_dir / "artifact_domains.yaml")
+    schedule = classify.load_domain_schedule(data_dir / "domain_schedule.yaml")
+    overrides = classify.load_overrides(data_dir / "material_overrides.yaml")
+    clock = Clock(settings)
+    now = clock.now_utc()
 
-    def _collect_ambr_warnings(items: Sequence[str]) -> None:
+    result = RunResult(snapshot_path=snapshot_path)
+    plan_warnings: list[str] = []
+    reported: set[str] = set()
+
+    def warn(items: Sequence[str], *, on_plan: bool = False) -> None:
+        """Print each warning once; ``on_plan`` also shows it on the day's plan."""
         for item in items:
-            if item not in ambr_warnings:
-                ambr_warnings.append(item)
+            if item not in reported:
+                reported.add(item)
+                print(f"warning: {item}", file=sys.stderr)
+            if on_plan and item not in plan_warnings:
+                plan_warnings.append(item)
 
-    _section("refresh-map")
+    # Map
+    _section("map")
+    map_result: MapResult | None = None
     try:
-        lines, warnings = await _refresh_map(dry_run=dry_run)
+        async with MapApi() as fetch:
+            map_result = await load_map(fetch, hoyomap.default_cache_dir())
     except MapError as exc:
-        lines, warnings = [], [f"Map: {exc}"]
-    if lines:
-        print("\n".join(lines))
-    _report(warnings, "warning")
+        print(f"Failed: Map: {exc}")
+        warn([f"Map: {exc}"], on_plan=True)
+    else:
+        print(_map_line(map_result))
+        if map_result.data is not None:
+            print(f"{len(map_result.data.labels)} map categories.")
+        warn(map_result.warnings, on_plan=map_result.source not in ("fetched", "cached"))
 
-    _section("sync-roster")
+    # Roster
+    _section("roster")
+    roster: RosterResult | None = None
+    hoyolab: HoyolabClient | None = None
     try:
-        roster_run = await _sync_roster(settings, dry_run=dry_run, write_cards=False)
-    except NotionSchemaError:
-        raise
+        hoyolab = HoyolabClient.from_settings(settings)
+        roster = await hoyolab.fetch_roster()
     except HoyolabAuthError as exc:
         result.cookies_expired = True
-        result.failures.append(f"Roster and needs not synced: {exc}")
+        result.failures.append(f"Roster and needs not planned: {exc}")
         print(f"Skipped: {exc}")
-    except (ConfigError, HoyolabError, NotionError) as exc:
-        result.failures.append(f"Roster not synced: {exc}")
+    except (ConfigError, HoyolabError) as exc:
+        result.failures.append(f"Roster not read: {exc}")
         print(f"Failed: {exc}")
     else:
-        ambr_data = roster_run.ambr_data
-        _collect_ambr_warnings(roster_run.ambr_warnings)
-        print(format_plan(roster_run.plan, dry_run=dry_run))
-        if summary := format_cards_summary(roster_run.cards, dry_run=dry_run):
-            print(summary)
-        for note in roster_run.roster.notes:
-            print(f"note: {note}")
-        _report(roster_run.warnings, "warning")
+        print(f"Roster: {len(roster.characters)} characters.")
+        for item in roster.notes:
+            print(f"note: {item}")
+        warn(roster.warnings)
 
+    ambr_data: AmbrData | None = None
+    try:
+        async with AmbrApi() as fetch:
+            ambr_result = await load_ambr(fetch, ambr_client.default_cache_dir())
+    except AmbrError as exc:
+        print(f"Ambr: {exc}")
+        warn([f"Ambr: {exc}"], on_plan=True)
+    else:
+        ambr_data = ambr_result.data
+        print(_ambr_line(ambr_result))
+        warn(ambr_result.warnings, on_plan=True)
+
+    # Settings
+    _section("settings")
+    app = await fetch_settings(settings, web_settings.default_cache_dir())
+    print(_settings_line(app))
+    for item in app.notes:
+        print(f"note: {item}")
+    warn(app.warnings, on_plan=True)
+
+    # Recommend
     _section("recommend")
-    if result.cookies_expired:
-        print("Skipped: the cookies were rejected.")
-    elif roster_run is None:
+    meta_data: MetaData | None = None
+    rec_plan: RecommendationPlan | None = None
+    characters: Sequence[CharacterSnapshot] = roster.characters if roster is not None else ()
+    try:
+        meta_result = await load_meta_from_settings(
+            settings, meta_client.default_cache_dir(), dry_run=dry_run
+        )
+    except MetaError as exc:
+        meta_result = MetaResult(None, None, (f"Meta: {exc}",))
+    meta_data = meta_result.data
+    print(_meta_line(meta_result))
+    if meta_data is None:
+        configured = (
+            settings.meta_file is not None
+            or settings.meta_url is not None
+            or (project_root() / meta_client.DEFAULT_LOCAL_META_REL).is_file()
+        )
+        if configured:
+            detail = "; ".join(meta_result.warnings) or "no meta data available"
+            result.failures.append(f"Recommendations not made: {detail}")
+            print(f"Failed: {detail}")
+        else:
+            print("Skipped: no meta data configured. Only characters you set by hand are built.")
+    elif roster is None:
         print("Skipped: roster unavailable.")
     else:
-        try:
-            rec_run = await _recommend(
-                settings,
-                dry_run=dry_run,
-                roster_characters=roster_run.roster.characters,
-                ambr_data=ambr_data,
-            )
-        except NotionSchemaError:
-            raise
-        except (ConfigError, NotionError, MetaError) as exc:
-            result.failures.append(f"Recommendations not synced: {exc}")
-            print(f"Failed: {exc}")
-        else:
-            if ambr_data is None and rec_run.ambr_data is not None:
-                ambr_data = rec_run.ambr_data
-            _collect_ambr_warnings(rec_run.ambr_warnings)
-            if rec_run.meta.data is None:
-                if (
-                    settings.meta_file is None
-                    and settings.meta_url is None
-                    and not (project_root() / meta_client.DEFAULT_LOCAL_META_REL).is_file()
-                ):
-                    print("Skipped: no meta data configured.")
-                else:
-                    detail = (
-                        "; ".join(rec_run.meta.warnings)
-                        if rec_run.meta.warnings
-                        else "no meta data available"
-                    )
-                    result.failures.append(f"Recommendations not synced: {detail}")
-                    print(f"Failed: {detail}")
-            else:
-                print(format_recommend_run(rec_run, dry_run=dry_run))
-                if rec_run.plan is not None:
-                    for note in rec_run.plan.notes:
-                        print(f"note: {note}")
-                _report(rec_run.warnings, "warning")
-                if rec_run.meta.source == "old cache" or rec_run.meta.warnings:
-                    meta_warnings.extend(rec_run.meta.warnings)
+        manual, forced_active, forced_benched = overrides_from_settings(app.data)
+        rec_plan = build_recommendations(
+            characters,
+            meta_data,
+            ambr_data=ambr_data,
+            manual_overrides=manual,
+            forced_active_team_keys=forced_active,
+            forced_inactive_team_keys=forced_benched,
+        )
+        active = [team.name for team in rec_plan.teams if team.active]
+        active_text = ", ".join(active) if active else "none"
+        if rec_plan.expanded_to_three:
+            active_text += " (expanded to 3)"
+        print(f"Active teams: {active_text}.")
+        for item in rec_plan.notes:
+            print(f"note: {item}")
+        warn(rec_plan.warnings)
+    if meta_data is not None:
+        warn(meta_result.warnings, on_plan=True)
 
-    if roster_run is not None and not result.cookies_expired:
-        try:
-            card_plans, card_warnings = await _sync_build_cards(
-                settings,
-                dry_run=dry_run,
-                roster_characters=roster_run.roster.characters,
-                meta_data=rec_run.meta.data if rec_run is not None else None,
-                recommendation_plan=rec_run.plan if rec_run is not None else None,
-                ambr_data=ambr_data,
-            )
-        except (NotionSchemaError, classify.DataFileError):
-            raise
-        except NotionError as exc:
-            result.failures.append(f"Build cards not synced: {exc}")
-            print(f"Build cards failed: {exc}")
-        else:
-            if summary := format_cards_summary(card_plans, dry_run=dry_run):
-                print(summary)
-            _report(card_warnings, "warning")
-
-    _section("sync-needs")
+    # Needs
+    _section("needs")
+    targets, target_warnings = build_targets(characters, rec_plan, app.data)
+    warn(target_warnings, on_plan=True)
+    costs: dict[str, tuple[MaterialCost, ...]] = {}
+    materials: dict[int, Material] = {}
     if result.cookies_expired:
         print("Skipped: the cookies were rejected.")
     else:
+        needs_run = NeedsRun()
         try:
-            needs = await _sync_needs(
-                settings,
-                dry_run=dry_run,
-                ambr_data=ambr_data,
-                roster_characters=roster_run.roster.characters if roster_run is not None else (),
+            costs, _failed, batch_sources, owned_by_item = await _resolve_costs(
+                settings, targets, needs_run
             )
-        except NotionSchemaError:
-            raise
         except HoyolabAuthError as exc:
             result.cookies_expired = True
-            result.failures.append(f"Needs not synced: {exc}")
+            result.failures.append(f"Needs not planned: {exc}")
             print(f"Skipped: {exc}")
-        except (ConfigError, HoyolabError, NotionError, classify.DataFileError) as exc:
-            result.failures.append(f"Needs not synced: {exc}")
+        except (ConfigError, HoyolabError) as exc:
+            result.failures.append(f"Needs not planned: {exc}")
             print(f"Failed: {exc}")
         else:
-            if ambr_data is None and needs.ambr_data is not None:
-                ambr_data = needs.ambr_data
-            _collect_ambr_warnings(needs.ambr_warnings)
-            print(format_needs_run(needs, dry_run=dry_run))
-            for note in needs.notes:
-                print(f"note: {note}")
-            _report(needs.warnings, "warning")
+            all_costs = [cost for page_costs in costs.values() for cost in page_costs]
+            materials = classify.classify_all(
+                all_costs,
+                schedule,
+                map_result.data if map_result is not None else None,
+                overrides,
+                batch_sources=batch_sources,
+                ambr_data=ambr_data,
+                owned_by_item=owned_by_item,
+            )
+            if map_result is not None:
+                needs_run.warnings.extend(
+                    _unclassified_warnings(materials, targets, costs, map_result)
+                )
+            print(needs_run.calculator_line)
+            for item in needs_run.notes:
+                print(f"note: {item}")
+            warn(needs_run.warnings)
 
-    _section("daily")
-    result.daily = await _daily(
-        settings,
-        dry_run=dry_run,
-        run_warnings=[*result.failures, *ambr_warnings, *meta_warnings],
-        cookies_expired=result.cookies_expired,
-        snapshot_path=snapshot_path,
-        no_ingest=no_ingest,
-        roster_characters=roster_run.roster.characters if roster_run is not None else (),
-        recommendation_plan=rec_run.plan if rec_run is not None else None,
-        meta_data=rec_run.meta.data if rec_run is not None else None,
-        ambr_data=ambr_data,
+    needs = farm_needs(targets, costs)
+    farm_mats, material_warnings = farm_materials(
+        materials.values(), needs, app.data, clock, respawn_hours=settings.specialty_respawn_hours
     )
-    result.cookies_expired = result.cookies_expired or result.daily.cookies_expired
-    print(format_daily_run(result.daily, dry_run=dry_run))
-    _report(result.daily.warnings, "warning")
+    warn(material_warnings)
+    short = sum(1 for m in farm_mats if m.short_by)
+    print(f"Materials: {len(farm_mats)} needed, {short} short.")
+    farm_chars = farm_characters(characters, rec_plan, targets, ambr_data=ambr_data)
+    teams = farm_teams(rec_plan)
+
+    # Plan
+    _section("plan")
+    page_warnings = [*result.failures, *plan_warnings]
+    daily_notes: DailyNotes | None = None
+    if hoyolab is not None and not result.cookies_expired:
+        try:
+            daily_notes = await hoyolab.fetch_notes()
+        except HoyolabAuthError as exc:
+            result.cookies_expired = True
+            page_warnings.append(str(exc))
+        except HoyolabError as exc:
+            page_warnings.append(str(exc))
+
+    page = build_daily(
+        clock,
+        now,
+        notes=daily_notes,
+        materials=farm_mats,
+        characters=farm_chars,
+        needs=needs,
+        teams=teams,
+        artifact_domains=artifact_domains,
+        ambr_data=ambr_data,
+        warnings=page_warnings,
+        map_block_id=settings.notion_map_block_id,
+    )
+    result.page = page
+    result.warnings = list(page.warnings)
+
+    if snapshot_path is not None:
+        payload = build_snapshot(
+            clock,
+            now,
+            local_tz=settings.local_tz,
+            notes=daily_notes,
+            page=page,
+            resin_plan=page.resin_plan,
+            characters=farm_chars,
+            materials=farm_mats,
+            teams=teams,
+            roster=characters,
+            recommendations=rec_plan,
+            meta=meta_data,
+            warnings=result.warnings,
+            needs=needs,
+            respawn_hours=settings.specialty_respawn_hours,
+        )
+        await _publish(settings, result, payload, dry_run=dry_run, no_ingest=no_ingest)
+
+    print(format_plan(result, dry_run=dry_run))
+    warn(result.warnings)
     return result
 
 
@@ -1634,13 +984,13 @@ def cmd_run(args: argparse.Namespace) -> int:
                     no_ingest=args.no_ingest,
                 )
             )
-        except (ConfigError, NotionError, classify.DataFileError) as exc:
+        except (ConfigError, classify.DataFileError) as exc:
             print(f"error: {exc}", file=sys.stderr)
-            print("== run failed: the daily page was not written.")
+            print("== run failed: no plan was made.")
             return EXIT_FAILED
 
         if args.dry_run:
-            print("Dry run: nothing was written to Notion.")
+            print("Dry run: no snapshot was written or pushed.")
         if result.failures or result.cookies_expired:
             print(f"== run finished with problems: {len(result.failures)} failed or skipped.")
             return EXIT_FAILED
@@ -1663,58 +1013,6 @@ def build_parser() -> argparse.ArgumentParser:
         "--dry-run", action="store_true", help="Print what would be created and write nothing."
     )
     init.set_defaults(func=cmd_init_notion)
-
-    roster = commands.add_parser(
-        "sync-roster", help="Sync the character roster from HoYoLAB into Notion."
-    )
-    roster.add_argument(
-        "--dry-run", action="store_true", help="Print what would change and write nothing."
-    )
-    roster.add_argument(
-        "--all-cards",
-        action="store_true",
-        help="Build or refresh Build Card bodies for every character, not only Building ones.",
-    )
-    roster.set_defaults(func=cmd_sync_roster)
-
-    needs = commands.add_parser(
-        "sync-needs",
-        help="Work out what the characters you're building need, into Materials and Needs.",
-    )
-    needs.add_argument(
-        "--dry-run",
-        action="store_true",
-        help="Print what would change and write nothing to Notion.",
-    )
-    needs.set_defaults(func=cmd_sync_needs)
-
-    daily = commands.add_parser(
-        "daily",
-        help="Create or update today's Daily Log page: resin plan, tasks, checklist, map.",
-    )
-    daily.add_argument(
-        "--dry-run",
-        action="store_true",
-        help="Print what would change and write nothing to Notion.",
-    )
-    daily_snapshot = daily.add_mutually_exclusive_group()
-    daily_snapshot.add_argument(
-        "--snapshot-file",
-        type=Path,
-        help=(
-            "Write the structured JSON snapshot here. "
-            "Default: out/snapshot.json in the project folder."
-        ),
-    )
-    daily_snapshot.add_argument(
-        "--no-snapshot", action="store_true", help="Skip writing snapshot.json."
-    )
-    daily.add_argument(
-        "--no-ingest",
-        action="store_true",
-        help="Skip pushing snapshot.json to WEB_INGEST_URL.",
-    )
-    daily.set_defaults(func=cmd_daily)
 
     push_web = commands.add_parser(
         "push-web",
@@ -1775,32 +1073,17 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sync_meta.set_defaults(func=cmd_sync_meta)
 
-    recommend_cmd = commands.add_parser(
-        "recommend",
-        help="Match weekly meta.json against your roster and sync Teams & auto-pilot targets.",
-    )
-    recommend_cmd.add_argument(
-        "--dry-run",
-        action="store_true",
-        help="Compute recommendations and diff against Notion without writing.",
-    )
-    recommend_cmd.add_argument(
-        "--file",
-        type=Path,
-        help="Read meta.json from a local file instead of META_FILE / META_URL.",
-    )
-    recommend_cmd.set_defaults(func=cmd_recommend)
-
     run = commands.add_parser(
         "run",
         help=(
-            "refresh-map, sync-roster, recommend, sync-needs, then daily. What the scheduler calls."
+            "Plan the day from HoYoLAB and your app settings, then write and push "
+            "snapshot.json. What the scheduler calls."
         ),
     )
     run.add_argument(
         "--dry-run",
         action="store_true",
-        help="Print what would change and write nothing to Notion.",
+        help="Plan and print, but write and push nothing.",
     )
     log = run.add_mutually_exclusive_group()
     log.add_argument(

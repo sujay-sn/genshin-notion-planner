@@ -1,6 +1,6 @@
 """What the calculator is asked for each character you're building.
 
-Pure: works on ``BuildTarget`` values read from Notion and returns
+Pure: works on ``BuildTarget`` values and returns
 ``CostRequest`` values. No network calls, no date math.
 
 Rules:
@@ -64,8 +64,8 @@ def cost_request(target: BuildTarget) -> RequestPlan:
             continue
         if target.talents is None:
             warnings.append(
-                f"{target.name}: current talent levels are unknown, so {label} is skipped. "
-                "Run sync-roster first."
+                f"{target.name}: HoYoLAB didn't report current talent levels, so {label} "
+                "is skipped."
             )
             continue
         current = getattr(target.talents, slot)
