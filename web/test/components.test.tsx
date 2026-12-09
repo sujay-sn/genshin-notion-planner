@@ -209,7 +209,31 @@ describe("Roster and character pages", () => {
     const status = screen.getByRole("heading", { level: 2, name: /things? left|Build complete/ });
     const panel = status.closest("section")!;
     expect(within(panel).getByText("Get 4pc Golden Troupe")).toBeInTheDocument();
-    expect(within(panel).getByText("Reroll Sands")).toBeInTheDocument();
+    expect(within(panel).getByText("Swap Sands")).toBeInTheDocument();
+  });
+
+  it("says when the equipped weapon isn't one of the meta picks", async () => {
+    const offList: SnapshotV1 = {
+      ...DEMO,
+      characters: DEMO.characters.map((c) =>
+        c.hoyo_id === 10000031 && c.roster && c.recommendation
+          ? {
+              ...c,
+              roster: { ...c.roster, weapon: { ...c.roster.weapon, name: "Hamayumi" } },
+              recommendation: {
+                ...c.recommendation,
+                valid_weapons: [
+                  { name: "Polar Star", rarity: 5 },
+                  { name: "The Stringless", rarity: 4 },
+                ] as typeof c.recommendation.valid_weapons,
+              },
+            }
+          : c,
+      ),
+    };
+    installApi({ dashboard: dashboard({ snapshot: offList }) });
+    renderAt("/roster/10000031");
+    expect(await screen.findByText(/Your Hamayumi isn't one of the meta picks/)).toBeInTheDocument();
   });
 
   it("says so when a character key matches nobody", async () => {
@@ -228,6 +252,25 @@ describe("Teams and Log", () => {
     expect(screen.getByRole("heading", { level: 2, name: "Nahida Aggravate" })).toBeInTheDocument();
     const bench = screen.getByRole("heading", { level: 2, name: "On the bench" }).closest("section")!;
     expect(within(bench).getByText("Imaginarium Mono Pyro")).toBeInTheDocument();
+    // Lyney isn't owned, so the bench says so and the header doesn't count the team as fieldable.
+    expect(within(bench).getByText(/needs Lyney/)).toBeInTheDocument();
+    expect(screen.getByText(/chosen from 2 meta teams you can field/)).toBeInTheDocument();
+  });
+
+  it("says when a benched team is waiting on characters an active team uses", async () => {
+    const shared: SnapshotV1 = {
+      ...DEMO,
+      teams: [
+        ...DEMO.teams,
+        { ...DEMO.teams[1], key: "nahida-again", name: "Nahida Spread", active: false, readiness_pct: 70 },
+      ],
+    };
+    installApi({ dashboard: dashboard({ snapshot: shared }) });
+    renderAt("/teams");
+    const bench = (await screen.findByRole("heading", { level: 2, name: "On the bench" })).closest("section")!;
+    expect(
+      within(bench).getByText(/shares Nahida, Fischl, Kaedehara Kazuha and Zhongli with Nahida Aggravate/),
+    ).toBeInTheDocument();
   });
 
   it("keeps the detail on the Log page and blocks unsafe map links", async () => {

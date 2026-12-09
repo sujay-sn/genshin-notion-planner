@@ -317,6 +317,12 @@ export function CharacterPage() {
                 </p>
               </div>
             </div>
+            {rec && rec.valid_weapons.length > 0 && !rec.valid_weapons.some((w) => w.name === roster.weapon.name) ? (
+              <p className="muted weapon-note">
+                Your {roster.weapon.name} isn't one of the meta picks below. Auto-pilot levels the weapon you
+                have, so switch to one of these if you own it.
+              </p>
+            ) : null}
             {rec && rec.valid_weapons.length > 0 ? (
               <ol className="weapon-options">
                 {rec.valid_weapons.slice(0, 4).map((w) => (
