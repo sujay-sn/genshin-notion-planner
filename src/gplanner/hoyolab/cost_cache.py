@@ -1,6 +1,6 @@
 """Calculator results cached on disk, keyed by the request.
 
-sync-needs asks the calculator only when a character's levels or targets have
+A run asks the calculator only when a character's levels or targets have
 changed (DESIGN.md section 8). A ``CostRequest`` holds every input the
 calculator gets, so its hash is the key: same request, same answer. Files go
 in ``.cache/calculator/``. A missing or unreadable file just means asking

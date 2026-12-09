@@ -1,7 +1,11 @@
-"""Pure structured snapshot builder for ``snapshot.json`` (DESIGN.md section 12 / M10).
+"""Pure structured snapshot builder for ``snapshot.json``.
 
 Zero network, filesystem, environment, or Notion calls. All date/time math
 goes through ``Clock``. Never emits cookies, tokens, or ``GENSHIN_UID``.
+
+The ``page_id`` fields stay in the format for older readers but are always null: the
+farm models' ``page_id`` is an in-memory join key, not something to publish.
+Materials are identified by ``item_key`` and characters by ``hoyo_id``.
 """
 
 from __future__ import annotations
@@ -105,7 +109,7 @@ def _serialize_step(step: ResinStep) -> dict[str, Any]:
 def _serialize_overworld_task(clock: Clock, task: OverworldTask) -> dict[str, Any]:
     mat = task.material
     return {
-        "page_id": mat.page_id,
+        "page_id": None,
         "item_key": material_key(mat.item_id, mat.name),
         "item_id": mat.item_id,
         "name": mat.name,
@@ -206,13 +210,13 @@ def _serialize_farm_team(
         char = chars_by_page.get(page_id)
         members.append(
             {
-                "page_id": page_id,
+                "page_id": None,
                 "hoyo_id": char.hoyo_id if char is not None else None,
                 "name": char.name if char is not None else None,
             }
         )
     return {
-        "page_id": team.page_id,
+        "page_id": None,
         "key": team.team_key,
         "name": team.name,
         "archetype": team.archetype,
@@ -434,7 +438,7 @@ def _serialize_characters(
             else (snap.icon if snap is not None else None)
         )
         return {
-            "page_id": fc.page_id if fc is not None else None,
+            "page_id": None,
             "hoyo_id": hoyo_id,
             "name": name,
             "priority": priority,
@@ -491,7 +495,7 @@ def _serialize_characters(
 def _serialize_materials(materials: Sequence[FarmMaterial]) -> list[dict[str, Any]]:
     return [
         {
-            "page_id": mat.page_id,
+            "page_id": None,
             "item_key": material_key(mat.item_id, mat.name),
             "item_id": mat.item_id,
             "name": mat.name,

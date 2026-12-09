@@ -11,7 +11,7 @@
 #
 # Common enemy drops, normal boss drops and weekly boss drops belong here too.
 # The map knows each character's enemies and boss but not what they drop, so
-# sync-needs lists them as Unclassified with the map's enemy names as a hint.
+# a run lists them as Unclassified with the map's enemy names as a hint.
 # Add an entry when one comes up.
 
 overrides:
