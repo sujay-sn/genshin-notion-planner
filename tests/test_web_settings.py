@@ -18,8 +18,10 @@ from gplanner.web import (
     SettingsResult,
     WebIngestError,
     fetch_settings,
+    fetch_ticks,
     parse_settings,
     resolve_settings_url,
+    resolve_ticks_url,
 )
 
 BODY: dict[str, Any] = {
@@ -202,3 +204,65 @@ def test_fetch_settings_keeps_the_token_out_of_transport_errors(
     assert result.source == "none"
     assert "tok-123" not in result.warnings[0]
     assert "<redacted>" in result.warnings[0]
+
+
+def ticks_from(
+    handler: Callable[[aiohttp.web.Request], Awaitable[aiohttp.web.StreamResponse]],
+) -> tuple[frozenset[str] | None, tuple[str, ...]]:
+    """Runs ``fetch_ticks`` against a loopback app answering ``GET /api/ticks``."""
+
+    async def exercise() -> tuple[frozenset[str] | None, tuple[str, ...]]:
+        app = aiohttp.web.Application()
+        app.router.add_get("/api/ticks", handler)
+        runner = aiohttp.web.AppRunner(app)
+        await runner.setup()
+        site = aiohttp.web.TCPSite(runner, "127.0.0.1", 0)
+        await site.start()
+        assert site._server is not None
+        port = site._server.sockets[0].getsockname()[1]
+        env = {
+            "WEB_INGEST_URL": f"http://127.0.0.1:{port}/api/ingest",
+            "WEB_INGEST_TOKEN": "read-secret",
+        }
+        try:
+            return await fetch_ticks(Settings.load(env), "2026-12-09", sleep=no_sleep)
+        finally:
+            await runner.cleanup()
+
+    return asyncio.run(exercise())
+
+
+def test_resolve_ticks_url_asks_for_one_day() -> None:
+    assert (
+        resolve_ticks_url("https://genshin.example.invalid/api/ingest", "2026-12-09")
+        == "https://genshin.example.invalid/api/ticks?day=2026-12-09"
+    )
+
+
+def test_fetch_ticks_reads_the_days_ticks() -> None:
+    seen: list[tuple[str | None, str | None]] = []
+
+    async def handler(request: aiohttp.web.Request) -> aiohttp.web.Response:
+        seen.append((request.query.get("day"), request.headers.get("Authorization")))
+        done = ["pickup:item:100030", "run:Forsaken Rift — Freedom", 7]
+        return aiohttp.web.json_response({"day": "2026-12-09", "done": done, "read_only": False})
+
+    done, warnings = ticks_from(handler)
+    assert seen == [("2026-12-09", "Bearer read-secret")]
+    assert done == frozenset({"pickup:item:100030", "run:Forsaken Rift — Freedom"})
+    assert warnings == ()
+
+
+def test_fetch_ticks_that_cant_be_read_are_unknown_not_empty() -> None:
+    async def demo(request: aiohttp.web.Request) -> aiohttp.web.Response:
+        return aiohttp.web.json_response({"day": "2026-12-09", "done": [], "read_only": True})
+
+    async def down(request: aiohttp.web.Request) -> aiohttp.web.Response:
+        return aiohttp.web.json_response({"error": "asleep"}, status=503)
+
+    for handler in (demo, down):
+        done, (warning,) = ticks_from(handler)
+        assert done is None
+        assert "Left them as they are." in warning
+
+    assert asyncio.run(fetch_ticks(Settings.load({}), "2026-12-09")) == (None, ())

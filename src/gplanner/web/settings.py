@@ -15,7 +15,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urlencode, urlsplit, urlunsplit
 
 import aiohttp
 
@@ -155,6 +155,7 @@ def _write_cache(folder: Path, body: Mapping[str, Any]) -> None:
 async def _get_json(
     url: str,
     *,
+    label: str = "app settings",
     token: str | None,
     timeout_seconds: float,
     max_retries: int,
@@ -176,23 +177,57 @@ async def _get_json(
                     if response.status == 200:
                         raw = await response.content.read(_MAX_BODY_BYTES + 1)
                         if len(raw) > _MAX_BODY_BYTES:
-                            raise WebIngestError("app settings: the answer is too large.")
+                            raise WebIngestError(f"{label}: the answer is too large.")
                         try:
                             return json.loads(raw.decode("utf-8", errors="replace"))
                         except ValueError:
-                            raise WebIngestError("app settings: the answer isn't JSON.") from None
+                            raise WebIngestError(f"{label}: the answer isn't JSON.") from None
                     if response.status in _RETRYABLE_STATUSES and attempt < max_retries:
                         await sleep(0.5 * (2**attempt))
                         continue
-                    raise WebIngestError(f"app settings: HTTP {response.status}")
+                    raise WebIngestError(f"{label}: HTTP {response.status}")
             except (aiohttp.ClientError, TimeoutError) as exc:
                 if attempt < max_retries:
                     await sleep(0.5 * (2**attempt))
                     continue
-                raise WebIngestError(
-                    f"app settings: {redact(f'{type(exc).__name__}: {exc}')}"
-                ) from None
-    raise WebIngestError("app settings: exhausted retries")  # pragma: no cover
+                raise WebIngestError(f"{label}: {redact(f'{type(exc).__name__}: {exc}')}") from None
+    raise WebIngestError(f"{label}: exhausted retries")  # pragma: no cover
+
+
+def resolve_ticks_url(ingest_url: str, day: str) -> str:
+    """The app's ``/api/ticks`` for one server day, on the ``WEB_INGEST_URL`` host."""
+    base = resolve_settings_url(ingest_url).removesuffix("/api/settings")
+    return f"{base}/api/ticks?{urlencode({'day': day})}"
+
+
+async def fetch_ticks(
+    settings: Settings,
+    day: str,
+    *,
+    timeout_seconds: float = 10.0,
+    max_retries: int = 2,
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+) -> tuple[frozenset[str] | None, tuple[str, ...]]:
+    """The tick keys done in the app on ``day`` (``YYYY-MM-DD``), or None when unknown."""
+    if settings.web_ingest_url is None:
+        return None, ()
+    try:
+        body = await _get_json(
+            resolve_ticks_url(settings.web_ingest_url, day),
+            label="app ticks",
+            token=settings.web_ingest_token,
+            timeout_seconds=timeout_seconds,
+            max_retries=max_retries,
+            sleep=sleep,
+        )
+        if not isinstance(body, Mapping) or body.get("read_only") is True:
+            raise WebIngestError("app ticks: no ticks to read from the read-only demo")
+        done = body.get("done")
+        if not isinstance(done, list):
+            raise WebIngestError("app ticks: the answer has no list of ticks")
+    except WebIngestError as exc:
+        return None, (f"Couldn't read today's ticks from the app ({exc}). Left them as they are.",)
+    return frozenset(key for key in done if isinstance(key, str)), ()
 
 
 async def fetch_settings(
