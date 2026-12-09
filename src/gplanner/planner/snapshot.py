@@ -160,6 +160,7 @@ def _serialize_recommended_team(team: TeamRecommendation) -> dict[str, Any]:
         "active": team.active,
         "readiness_pct": team.readiness_pct,
         "is_ready": team.is_ready,
+        "account_potential": team.account_potential,
         "notes": team.notes,
         "icon_url": team.icon_url,
         "members": [

@@ -6,6 +6,7 @@ All fixtures use synthetic IDs/names (zero real UIDs, cookies, or nicknames).
 from __future__ import annotations
 
 import ast
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -692,7 +693,8 @@ def test_artifact_stat_aliases_er_benchmarks_and_build_statuses() -> None:
     assert by_id[9002].build_status == "Needs Artifacts"
     assert by_id[9002].guaranteed_ready is True
     assert by_id[9002].artifacts_ready is False
-    assert "Fix Goblet, Circlet" in by_id[9002].build_check
+    # Each slot to fix says which main stat to swap to.
+    assert "Fix Goblet to Pyro DMG Bonus, Circlet to HP%" in by_id[9002].build_check
     assert "ER 135%/160%" in by_id[9002].build_check
     assert "Elemental Mastery 650/800" in by_id[9002].build_check
 
@@ -793,10 +795,24 @@ def test_phase2_does_not_fall_back_to_three_of_four_team() -> None:
         for i in range(1, 12)  # 11 chars: 2 full 4/4 teams + 3/4 3rd team
     )
     meta_chars = tuple(_meta_char(f"R{i}", hoyo_id=9200 + i) for i in range(1, 13))
+    stygian = _team("stygian-partial", ("R9", "R10", "R11", "R12"), mode="stygian", rank=3)
+    # R12 is optional, so the 3/4 team is still fieldable and stays in the plan.
+    stygian = MetaTeam(
+        key=stygian.key,
+        name=stygian.name,
+        archetype=stygian.archetype,
+        rank=stygian.rank,
+        usage_pct=stygian.usage_pct,
+        mode=stygian.mode,
+        slots=(
+            *stygian.slots[:3],
+            MetaTeamSlot(character="R12", role="Sustain", required=False),
+        ),
+    )
     teams = (
         _team("abyss-a", ("R1", "R2", "R3", "R4"), mode="abyss", rank=1),
         _team("abyss-b", ("R5", "R6", "R7", "R8"), mode="abyss", rank=2),
-        _team("stygian-partial", ("R9", "R10", "R11", "R12"), mode="stygian", rank=3),
+        stygian,
     )
     plan = recommend(ready_chars, _meta(meta_chars, teams))
     assert plan.active_team_keys == ("abyss-a", "abyss-b")
@@ -1064,21 +1080,29 @@ def test_d07_team_playability_ranking_and_missing_required_rejection() -> None:
     )
     plan = recommend(roster, _meta(meta_chars, (t_broken_req, t_broken_dps, t_playable_flex)))
 
-    # Playable 3/4 ranks ahead of broken 3/4 teams, while broken teams remain visible in plan.teams
-    assert [t.key for t in plan.teams] == ["t-playable-flex", "t-broken-req", "t-broken-dps"]
+    # The playable 3/4 team is picked. Teams missing their main DPS or a required slot can't
+    # be fielded, so they're left out of plan.teams entirely.
+    assert [t.key for t in plan.teams] == ["t-playable-flex"]
     assert plan.active_team_keys == ("t-playable-flex",)
-    broken_req_rec = next(t for t in plan.teams if t.key == "t-broken-req")
-    assert broken_req_rec.effective_owned == 3
-    assert "Missing: MissingReq" in broken_req_rec.notes
-    assert broken_req_rec.active is False
 
-    # Broken team can still be activated if explicitly pinned via forced_active_team_keys
+    # A broken team can still be activated if explicitly pinned, and then it stays visible.
     pinned_plan = recommend(
         roster,
         _meta(meta_chars, (t_broken_req, t_playable_flex)),
         forced_active_team_keys=frozenset({"t-broken-req"}),
     )
     assert "t-broken-req" in pinned_plan.active_team_keys
+    broken_req_rec = next(t for t in pinned_plan.teams if t.key == "t-broken-req")
+    assert broken_req_rec.effective_owned == 3
+    assert "Missing: MissingReq" in broken_req_rec.notes
+
+    # A team pinned to the bench also stays visible, so the pin can be undone.
+    benched_plan = recommend(
+        roster,
+        _meta(meta_chars, (t_broken_dps, t_playable_flex)),
+        forced_inactive_team_keys=frozenset({"t-broken-dps"}),
+    )
+    assert {t.key for t in benched_plan.teams} == {"t-broken-dps", "t-playable-flex"}
 
 
 def test_d14_missing_er_and_missing_stat_benchmarks() -> None:
@@ -2162,3 +2186,172 @@ def test_weak_bc_team_does_not_get_near_complete_bonus_over_invested_s_team() ->
     )
     plan = recommend(roster, _meta(meta_chars, (t_weak, t_strong)))
     assert plan.teams[0].key == "strong-s"
+
+
+# --- Hiding teams you can't field, and weaker versions of ones you can ---------------
+
+
+def _versions_meta(*teams: MetaTeam, carry_cons: tuple[int, ...] = ()) -> MetaData:
+    names = ("Carry", "SupA", "SupB", "SupC", "Stand")
+    chars = tuple(
+        _meta_char(
+            n,
+            hoyo_id=9950 + i,
+            role="On-Field DPS" if n == "Carry" else "Support",
+            key_constellations=carry_cons if n == "Carry" else (),
+        )
+        for i, n in enumerate(names, start=1)
+    )
+    return _meta(chars, teams)
+
+
+def _versions_roster() -> tuple[CharacterSnapshot, ...]:
+    return tuple(
+        _snapshot(9950 + i, n, talents=Talents(1, 9, 9))
+        for i, n in enumerate(("Carry", "SupA", "SupB", "SupC", "Stand"), start=1)
+    )
+
+
+def test_main_dps_is_never_substituted_and_a_team_without_it_is_hidden() -> None:
+    roster = _versions_roster()
+    t_owned = _team("owned", ("Carry", "SupA", "SupB", "SupC"), rank=2)
+    t_absent = _team(
+        "absent-dps",
+        ("Absent", "SupA", "SupB", "SupC"),
+        rank=1,
+        subs=(("Stand",), (), (), ()),
+    )
+    plan = recommend(roster, _versions_meta(t_owned, t_absent))
+    assert [t.key for t in plan.teams] == ["owned"]
+
+    # Pinned to the bench, it stays visible so the pin can be undone, and the DPS slot is
+    # still empty: "Stand" never stands in for the main DPS.
+    pinned = recommend(
+        roster,
+        _versions_meta(t_owned, t_absent),
+        forced_inactive_team_keys=frozenset({"absent-dps"}),
+    )
+    absent = next(t for t in pinned.teams if t.key == "absent-dps")
+    assert absent.slots[0].assigned_character is None
+    assert absent.slots[0].is_substitute is False
+
+
+def test_weaker_version_with_a_stand_in_for_a_required_slot_is_hidden() -> None:
+    roster = _versions_roster()
+    # Higher meta rank, but "Stand" fills a required slot for a character you don't have.
+    t_weak = _team(
+        "weak",
+        ("Carry", "SupA", "SupB", "Missing"),
+        rank=1,
+        subs=((), (), (), ("Stand",)),
+    )
+    t_strong = _team("strong", ("Carry", "SupA", "SupB", "SupC"), rank=2)
+    meta = _versions_meta(t_weak, t_strong)
+
+    plan = recommend(roster, meta, forced_active_team_keys=frozenset({"strong"}))
+    assert [t.key for t in plan.teams] == ["strong"]
+
+    # With no stronger version of the same main DPS around, the weaker one stays.
+    alone = recommend(roster, _versions_meta(t_weak))
+    assert [t.key for t in alone.teams] == ["weak"]
+
+    # Pinned teams always stay, however weak.
+    pinned = recommend(
+        roster,
+        meta,
+        forced_active_team_keys=frozenset({"strong"}),
+        forced_inactive_team_keys=frozenset({"weak"}),
+    )
+    assert {t.key for t in pinned.teams} == {"strong", "weak"}
+
+
+def test_weaker_version_with_every_required_slot_filled_stays() -> None:
+    roster = _versions_roster()
+    t_a = _team("full-a", ("Carry", "SupA", "SupB", "SupC"), rank=1)
+    t_b = _team("full-b", ("Carry", "SupA", "SupB", "Stand"), rank=5)
+    plan = recommend(roster, _versions_meta(t_a, t_b))
+    assert {t.key for t in plan.teams} == {"full-a", "full-b"}
+
+
+# --- Account potential -----------------------------------------------------------------
+
+
+def _potential_of(carry: CharacterSnapshot, *, refinement: int = 1) -> int:
+    carry = replace(carry, weapon=replace(carry.weapon, refinement=refinement))
+    roster = (carry, *_versions_roster()[1:4])
+    sig = (
+        MetaWeapon(name="Signature", rarity=5, rank=1),
+        MetaWeapon(name="Runner-up", rarity=4, rank=2),
+    )
+    chars = (
+        _meta_char(
+            "Carry",
+            hoyo_id=9951,
+            role="On-Field DPS",
+            key_constellations=(1, 2),
+            ranked_weapons=sig,
+        ),
+        *(_meta_char(n, hoyo_id=9950 + i) for i, n in ((2, "SupA"), (3, "SupB"), (4, "SupC"))),
+    )
+    team = _team("t", ("Carry", "SupA", "SupB", "SupC"))
+    plan = recommend(roster, _meta(chars, (team,)))
+    return plan.teams[0].account_potential
+
+
+def test_account_potential_counts_constellations_weapons_and_refinement() -> None:
+    def carry(cons: int, weapon: str, rarity: int) -> CharacterSnapshot:
+        return _snapshot(
+            9951, "Carry", constellation=cons, weapon_name=weapon, weapon_rarity=rarity
+        )
+
+    full = _potential_of(carry(2, "Signature", 5))
+    no_cons = _potential_of(carry(0, "Signature", 5))
+    runner_up = _potential_of(carry(2, "Runner-up", 4))
+    off_list = _potential_of(carry(0, "Something Else", 4))
+    off_list_r5 = _potential_of(carry(0, "Something Else", 4), refinement=5)
+
+    # Supports hold their top weapon with no key constellations, so they count in full.
+    assert full == 100
+    # C0 misses C1 and C2: 0.84 on the carry's 40% share.
+    assert no_cons == 94
+    # Second-listed weapon: 0.93 on the carry.
+    assert runner_up == 97
+    # Off the list at 4*: 0.8 x 0.84 on the carry.
+    assert off_list == 87
+    # Refinement helps a little.
+    assert off_list < off_list_r5 < no_cons
+    # Levels, talents and artifacts don't count: a level 1 carry reaches the same potential.
+    low = replace(carry(2, "Signature", 5), level=1, talents=Talents(1, 1, 1), artifacts=())
+    assert _potential_of(low) == full
+
+
+def test_stand_ins_lower_account_potential() -> None:
+    roster = _versions_roster()
+    t_sub = _team(
+        "sub",
+        ("Carry", "SupA", "SupB", "Missing"),
+        subs=((), (), (), ("Stand",)),
+    )
+    plan = recommend(roster, _versions_meta(t_sub))
+    # A required slot held by a stand-in counts at 70%: 0.4 + 0.2 x 2 + 0.2 x 0.7.
+    assert plan.teams[0].account_potential == 94
+
+
+def test_er_benchmark_does_not_repeat_the_er_target() -> None:
+    char = _snapshot(9961, "ErCarry", talents=Talents(1, 9, 9))
+    meta = _meta(
+        (
+            _meta_char(
+                "ErCarry",
+                hoyo_id=9961,
+                er_target=160.0,
+                stat_benchmarks=(StatBenchmark("Energy Recharge", 150.0),),
+            ),
+        ),
+        (),
+    )
+    plan = recommend((char,), meta)
+    check = plan.characters[0].build_check
+    assert check.count("ER") == 1
+    assert "ER 180%/160%" in check
+    assert "Energy Recharge" not in check

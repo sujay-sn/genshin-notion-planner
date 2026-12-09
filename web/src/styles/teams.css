@@ -32,6 +32,21 @@
   color: var(--gold);
 }
 
+.team-figures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2) var(--s-5);
+}
+
+.team-ready.is-potential .num {
+  color: var(--text);
+}
+
+.potential-note {
+  font-size: var(--step--1);
+  max-inline-size: 62ch;
+}
+
 .portraits {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

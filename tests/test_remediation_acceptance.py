@@ -521,19 +521,16 @@ def test_integrated_end_to_end_remediation_flow() -> None:
     def _slot_names(team: Any) -> set[str]:
         return {s.requested_character for s in team.slots}
 
-    # D-07: Unviable 3/4 team missing On-Field DPS / required=True is in Teams, NOT auto-activated
+    # A team whose main DPS isn't owned can't be fielded: it's left out of Teams entirely
+    # and never auto-activated.
     mavuika_candidates = [
         t for t in rec_plan.teams if {"Mavuika", "Citlali"}.issubset(_slot_names(t))
     ]
-    assert mavuika_candidates
-    mavuika_team = next(
-        (t for t in mavuika_candidates if t.mode == "abyss"),
-        mavuika_candidates[0],
+    assert mavuika_candidates == []
+    assert all(
+        any(s.role == "On-Field DPS" and s.assigned_hoyo_id is not None for s in t.slots)
+        for t in rec_plan.teams
     )
-    assert mavuika_team.effective_owned == 3
-    assert "Missing: Mavuika" in mavuika_team.notes
-    assert mavuika_team.active is False
-    assert mavuika_team.key not in rec_plan.active_team_keys
 
     # Complete 4/4 team IS auto-activated
     flins_team = next(

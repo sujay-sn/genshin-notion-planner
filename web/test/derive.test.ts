@@ -298,6 +298,16 @@ describe("tasks and teams", () => {
     expect(shared?.team.name).toBe("Nahida Aggravate");
     expect(shared?.names).toEqual(["Nahida", "Fischl", "Kaedehara Kazuha", "Zhongli"]);
     expect(sharedWithActive(DEMO.teams[0], DEMO.teams)).toBeNull();
+
+    // With two active teams to choose from, it names the one sharing the most characters.
+    const furina = DEMO.teams.find((t) => t.name === "Furina Double Hydro National")!;
+    const mixed = {
+      ...nahida,
+      key: "mixed",
+      active: false,
+      slots: [furina.slots[0], furina.slots[2], nahida.slots[0]],
+    };
+    expect(sharedWithActive(mixed, DEMO.teams)?.team.name).toBe("Furina Double Hydro National");
     expect(joinNames(["Bennett"])).toBe("Bennett");
     expect(joinNames(["Bennett", "Kazuha"])).toBe("Bennett and Kazuha");
     expect(joinNames(["Bennett", "Kazuha", "Yelan"])).toBe("Bennett, Kazuha and Yelan");

@@ -460,6 +460,8 @@ def test_snapshot_full_run_merges_roster_recommendations_meta_and_excludes_secre
     }
     assert decoded["teams"]
     assert all("slots" in t and "members" in t for t in decoded["teams"])
+    # Each recommended team carries how much of its full strength this account reaches.
+    assert all(0 <= t["account_potential"] <= 100 for t in decoded["teams"])
 
     nahida = next(c for c in decoded["characters"] if c["hoyo_id"] == 10000073)
     assert nahida["page_id"] is None

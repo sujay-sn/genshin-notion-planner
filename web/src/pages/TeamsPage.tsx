@@ -141,12 +141,20 @@ function ActiveTeam({ team, onPinSaved }: { team: TeamSnapshot; onPinSaved: (ok:
             {team.usage_pct !== null ? `, used by ${team.usage_pct.toFixed(1)}% of players` : ""}
           </p>
         </div>
-        {team.readiness_pct !== null ? (
-          <div className="team-ready">
-            <span className="num">{team.readiness_pct}%</span>
-            <span className="muted">ready</span>
-          </div>
-        ) : null}
+        <div className="team-figures">
+          {team.readiness_pct !== null ? (
+            <div className="team-ready">
+              <span className="num">{team.readiness_pct}%</span>
+              <span className="muted">ready</span>
+            </div>
+          ) : null}
+          {typeof team.account_potential === "number" ? (
+            <div className="team-ready is-potential">
+              <span className="num">{team.account_potential}%</span>
+              <span className="muted">potential</span>
+            </div>
+          ) : null}
+        </div>
       </header>
       <TeamPinControl team={team} onSaved={onPinSaved} />
       <ol className="portraits">
@@ -191,6 +199,7 @@ function BenchRow({
   const members = teamMembers(team, index);
   const bottleneck = teamBottleneck(members);
   const reason = benchReason(team, teams, bottleneck);
+  const potential = typeof team.account_potential === "number" ? `${team.account_potential}% potential` : "";
   const pct = team.readiness_pct ?? 0;
   return (
     <li className="bench-row">
@@ -202,8 +211,7 @@ function BenchRow({
       <span className="bench-name">
         <span>{team.name}</span>
         <span className="muted">
-          {team.archetype}
-          {reason ? `, ${reason}` : ""}
+          {[team.archetype, potential, reason].filter(Boolean).join(", ")}
         </span>
       </span>
       <span className="bench-ready" aria-label={`${pct}% ready`}>
@@ -240,6 +248,12 @@ export function TeamsPage() {
             ? `Your ${active.length === 1 ? "active team" : `${active.length} active teams`} for this cycle, chosen from ${fieldable} meta ${fieldable === 1 ? "team" : "teams"} you can field.`
             : "No team is active yet. The next gplanner run picks them."}
         </p>
+        {teams.some((t) => typeof t.account_potential === "number") ? (
+          <p className="muted potential-note">
+            Potential is how much of a team's full strength your constellations and weapons allow once
+            levels, talents and artifacts are done.
+          </p>
+        ) : null}
         <p className="pin-note" role="status">
           {pinNote}
         </p>

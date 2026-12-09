@@ -547,6 +547,15 @@ function validateTeam(raw: unknown, idx: number): TeamSnapshot {
   if (obj.page_id !== undefined) {
     team.page_id = asString(obj.page_id, `${path}.page_id`, true);
   }
+  // Older snapshots don't have it; null means the planner couldn't work it out.
+  if (obj.account_potential !== undefined) {
+    team.account_potential = asNullableInteger(
+      obj.account_potential,
+      `${path}.account_potential`,
+      0,
+      100,
+    );
+  }
   return team;
 }
 
