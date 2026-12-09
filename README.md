@@ -1,10 +1,10 @@
 # genshin-notion-planner
 
-Keeps a Notion planner in sync with a Genshin Impact account: who you're building, what materials they still need, and what to farm today on the Asia server. Each daily page has the official Teyvat Interactive Map embedded, so where to go is one tap away.
+Plans what to farm today on a Genshin Impact account (Asia server): who you're building, what materials they still need, and where to spend resin. The plan shows up in a small web app, where you also set your own builds and team pins.
 
 **Status:** M0–M11a implemented and verified locally (Notion planner + n8n meta pipeline + React/Hono Workers dashboard); M11b (Cloudflare deployment) on hold. Start with [docs/DESIGN.md](docs/DESIGN.md).
 
-Commands: `gplanner init-notion`, `sync-roster`, `refresh-map`, `refresh-ambr`, `sync-meta`, `recommend`, `sync-needs`, `daily`, `push-web`, and `run`, which runs map, roster, recommend, needs, and daily in order (and pushes `snapshot.json` to `WEB_INGEST_URL` when configured). Each takes `--dry-run`.
+Commands: `gplanner run` plans the day from HoYoLAB, the weekly meta and the settings you made in the web app, writes `snapshot.json` and pushes it to `WEB_INGEST_URL`. `refresh-map`, `refresh-ambr` and `sync-meta` refresh their caches, `push-web` pushes a saved snapshot, and `init-notion` sets up the Notion databases. Each takes `--dry-run`.
 
 ## Scheduling
 
