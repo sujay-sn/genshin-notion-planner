@@ -296,6 +296,71 @@ export interface MaterialSnapshot {
   icon: string | null;
 }
 
+// Exploration, from the Battle Chronicle summary (src/gplanner/planner/exploration.py)
+
+export type OculusKind =
+  | "anemoculus"
+  | "geoculus"
+  | "electroculus"
+  | "dendroculus"
+  | "hydroculus"
+  | "pyroculus"
+  | "lunoculus"
+  | "cryoculus";
+
+export interface AreaProgressSnapshot {
+  name: string;
+  /** Percent, one decimal. */
+  explored: number;
+}
+
+export interface RegionExplorationSnapshot {
+  id: number;
+  parent_id: number;
+  name: string;
+  explored: number;
+  icon: string;
+  offerings: { name: string; level: number }[];
+  areas: AreaProgressSnapshot[];
+}
+
+export interface ChestCountsSnapshot {
+  common: number;
+  exquisite: number;
+  precious: number;
+  luxurious: number;
+  remarkable: number;
+  total: number;
+}
+
+export interface PercentChangeSnapshot {
+  region: string;
+  /** Null for the region as a whole. */
+  area: string | null;
+  before: number;
+  after: number;
+}
+
+export interface ExplorationChangesSnapshot {
+  since_utc: string;
+  chests_opened: number;
+  oculi: { kind: OculusKind; gained: number }[];
+  achievements: number;
+  percents: PercentChangeSnapshot[];
+}
+
+export interface ExplorationSnapshot {
+  as_of_utc: string;
+  achievements: number;
+  waypoints: number;
+  domains: number;
+  chests: ChestCountsSnapshot;
+  oculi: { kind: OculusKind; count: number }[];
+  regions: RegionExplorationSnapshot[];
+  /** Null on the first run, when there's nothing to compare against. */
+  changes: ExplorationChangesSnapshot | null;
+}
+
 export interface SnapshotV1 {
   schema_version: 1;
   generated_at: string;
@@ -312,6 +377,8 @@ export interface SnapshotV1 {
   teams: TeamSnapshot[];
   characters: CharacterEntrySnapshot[];
   materials: MaterialSnapshot[];
+  /** The account's exploration numbers. Absent from older snapshots, null when not read. */
+  exploration?: ExplorationSnapshot | null;
   warnings: string[];
 }
 

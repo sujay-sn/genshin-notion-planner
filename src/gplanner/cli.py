@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TextIO
 
+from gplanner import exploration_cache
 from gplanner.ambr import client as ambr_client
 from gplanner.ambr.client import AmbrApi, AmbrError, AmbrResult, load_ambr
 from gplanner.clock import Clock, day_title
@@ -33,6 +34,7 @@ from gplanner.models import (
     BuildTarget,
     CharacterSnapshot,
     DailyNotes,
+    ExplorationStats,
     Material,
     MaterialCost,
     RosterResult,
@@ -48,6 +50,7 @@ from gplanner.planner.daily import (
     DailyPage,
     build_daily,
 )
+from gplanner.planner.exploration import ExplorationChanges, exploration_changes
 from gplanner.planner.inputs import (
     build_targets,
     farm_characters,
@@ -926,6 +929,25 @@ async def _run(
         except HoyolabError as exc:
             page_warnings.append(str(exc))
 
+    # Exploration. Only a warning when it fails: nothing else in the plan needs it.
+    exploration: ExplorationStats | None = None
+    explored_changes: ExplorationChanges | None = None
+    if hoyolab is not None and not result.cookies_expired:
+        try:
+            exploration = await hoyolab.fetch_exploration()
+        except HoyolabAuthError as exc:
+            result.cookies_expired = True
+            page_warnings.append(str(exc))
+        except HoyolabError as exc:
+            page_warnings.append(f"Exploration not read: {exc}")
+    if exploration is not None:
+        last = exploration_cache.read_last(exploration_cache.default_cache_dir())
+        explored_changes = exploration_changes(
+            last.stats if last is not None else None,
+            exploration,
+            previous_at_utc=last.as_of_utc if last is not None else None,
+        )
+
     page = build_daily(
         clock,
         now,
@@ -960,8 +982,20 @@ async def _run(
             warnings=result.warnings,
             needs=needs,
             respawn_hours=settings.specialty_respawn_hours,
+            exploration=exploration,
+            exploration_changes=explored_changes,
         )
         await _publish(settings, result, payload, dry_run=dry_run, no_ingest=no_ingest)
+    if exploration is not None and not dry_run:
+        # The next run compares against this one.
+        try:
+            exploration_cache.write_last(
+                exploration_cache.default_cache_dir(),
+                exploration,
+                clock.now_utc(now).isoformat(timespec="seconds"),
+            )
+        except OSError as exc:
+            warn([f"Exploration history not saved: {exc}"])
 
     print(format_plan(result, dry_run=dry_run))
     warn(result.warnings)

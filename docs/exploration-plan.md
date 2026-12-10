@@ -184,6 +184,7 @@ Stage 1 is useful on its own, and stage 2 works without n8n. The checklist is th
 ## 12. To confirm while building
 
 - The field that holds the watched bar in a signed-in playlist page's data. The pages checked so far were loaded signed out, where it doesn't appear. (Stage 2)
-- That HoYoLAB's Snezhnaya sub-area names match the names in KyoStinV's titles and descriptions, and which sub-areas came with 7.0 and which with 7.2. Don't guess these; mark them TODO until a live run shows them. (Stage 1)
+- ~~That HoYoLAB's Snezhnaya sub-area names match KyoStinV's.~~ Checked on the live account, 9 Dec 2026: HoYoLAB lists seven Snezhnaya sub-areas (Volkodlak Tundra, Everfrozen Earth, Fellfrost Peak, Flamefeather Valley, White Birch Snowgrave, Novokitezhgrad, Wingspan Peak), and the four named in chest-route titles match exactly. Novokitezhgrad and Wingspan Peak are the 7.2 chest routes; which of the other five each 7.0 route covers still comes from the descriptions. (Stage 1)
+- HoYoLAB also lists child regions with their own `parent_id` (Chenyu Vale's parts, for example), and the parent then reports 0% of its own. The Explore page puts child regions inside their parent's card.
 - Whether the 7.0 full chest route's description names its sub-areas. Its title doesn't. (Stage 3)
 - How the "Act" videos in 7.2 type in Amber: world quest series or Archon. (Stage 4)

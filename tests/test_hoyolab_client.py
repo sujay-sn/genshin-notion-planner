@@ -115,6 +115,10 @@ class FakeApi:
         self.calls.append(("notes", autoauth))
         return self._next()
 
+    async def get_partial_genshin_user(self, uid: int | None = None) -> Any:
+        self.calls.append(("index", uid))
+        return self._next()
+
 
 class RecordingSleep:
     def __init__(self) -> None:
@@ -559,6 +563,23 @@ def test_notes_turned_off_becomes_hoyolab_error() -> None:
     )
     with pytest.raises(HoyolabError, match="Real-Time Notes"):
         run(make_client(api).fetch_notes())
+
+
+def test_fetch_exploration_reads_the_battle_chronicle_summary() -> None:
+    raw = json.loads((FIXTURES / "index.json").read_text(encoding="utf-8"))
+    api = FakeApi(genshin.models.PartialGenshinUserStats(**raw))
+    stats = run(make_client(api).fetch_exploration())
+
+    assert api.calls == [("index", 800000000)]
+    assert [r.name for r in stats.regions] == ["Fixture Northland", "Fixture Old Coast"]
+    assert stats.regions[0].areas[1].explored == 74.5
+    assert stats.oculus("cryoculus") == 180
+
+
+def test_exploration_failure_becomes_hoyolab_error() -> None:
+    api = FakeApi(genshin.errors.GenshinException({"retcode": 10102}, "Data is not public."))
+    with pytest.raises(HoyolabError, match="Exploration: .*not public"):
+        run(make_client(api).fetch_exploration())
 
 
 def test_notes_without_a_transformer() -> None:

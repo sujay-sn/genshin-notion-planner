@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import shutil
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -19,14 +20,18 @@ from gplanner.meta import client as meta_client
 from gplanner.meta.client import MetaError
 from gplanner.models import (
     AppSettings,
+    AreaProgress,
     BatchCostResult,
     BatchMaterialSource,
     CharacterSetting,
     CharacterSnapshot,
+    ChestCounts,
     CostRequest,
     DailyNotes,
+    ExplorationStats,
     MaterialCollection,
     MaterialCost,
+    RegionExploration,
     RosterResult,
     Talents,
     TalentTargets,
@@ -187,6 +192,17 @@ class FixedClock(Clock):
         return super().now_utc(now or DAILY_NOW)
 
 
+EXPLORATION_FIXTURE = ExplorationStats(
+    regions=(
+        RegionExploration(
+            901, 0, "Fixture Northland", 87.2, areas=(AreaProgress("Fixture Valley", 74.5),)
+        ),
+    ),
+    oculi=(("cryoculus", 180),),
+    chests=ChestCounts(common=10, exquisite=5),
+    achievements=100,
+)
+
 NOTES_FIXTURE = DailyNotes(
     current_resin=120,
     max_resin=200,
@@ -343,6 +359,7 @@ def run_workspace(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, 
         "env": env,
         "roster": RosterResult((snapshot(level=70, ascension=4),)),
         "notes": NOTES_FIXTURE,
+        "exploration": EXPLORATION_FIXTURE,
         "app": BUILD_FIXTURE_A,
         "settings_source": "fetched",
         "settings_warnings": (),
@@ -367,6 +384,12 @@ def run_workspace(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, 
             if isinstance(state["notes"], Exception):
                 raise state["notes"]
             return state["notes"]
+
+        async def fetch_exploration(self) -> ExplorationStats:
+            state["calls"].append("exploration")
+            if isinstance(state["exploration"], Exception):
+                raise state["exploration"]
+            return state["exploration"]
 
     async def fake_fetch_settings(settings: Settings, cache_dir: Path, **_: Any) -> SettingsResult:
         state["calls"].append("settings")
@@ -515,10 +538,50 @@ def test_run_with_a_captcha_stops_that_step_only(
     assert cli.main(["run", "--no-log"]) == cli.EXIT_FAILED
     out = capsys.readouterr().out
     assert "-- roster\nFailed: Character list: HoYoLAB asked for a captcha." in out
-    assert run_workspace["calls"] == ["roster", "settings", "notes"]
+    assert run_workspace["calls"] == ["roster", "settings", "notes", "exploration"]
     snap = _snapshot(run_workspace)
     assert "Roster not read: Character list: HoYoLAB asked for a captcha." in snap["warnings"]
     assert snap["notes"]["current_resin"] == 120
+
+
+def test_run_records_exploration_and_what_changed_since_the_last_run(
+    run_workspace: dict[str, Any], tmp_path: Path
+) -> None:
+    assert cli.main(["run", "--no-log"]) == cli.EXIT_OK
+    first = _snapshot(run_workspace)["exploration"]
+    assert first["regions"][0]["areas"] == [{"name": "Fixture Valley", "explored": 74.5}]
+    assert first["changes"] is None  # nothing to compare against yet
+    assert (tmp_path / ".cache" / "exploration" / "latest.json").is_file()
+
+    region = EXPLORATION_FIXTURE.regions[0]
+    run_workspace["exploration"] = replace(
+        EXPLORATION_FIXTURE,
+        regions=(replace(region, areas=(AreaProgress("Fixture Valley", 100.0),)),),
+        oculi=(("cryoculus", 183),),
+    )
+    assert cli.main(["run", "--no-log"]) == cli.EXIT_OK
+    changes = _snapshot(run_workspace)["exploration"]["changes"]
+    assert changes["oculi"] == [{"kind": "cryoculus", "gained": 3}]
+    assert changes["percents"] == [
+        {"region": "Fixture Northland", "area": "Fixture Valley", "before": 74.5, "after": 100.0}
+    ]
+
+
+def test_run_exploration_failure_is_only_a_warning(
+    run_workspace: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    run_workspace["exploration"] = HoyolabError("Exploration: data is not public")
+    assert cli.main(["run", "--no-log"]) == cli.EXIT_OK
+    snap = _snapshot(run_workspace)
+    assert snap["exploration"] is None
+    assert "Exploration not read: Exploration: data is not public" in snap["warnings"]
+
+
+def test_run_dry_run_keeps_the_exploration_history(
+    run_workspace: dict[str, Any], tmp_path: Path
+) -> None:
+    assert cli.main(["run", "--dry-run", "--no-log"]) == cli.EXIT_OK
+    assert not (tmp_path / ".cache" / "exploration" / "latest.json").exists()
 
 
 def test_run_dry_run_and_no_snapshot_write_nothing(
@@ -674,6 +737,9 @@ def test_run_uses_batch_compute_with_live_inventory(
         async def fetch_notes(self) -> DailyNotes:
             return NOTES_FIXTURE
 
+        async def fetch_exploration(self) -> ExplorationStats:
+            return EXPLORATION_FIXTURE
+
         async def fetch_batch_costs(self, requests: Any) -> BatchCostResult:
             return BatchCostResult(
                 per_character={90000001: (MaterialCost(90200001, "Teachings of Contention", 9),)},
@@ -713,6 +779,9 @@ def test_run_falls_back_to_v2_compute_when_batch_fails(
 
         async def fetch_notes(self) -> DailyNotes:
             return NOTES_FIXTURE
+
+        async def fetch_exploration(self) -> ExplorationStats:
+            return EXPLORATION_FIXTURE
 
         async def fetch_batch_costs(self, requests: Any) -> BatchCostResult:
             raise HoyolabError("Batch calculator: temporarily unavailable")

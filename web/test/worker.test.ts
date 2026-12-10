@@ -568,6 +568,72 @@ describe("Worker API, D1 & R2 integration", () => {
     expect(rejected.status).toBe(400);
   });
 
+  it("keeps the exploration block through ingest and reads older snapshots as null", async () => {
+    const exploration: NonNullable<SnapshotV1["exploration"]> = {
+      as_of_utc: "2026-12-06T12:00:00+00:00",
+      achievements: 812,
+      waypoints: 410,
+      domains: 60,
+      chests: { common: 10, exquisite: 5, precious: 2, luxurious: 1, remarkable: 0, total: 18 },
+      oculi: [{ kind: "cryoculus", count: 180 }],
+      regions: [
+        {
+          id: 901,
+          parent_id: 0,
+          name: "Fixture Northland",
+          explored: 87.2,
+          icon: "https://example.invalid/n.png",
+          offerings: [{ name: "Fixture Tree", level: 12 }],
+          areas: [{ name: "Fixture Valley", explored: 100.2 }],
+        },
+      ],
+      changes: {
+        since_utc: "2026-12-05T12:00:00+00:00",
+        chests_opened: 3,
+        oculi: [{ kind: "cryoculus", gained: 2 }],
+        achievements: 1,
+        percents: [{ region: "Fixture Northland", area: null, before: 86, after: 87.2 }],
+      },
+    };
+    const res = await SELF.fetch("http://localhost/api/ingest", {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify(makeSnapshot({ exploration })),
+    });
+    expect(res.status).toBe(201);
+    const { snapshot } = (await (await SELF.fetch("http://localhost/api/dashboard")).json()) as DashboardResponse;
+    expect(snapshot.exploration).toEqual(exploration);
+
+    expect(validateSnapshotV1({ ...makeSnapshot(), exploration: undefined }).exploration).toBeNull();
+  });
+
+  it("rejects a malformed exploration block", async () => {
+    const base = {
+      as_of_utc: "2026-12-06T12:00:00+00:00",
+      achievements: 0,
+      waypoints: 0,
+      domains: 0,
+      chests: { common: 0, exquisite: 0, precious: 0, luxurious: 0, remarkable: 0, total: 0 },
+      oculi: [],
+      regions: [],
+      changes: null,
+    };
+    const bad = [
+      { ...base, oculi: [{ kind: "moonoculus", count: 1 }] },
+      { ...base, chests: { ...base.chests, common: -1 } },
+      { ...base, regions: [{ id: 1, parent_id: 0, name: "X", explored: 250, icon: "", offerings: [], areas: [] }] },
+      { ...base, changes: { since_utc: "nope", chests_opened: 0, oculi: [], achievements: 0, percents: [] } },
+    ];
+    for (const exploration of bad) {
+      const res = await SELF.fetch("http://localhost/api/ingest", {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify(makeSnapshot({ exploration } as unknown as Partial<SnapshotV1>)),
+      });
+      expect(res.status).toBe(400);
+    }
+  });
+
   it("rejects a snapshot whose needs are malformed", async () => {
     const [first, ...rest] = DEMO_SNAPSHOT.characters;
     const res = await SELF.fetch("http://localhost/api/ingest", {

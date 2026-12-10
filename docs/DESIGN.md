@@ -23,6 +23,7 @@ Notion is optional. When it's set up, each run copies the same plan into five No
 5. **Weekly section.** On the server's Monday: weekly boss discounts left, prioritized weekly boss drops, reputation bounties, and Parametric Transformer status.
 6. **Map.** Per-material English links that open the right harvest route, and the official interactive map embedded in the Notion daily page.
 7. **Your settings (M13).** Builds, priorities, targets, *Already ascended*, team pins, daily ticks and specialty pickups are set in the web app and stored in D1. The next run plans from them.
+8. **Exploration (M15).** Each run reads the account's exploration numbers from the Battle Chronicle: region and sub-area percentages, oculi and chests collected, offerings. The Explore page shows what's left and what changed since the last run. The full plan, including the KyoStinV playlist checklist, is in `docs/exploration-plan.md`.
 
 ### What it must get right
 
@@ -81,7 +82,7 @@ Ten pieces, each with one job:
 
 | Component | Job | Talks to |
 |---|---|---|
-| `hoyolab/client.py` | Roster, equipped artifacts & stats, talents, Real-Time Notes, `v3/batch_compute` costs & live shortages, all through genshin.py | HoYoLAB |
+| `hoyolab/client.py` | Roster, equipped artifacts & stats, talents, Real-Time Notes, `v3/batch_compute` costs & live shortages, exploration (Battle Chronicle `index`), all through genshin.py | HoYoLAB |
 | `hoyolab/map.py` | Map categories, character-to-map links, English harvest routes, map version | Map static APIs |
 | `ambr/` *(M6)* | Patch-cached static game DB: weapon/artifact domains, unowned items, domain banners, namecard covers | `gi.yatta.moe` |
 | `meta/` *(M8)* | Fetches, validates, and caches `meta.json` (local `META_FILE` during dev, Worker URL in prod) | Local file / Cloudflare API |
@@ -411,7 +412,7 @@ Two consequences to keep in mind. After 3 PM Boston time, the server is already 
 4. **Settings.** `GET /api/settings` on the `WEB_INGEST_URL` host, with `WEB_INGEST_TOKEN` as a Bearer token (`src/gplanner/web/settings.py`). A good answer is saved to `.cache/settings/latest.json`. With the app unreachable or answering as the read-only demo, the run uses that copy and says so on the plan; with no copy either, it plans on auto-pilot alone. Without `WEB_INGEST_URL` there are no settings to read, which is a note, not a warning.
 5. **Recommend.** Load `meta.json` (`META_FILE`, `META_URL`, local `meta-n8n/output/meta.json`, or cache fallback). Pure `planner/recommend.py` matches it against the roster. Characters with *Set this build myself* on are passed in as manual overrides, and pinned teams as forced active or benched (`planner/inputs.py`). The ranking, playability gate, two-team optimisation, third-team expansion, artifact and stop-point checks and auto-pilot targets are as before (Building, Priority, Target level from `stop_points.target_level`, talent 8–9 targets). A team is built around its main DPS, so the `On-Field DPS` slot is never filled by a stand-in. After the active teams are picked, three kinds of team are left out of the plan: one whose main DPS you don't own, one with a required slot nobody can fill, and a weaker version, meaning a team with a required slot missing or held by a stand-in when another team with the same main DPS is stronger on your account. Active and pinned teams always stay, and every team still counts when working out each character's role. Each team also gets `account_potential` (0–100): how much of its full strength your account reaches once levels, talents and artifacts are done. Only what money and luck decide counts: key constellations you lack (C1 and C2 cost most), whether the equipped weapon is first, further down or off the meta list, its refinement, and stand-ins (required slots count less). The main DPS weighs 40%, the other three 20% each. Meta rank only sets a light ceiling on top (1% per rank, at least 70%), because it's measured on accounts with every constellation and refinement; "stronger" above means that ceiling times `account_potential`. The weights are judgment calls, not damage figures (section 17 has the simulator idea). The artifact check names the main stat to swap to (`Fix Sands to ER`) and drops ER stat benchmarks, which the ER target already covers. Without meta data configured this step is skipped and only characters you set by hand are built; meta that's configured but unreadable is a failure.
 6. **Needs.** `planner/inputs.py` turns the plan and your settings into build targets: your own building, priority and targets when the override is on (a blank target still means no change), auto-pilot's otherwise. *Already ascended* always applies, but only at a cap level, with a warning elsewhere. The equipped weapon comes from the roster with a level 90 target; a `< 3★` placeholder skips weapon costing with a note. Costs come from HoYoLAB (`v3/batch_compute` when available, with live inventory, or per-character `v2/compute` cached in `.cache/calculator/`). Each material is classified (section 5). Its shortage is what all builds need minus what you own (0 when unknown), and a local specialty you ticked in the app gets `back_at` from that collection plus `SPECIALTY_RESPAWN_HOURS`, worked out by `Clock.respawn_at`.
-7. **Plan.** Fetch Real-Time Notes (`autoauth=False`), build `Today's Resin Plan` and `0-Resin Overworld Tasks` (section 6.3) from the in-memory characters, materials, needs and teams, and write `snapshot.json` atomically (unless `--no-snapshot` or `--dry-run`). Then push it to `POST /api/ingest` when `WEB_INGEST_URL` is set (unless `--no-ingest`).
+7. **Plan.** Fetch Real-Time Notes (`autoauth=False`) and the exploration numbers (`get_partial_genshin_user`; a failure is only a warning on the plan). Compare the exploration numbers with the last run's copy in `.cache/exploration/latest.json` (`planner/exploration.py`), and save the new ones there unless it's a dry run. Build `Today's Resin Plan` and `0-Resin Overworld Tasks` (section 6.3) from the in-memory characters, materials, needs and teams, and write `snapshot.json` atomically (unless `--no-snapshot` or `--dry-run`). Then push it to `POST /api/ingest` when `WEB_INGEST_URL` is set (unless `--no-ingest`).
 8. **Notion** (`src/gplanner/notion/mirror.py`). Only with `NOTION_TOKEN` and the Characters, Materials, Needs and Daily Log IDs set, and not with `--no-notion`; a token without the IDs gets a warning to run `init-notion`, and no `NOTION_TOKEN` means no Notion request at all. It runs after the snapshot is written and pushed, so a Notion problem can't touch either. It reads today's ticks with `GET /api/ticks?day=`, checks the databases, then writes the same in-memory plan with the existing writers: the roster (creating pages for new characters), each character's plan properties and Teams (skipped with a note when `NOTION_DS_TEAMS` isn't set), build cards, Materials and Needs (a character whose calculator request failed keeps its Needs rows), and the day's page with its copy callout and ticks. It prints how many pages it created and updated. Any failure is a warning, never a failed run.
 
 A step that fails is reported and the run goes on, and the plan lists each failed or skipped step under its warnings (section 11). App-settings problems, Project Amber or meta coming from an old cache, a map fallback and *Already ascended* away from a cap also go on the plan; ordinary warnings, such as an unclassified material, go to the log only. Each warning is printed once. The exit code is non-zero if any step failed or the cookies were rejected, so Task Scheduler's "Last Run Result" shows it. `run` appends everything it prints to `logs/run.log`, starting with a line giving the local and UTC time and the server day, and ending with "run finished" or what went wrong. `--log-file` picks another file and `--no-log` keeps none; `--snapshot-file` picks another snapshot path and `--no-snapshot` skips `snapshot.json`. `--no-notion` skips the Notion copy.
@@ -443,6 +444,7 @@ leyline/
 │   ├── config.py
 │   ├── models.py
 │   ├── clock.py
+│   ├── exploration_cache.py
 │   ├── ambr/
 │   │   └── client.py
 │   ├── hoyolab/
@@ -467,6 +469,7 @@ leyline/
 │   │   ├── build_card.py
 │   │   ├── classify.py
 │   │   ├── daily.py
+│   │   ├── exploration.py
 │   │   ├── inputs.py
 │   │   ├── keys.py
 │   │   ├── needs.py
@@ -498,6 +501,7 @@ leyline/
 │   ├── test_clock.py
 │   ├── test_config.py
 │   ├── test_daily.py
+│   ├── test_exploration.py
 │   ├── test_hoyolab_client.py
 │   ├── test_inputs.py
 │   ├── test_live_hoyolab.py
@@ -700,6 +704,7 @@ GitHub Actions is worth trying once the local run is reliable (`cron: "10 20 * *
 | M12 | Done *(local verified)* | **Web UI overhaul, daily ticks & demo host (`web/`):** routed Today / Roster / Character / Teams / Log pages (section 10), liquid-glass shell over official character art, mobile tab bar, View Transitions, live server-day + projected reset for stale snapshots, `daily_ticks` + `GET`/`PUT /api/ticks`, and a locked demo host (`demo.` hostname or `DEMO_ONLY=1` serves only the bundled demo snapshot, skips D1 reads, and answers `403` to every write) | Today is the landing page and works on phone and desktop with real art; ticks persist per server day in D1; demo host refuses writes; worker + UI tests, typecheck and build pass |
 | M13 | Done apart from the live Notion check *(stages 1–2 and 4–6 done, 3 skipped)* | **D1 as the source of truth, Notion as an optional mirror:** settings, collections and ticks live in D1 and are edited in the web app; `gplanner run` reads settings from the Worker and plans in memory with no Notion reads; Notion, when configured, is written one way from the same plan (plan below) | Every setting is edited in the web and stored in D1, the real account's `gplanner run` makes no Notion request with Notion off and matches the last Notion-based run, Notion (when on) mirrors the plan and overwrites edits made there; pytest, ruff, web typecheck, tests and build pass |
 | M14 | Done *(local verified)* | **Teams you build together:** why each material is farmed, a build plan per team with Today led by the focus team, Building / Satisfied / Bench team states with locked characters, and a choice of Balanced or Finish-first-team resin (plan below) | Every run and pickup says which character, talent, level or weapon it's for; Today shows the focus team and what it has left; marking a team Satisfied brings in the next team without reusing its characters; Finish first team spends resin DPS first, then the rest of the team, then the second team, with artifacts only after guaranteed materials and stopping at "done for now"; pytest, ruff, web typecheck, tests and build pass |
+| M15 | In progress *(stage 1 done, local verified)* | **Exploration tracking:** the account's exploration numbers and an Explore page (stage 1), then the KyoStinV playlist checklist through a Leyline browser extension, timed YouTube links, LLM matching in n8n and automatic done-marking. Full plan: `docs/exploration-plan.md` | Stage 1: a run puts regions, sub-areas, oculi and chests in the snapshot, the Explore page shows them with changes since the last run, and an exploration failure is only a warning. The rest: the plan's "Done when" column. |
 
 ### M13 plan: D1 as the source of truth
 

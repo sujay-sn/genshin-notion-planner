@@ -8,6 +8,8 @@ import type {
   CharacterRecommendationSnapshot,
   CharacterStatSnapshot,
   DailyNotesSnapshot,
+  ExplorationChangesSnapshot,
+  ExplorationSnapshot,
   FilteredWeaponSnapshot,
   MaterialPurposeSnapshot,
   MaterialReasonSnapshot,
@@ -26,8 +28,10 @@ import type {
   MetaTeamV1,
   MetaTier,
   MetaWeaponV1,
+  OculusKind,
   OverworldTaskSnapshot,
   RecommendedWeaponSnapshot,
+  RegionExplorationSnapshot,
   ResinBudgetSnapshot,
   ResinMode,
   ResinPlanSnapshot,
@@ -920,6 +924,133 @@ function validateMaterial(raw: unknown, idx: number): MaterialSnapshot {
   };
 }
 
+const OCULUS_KINDS = new Set<OculusKind>([
+  "anemoculus",
+  "geoculus",
+  "electroculus",
+  "dendroculus",
+  "hydroculus",
+  "pyroculus",
+  "lunoculus",
+  "cryoculus",
+]);
+const MAX_REGIONS = 64;
+const MAX_AREAS_PER_REGION = 64;
+
+function asPercent(value: unknown, path: string): number {
+  // HoYoLAB can report a little over 100% for an area, never far over.
+  const n = asFiniteNumber(value, path);
+  if (n < 0 || n > 200) {
+    fail400(`${path}: must be between 0 and 200`);
+  }
+  return n;
+}
+
+function asOculusKind(value: unknown, path: string): OculusKind {
+  const kind = asString(value, path) as OculusKind;
+  if (!OCULUS_KINDS.has(kind)) {
+    fail400(`${path}: unknown oculus kind`);
+  }
+  return kind;
+}
+
+function validateExploration(raw: unknown): ExplorationSnapshot | null {
+  if (raw === null || raw === undefined) return null;
+  const obj = asRecord(raw, "exploration");
+  const chests = asRecord(obj.chests, "exploration.chests");
+  const regionsRaw = asArray(obj.regions, "exploration.regions");
+  if (regionsRaw.length > MAX_REGIONS) {
+    fail400(`exploration.regions: at most ${MAX_REGIONS} items`);
+  }
+  const regions: RegionExplorationSnapshot[] = regionsRaw.map((item, idx) => {
+    const path = `exploration.regions[${idx}]`;
+    const r = asRecord(item, path);
+    const areasRaw = asArray(r.areas, `${path}.areas`);
+    if (areasRaw.length > MAX_AREAS_PER_REGION) {
+      fail400(`${path}.areas: at most ${MAX_AREAS_PER_REGION} items`);
+    }
+    return {
+      id: asInteger(r.id, `${path}.id`, 0),
+      parent_id: asInteger(r.parent_id, `${path}.parent_id`, 0),
+      name: asString(r.name, `${path}.name`).trim(),
+      explored: asPercent(r.explored, `${path}.explored`),
+      icon: asString(r.icon ?? "", `${path}.icon`, true),
+      offerings: asArray(r.offerings, `${path}.offerings`).map((o, oIdx) => {
+        const oPath = `${path}.offerings[${oIdx}]`;
+        const off = asRecord(o, oPath);
+        return {
+          name: asString(off.name, `${oPath}.name`).trim(),
+          level: asInteger(off.level, `${oPath}.level`, 0),
+        };
+      }),
+      areas: areasRaw.map((a, aIdx) => {
+        const aPath = `${path}.areas[${aIdx}]`;
+        const area = asRecord(a, aPath);
+        return {
+          name: asString(area.name, `${aPath}.name`).trim(),
+          explored: asPercent(area.explored, `${aPath}.explored`),
+        };
+      }),
+    };
+  });
+
+  let changes: ExplorationChangesSnapshot | null = null;
+  if (obj.changes !== null && obj.changes !== undefined) {
+    const c = asRecord(obj.changes, "exploration.changes");
+    changes = {
+      since_utc: asIsoDate(c.since_utc, "exploration.changes.since_utc"),
+      chests_opened: asInteger(c.chests_opened, "exploration.changes.chests_opened", 0),
+      oculi: asArray(c.oculi, "exploration.changes.oculi").map((o, idx) => {
+        const path = `exploration.changes.oculi[${idx}]`;
+        const rec = asRecord(o, path);
+        return {
+          kind: asOculusKind(rec.kind, `${path}.kind`),
+          gained: asInteger(rec.gained, `${path}.gained`, 1),
+        };
+      }),
+      achievements: asInteger(c.achievements, "exploration.changes.achievements", 0),
+      percents: asArray(c.percents, "exploration.changes.percents").map((p, idx) => {
+        const path = `exploration.changes.percents[${idx}]`;
+        const rec = asRecord(p, path);
+        return {
+          region: asString(rec.region, `${path}.region`).trim(),
+          area:
+            rec.area === null || rec.area === undefined
+              ? null
+              : asString(rec.area, `${path}.area`).trim(),
+          before: asPercent(rec.before, `${path}.before`),
+          after: asPercent(rec.after, `${path}.after`),
+        };
+      }),
+    };
+  }
+
+  return {
+    as_of_utc: asIsoDate(obj.as_of_utc, "exploration.as_of_utc"),
+    achievements: asInteger(obj.achievements, "exploration.achievements", 0),
+    waypoints: asInteger(obj.waypoints, "exploration.waypoints", 0),
+    domains: asInteger(obj.domains, "exploration.domains", 0),
+    chests: {
+      common: asInteger(chests.common, "exploration.chests.common", 0),
+      exquisite: asInteger(chests.exquisite, "exploration.chests.exquisite", 0),
+      precious: asInteger(chests.precious, "exploration.chests.precious", 0),
+      luxurious: asInteger(chests.luxurious, "exploration.chests.luxurious", 0),
+      remarkable: asInteger(chests.remarkable, "exploration.chests.remarkable", 0),
+      total: asInteger(chests.total, "exploration.chests.total", 0),
+    },
+    oculi: asArray(obj.oculi, "exploration.oculi").map((o, idx) => {
+      const path = `exploration.oculi[${idx}]`;
+      const rec = asRecord(o, path);
+      return {
+        kind: asOculusKind(rec.kind, `${path}.kind`),
+        count: asInteger(rec.count, `${path}.count`, 0),
+      };
+    }),
+    regions,
+    changes,
+  };
+}
+
 export function validateSnapshotV1(raw: unknown): SnapshotV1 {
   const obj = asRecord(raw, "<root>");
   if (obj.schema_version !== 1) {
@@ -950,6 +1081,7 @@ export function validateSnapshotV1(raw: unknown): SnapshotV1 {
     teams: teamsRaw.map((t, idx) => validateTeam(t, idx)),
     characters: charactersRaw.map((c, idx) => validateCharacterEntry(c, idx)),
     materials: materialsRaw.map((m, idx) => validateMaterial(m, idx)),
+    exploration: validateExploration(obj.exploration),
     warnings: asStringArray(obj.warnings, "warnings"),
   };
 }

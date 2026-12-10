@@ -10,6 +10,7 @@ import "./styles/roster.css";
 import "./styles/character.css";
 import "./styles/teams.css";
 import "./styles/log.css";
+import "./styles/explore.css";
 import App from "./App.tsx";
 
 const rootEl = document.getElementById("root");

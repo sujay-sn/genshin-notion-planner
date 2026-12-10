@@ -12,6 +12,9 @@ Methods used, checked against genshin.py 1.7.32 (the pinned version):
 * ``Client.get_genshin_notes(uid, autoauth=False)``: Real-Time Notes
   (``dailyNote``), one request. ``autoauth=False`` makes it fail instead of
   turning Real-Time Notes on for the account.
+* ``Client.get_partial_genshin_user(uid)``: the Battle Chronicle summary
+  (``index``), one request. Used for exploration: oculi and chests collected,
+  region and sub-area percentages, offerings. Read-only.
 * ``Client.get_character_details(id)``: calculator ``sync/avatar/detail``, one
   request per character. Needs calculator sync turned on in HoYoLAB. Used for
   characters whose base talents can't be worked out from character detail, and
@@ -44,17 +47,23 @@ from genshin.client.components.calculator.calculator import Calculator
 from gplanner.config import ConfigError, Settings
 from gplanner.hoyolab.map import english_link
 from gplanner.models import (
+    OCULUS_KINDS,
     TALENT_SLOTS,
+    AreaProgress,
     ArtifactSnapshot,
     ArtifactStat,
     BatchCostResult,
     BatchMaterialSource,
     CharacterSnapshot,
     CharacterStat,
+    ChestCounts,
     CostPurpose,
     CostRequest,
     DailyNotes,
+    ExplorationStats,
     MaterialCost,
+    Offering,
+    RegionExploration,
     RosterResult,
     Talents,
     WeaponSnapshot,
@@ -126,6 +135,10 @@ class GenshinApi(Protocol):
     async def get_genshin_notes(
         self, uid: int | None = None, *, autoauth: bool = True
     ) -> genshin.models.Notes: ...
+
+    async def get_partial_genshin_user(
+        self, uid: int | None = None
+    ) -> genshin.models.PartialGenshinUserStats: ...
 
 
 _RETRYABLE: tuple[type[BaseException], ...] = (
@@ -376,6 +389,63 @@ class HoyolabClient:
             "Real-Time Notes", lambda: self._api.get_genshin_notes(self.uid, autoauth=False)
         )
         return notes_from(notes)
+
+    async def fetch_exploration(self) -> ExplorationStats:
+        """Oculi, chests, region and sub-area percentages from the Battle Chronicle."""
+        stats = await self._call(
+            "Exploration", lambda: self._api.get_partial_genshin_user(self.uid)
+        )
+        return exploration_from(stats)
+
+
+# genshin.py's Stats field for each oculus kind.
+_OCULUS_FIELDS = {
+    "anemoculus": "anemoculi",
+    "geoculus": "geoculi",
+    "electroculus": "electroculi",
+    "dendroculus": "dendroculi",
+    "hydroculus": "hydroculi",
+    "pyroculus": "pyroculi",
+    "lunoculus": "lunoculi",
+    "cryoculus": "cryoculi",
+}
+
+
+def exploration_from(stats: genshin.models.PartialGenshinUserStats) -> ExplorationStats:
+    """genshin.py's Battle Chronicle summary as the project's own model.
+
+    Percentages come as per-mille from HoYoLAB; genshin.py's ``explored`` turns
+    them into percent. Regions keep HoYoLAB's order.
+    """
+    s = stats.stats
+    regions = tuple(
+        RegionExploration(
+            region_id=e.id,
+            parent_id=e.parent_id,
+            name=e.name,
+            explored=round(e.explored, 1),
+            offerings=tuple(Offering(o.name, o.level) for o in e.offerings),
+            areas=tuple(
+                AreaProgress(a.name, round(a.explored, 1)) for a in e.area_exploration_list
+            ),
+            icon=e.icon,
+        )
+        for e in stats.explorations
+    )
+    return ExplorationStats(
+        regions=regions,
+        oculi=tuple((kind, int(getattr(s, _OCULUS_FIELDS[kind]))) for kind in OCULUS_KINDS),
+        chests=ChestCounts(
+            common=s.common_chests,
+            exquisite=s.exquisite_chests,
+            precious=s.precious_chests,
+            luxurious=s.luxurious_chests,
+            remarkable=s.remarkable_chests,
+        ),
+        achievements=s.achievements,
+        waypoints=s.unlocked_waypoints,
+        domains=s.unlocked_domains,
+    )
 
 
 def notes_from(notes: genshin.models.Notes) -> DailyNotes:

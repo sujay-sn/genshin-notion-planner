@@ -1,0 +1,71 @@
+{
+  "role": {
+    "AvatarUrl": "https://example.invalid/avatar.png",
+    "nickname": "Fixture Traveler",
+    "region": "os_asia",
+    "level": 59
+  },
+  "avatars": [],
+  "stats": {
+    "active_day_number": 400,
+    "achievement_number": 812,
+    "anemoculus_number": 66,
+    "geoculus_number": 131,
+    "avatar_number": 66,
+    "way_point_number": 410,
+    "domain_number": 60,
+    "spiral_abyss": "12-3",
+    "precious_chest_number": 520,
+    "luxurious_chest_number": 160,
+    "exquisite_chest_number": 1400,
+    "common_chest_number": 2100,
+    "electroculus_number": 181,
+    "magic_chest_number": 90,
+    "dendroculus_number": 271,
+    "hydroculus_number": 271,
+    "pyroculus_number": 140,
+    "moonoculus_number": 150,
+    "iceculus_number": 180,
+    "full_fetter_avatar_num": 20,
+    "role_combat": {"is_unlock": true, "max_round_id": 8, "has_data": true, "has_detail_data": true},
+    "hard_challenge": {"difficulty": 3, "name": "Fixture", "has_data": true, "is_unlock": true}
+  },
+  "world_explorations": [
+    {
+      "id": 901,
+      "parent_id": 0,
+      "name": "Fixture Northland",
+      "exploration_percentage": 872,
+      "type": "Reputation",
+      "level": 8,
+      "icon": "https://example.invalid/northland.png",
+      "inner_icon": "https://example.invalid/northland-inner.png",
+      "background_image": "https://example.invalid/northland-bg.png",
+      "cover": "https://example.invalid/northland-cover.png",
+      "map_url": "https://example.invalid/map",
+      "offerings": [{"name": "Fixture Tree", "level": 12, "icon": "https://example.invalid/tree.png"}],
+      "boss_list": [],
+      "area_exploration_list": [
+        {"name": "Fixture Tundra", "exploration_percentage": 1000},
+        {"name": "Fixture Valley", "exploration_percentage": 745}
+      ]
+    },
+    {
+      "id": 902,
+      "parent_id": 0,
+      "name": "Fixture Old Coast",
+      "exploration_percentage": 1000,
+      "type": "Offering",
+      "level": 10,
+      "icon": "https://example.invalid/coast.png",
+      "inner_icon": "https://example.invalid/coast-inner.png",
+      "background_image": "https://example.invalid/coast-bg.png",
+      "cover": "https://example.invalid/coast-cover.png",
+      "map_url": "https://example.invalid/map",
+      "offerings": [],
+      "boss_list": [],
+      "area_exploration_list": []
+    }
+  ],
+  "homes": []
+}

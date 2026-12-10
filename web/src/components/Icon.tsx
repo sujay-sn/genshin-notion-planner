@@ -5,6 +5,7 @@ type IconName =
   | "roster"
   | "teams"
   | "log"
+  | "explore"
   | "check"
   | "map"
   | "refresh"
@@ -21,6 +22,8 @@ const PATHS: Record<IconName, string> = {
   teams: "M7 9.5a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4zM17 9.5a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4zM3 18.5c.6-2.8 2-4.3 4-4.3s3.4 1.5 4 4.3M13 18.5c.6-2.8 2-4.3 4-4.3s3.4 1.5 4 4.3",
   // A ledger page.
   log: "M7 4h8.5L19 7.5V20H7zM15 4v4h4M10 12h6M10 15.5h6",
+  // A compass with its needle.
+  explore: "M12 20a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM15 9l-1.8 4.2L9 15l1.8-4.2z",
   check: "M5 12.5 10 17 19 7.5",
   map: "M9 5 4 7v12l5-2 6 2 5-2V5l-5 2zM9 5v12M15 7v12",
   refresh: "M19 12a7 7 0 1 1-2.1-5M19 4.5V9h-4.5",

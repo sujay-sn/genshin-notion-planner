@@ -563,6 +563,106 @@ describe("Pickups and build materials", () => {
   });
 });
 
+describe("Explore", () => {
+  const EXPLORATION: NonNullable<SnapshotV1["exploration"]> = {
+    as_of_utc: "2026-12-06T09:00:00+00:00",
+    achievements: 812,
+    waypoints: 410,
+    domains: 60,
+    chests: { common: 2100, exquisite: 1400, precious: 520, luxurious: 160, remarkable: 90, total: 4270 },
+    oculi: [
+      { kind: "anemoculus", count: 66 },
+      { kind: "cryoculus", count: 180 },
+      { kind: "lunoculus", count: 0 },
+    ],
+    regions: [
+      {
+        id: 902,
+        parent_id: 0,
+        name: "Fixture Old Coast",
+        explored: 100,
+        icon: "",
+        offerings: [],
+        areas: [],
+      },
+      {
+        id: 901,
+        parent_id: 0,
+        name: "Fixture Northland",
+        explored: 87.2,
+        icon: "",
+        offerings: [{ name: "Fixture Tree", level: 12 }],
+        areas: [
+          { name: "Fixture Tundra", explored: 100 },
+          { name: "Fixture Valley", explored: 74.5 },
+        ],
+      },
+    ],
+    changes: {
+      since_utc: "2026-12-05T09:00:00+00:00",
+      chests_opened: 5,
+      oculi: [{ kind: "cryoculus", gained: 1 }],
+      achievements: 0,
+      percents: [{ region: "Fixture Northland", area: "Fixture Valley", before: 70, after: 74.5 }],
+    },
+  };
+
+  it("shows unfinished regions with their areas and what changed", async () => {
+    installApi({ dashboard: dashboard({ snapshot: { ...DEMO, exploration: EXPLORATION } }) });
+    renderAt("/explore");
+    expect(await screen.findByRole("heading", { level: 1, name: "Explore" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 3, name: "Fixture Northland" })).toBeInTheDocument();
+    // A region at 100% stays out of the way until asked for.
+    expect(screen.queryByRole("heading", { level: 3, name: "Fixture Old Coast" })).not.toBeInTheDocument();
+    expect(screen.getByText("1 of 2 areas left")).toBeInTheDocument();
+    expect(screen.getByRole("meter", { name: "Fixture Valley explored" })).toHaveAttribute("aria-valuenow", "74.5");
+    expect(screen.getByText("5 chests opened")).toBeInTheDocument();
+    expect(screen.getByText("1 Cryoculus")).toBeInTheDocument();
+    expect(screen.getByText("Fixture Valley 70% → 74.5%")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByLabelText("Show the 1 at 100%"));
+    expect(screen.getByRole("heading", { level: 3, name: "Fixture Old Coast" })).toBeInTheDocument();
+  });
+
+  it("puts child regions inside their parent's card", async () => {
+    const vale = { id: 10, parent_id: 0, name: "Fixture Vale", explored: 0, icon: "", offerings: [], areas: [] };
+    const upper = { ...vale, id: 13, parent_id: 10, name: "Fixture Vale: Upper", explored: 19.6 };
+    const south = { ...vale, id: 12, parent_id: 10, name: "Fixture Vale: South", explored: 100 };
+    installApi({
+      dashboard: dashboard({
+        snapshot: { ...DEMO, exploration: { ...EXPLORATION, regions: [upper, south, vale] } },
+      }),
+    });
+    renderAt("/explore");
+    expect(await screen.findByRole("heading", { level: 3, name: "Fixture Vale" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 3, name: "Fixture Vale: Upper" })).not.toBeInTheDocument();
+    expect(screen.getByRole("meter", { name: "Fixture Vale: Upper explored" })).toHaveAttribute("aria-valuenow", "19.6");
+    expect(screen.queryByRole("meter", { name: "Fixture Vale explored" })).not.toBeInTheDocument();
+    expect(screen.getByText("1 of 2 areas left")).toBeInTheDocument();
+  });
+
+  it("lists collected oculi and chests, leaving out kinds at zero", async () => {
+    installApi({ dashboard: dashboard({ snapshot: { ...DEMO, exploration: EXPLORATION } }) });
+    renderAt("/explore");
+    const collected = await screen.findByRole("region", { name: "Collected" });
+    expect(within(collected).getByText("Cryoculi")).toBeInTheDocument();
+    expect(within(collected).queryByText("Lunoculi")).not.toBeInTheDocument();
+    expect(within(collected).getByText("4270")).toBeInTheDocument();
+  });
+
+  it("says the first run has nothing to compare against", async () => {
+    installApi({ dashboard: dashboard({ snapshot: { ...DEMO, exploration: { ...EXPLORATION, changes: null } } }) });
+    renderAt("/explore");
+    expect(await screen.findByText(/first run with exploration/)).toBeInTheDocument();
+  });
+
+  it("explains where the numbers come from when a snapshot has none", async () => {
+    installApi();
+    renderAt("/explore");
+    expect(await screen.findByText(/No exploration numbers yet/)).toBeInTheDocument();
+  });
+});
+
 describe("Failure states", () => {
   it("explains an API error and retries on request", async () => {
     const { fetchMock } = installApi({ dashboardStatus: 503 });
