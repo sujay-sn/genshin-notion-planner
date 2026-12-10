@@ -7,6 +7,7 @@ import type {
 } from "../types/snapshot.ts";
 import { usePlanner } from "../app/PlannerData.tsx";
 import { useScene } from "../app/Shell.tsx";
+import { Guides } from "../components/Guides.tsx";
 import { focusCharacter } from "../lib/derive.ts";
 import { formatInTimeZone } from "../lib/time.ts";
 
@@ -257,9 +258,10 @@ export function ExplorePage() {
         <>
           <Changes exploration={exploration} tz={tz} />
           <RegionSections exploration={exploration} showFinished={showFinished} onToggle={setShowFinished} />
-          <Collected exploration={exploration} />
         </>
       )}
+      <Guides />
+      {exploration ? <Collected exploration={exploration} /> : null}
     </div>
   );
 }

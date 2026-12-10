@@ -2,6 +2,8 @@ import { type Context, Hono } from "hono";
 import type {
   DashboardMode,
   DashboardResponse,
+  GuidesStateResponse,
+  GuideSyncResponse,
   HealthResponse,
   IngestResponse,
   LatestSnapshotResponse,
@@ -17,9 +19,24 @@ import type {
 import {
   optionalMetaReadAuth,
   requireBearerAuth,
+  requireGuidesSyncAuth,
   requireMetaUploadAuth,
   type WorkerEnv,
 } from "./auth.ts";
+import {
+  EMPTY_GUIDES,
+  MAX_GUIDE_PROGRESS_BYTES,
+  MAX_GUIDE_SYNC_BYTES,
+  playlistId,
+  readGuides,
+  validateGuideProgress,
+  validateGuideSync,
+  validatePlaylistTracking,
+  writeGuideProgress,
+  writePlaylistSync,
+  writePlaylistTracking,
+  writeVideoSync,
+} from "./guides.ts";
 import {
   getHealthDbState,
   getLatestSnapshotRow,
@@ -598,6 +615,42 @@ app.put("/api/collections", async (c) => {
   );
   await writeCollection(c.env.DB, update);
   return c.json(update, 200);
+});
+
+/* ---------- exploration guides ---------- */
+
+app.get("/api/guides/state", async (c) => {
+  const guides = isDemoHost(c) ? EMPTY_GUIDES : await readGuides(c.env.DB);
+  const body: GuidesStateResponse = { ...guides, read_only: isDemoHost(c) };
+  return c.json(body, 200);
+});
+
+// From the Leyline extension: what a playlist or watch page shows.
+app.post("/api/guides/sync", requireGuidesSyncAuth, async (c) => {
+  const sync = validateGuideSync(await readBoundedJsonBody(c.req.raw, MAX_GUIDE_SYNC_BYTES));
+  const now = new Date().toISOString();
+  const count =
+    sync.kind === "playlist" ? await writePlaylistSync(c.env.DB, sync, now) : await writeVideoSync(c.env.DB, sync, now);
+  const body: GuideSyncResponse = { ok: true, kind: sync.kind, count };
+  return c.json(body, 200);
+});
+
+app.put("/api/guides/progress/:videoId", async (c) => {
+  const update = validateGuideProgress(
+    c.req.param("videoId"),
+    await readBoundedJsonBody(c.req.raw, MAX_GUIDE_PROGRESS_BYTES),
+  );
+  await writeGuideProgress(c.env.DB, update, new Date().toISOString());
+  return c.json(update, 200);
+});
+
+app.put("/api/guides/playlists/:playlistId", async (c) => {
+  const id = playlistId(c.req.param("playlistId"));
+  const tracked = validatePlaylistTracking(await readBoundedJsonBody(c.req.raw, MAX_GUIDE_PROGRESS_BYTES));
+  if (!(await writePlaylistTracking(c.env.DB, id, tracked))) {
+    return c.json({ error: "No such playlist" }, 404);
+  }
+  return c.json({ playlist_id: id, tracked }, 200);
 });
 
 app.all("/api/*", (c) => c.json({ error: "Not found" }, 404));

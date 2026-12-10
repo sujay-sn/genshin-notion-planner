@@ -4,7 +4,7 @@ import { createMemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App, { appRoutes } from "../src/App.tsx";
 import demoSnapshot from "../src/data/demo-snapshot.json";
-import type { DashboardResponse, SnapshotV1, SyncLogEntry } from "../src/types/snapshot.ts";
+import type { DashboardResponse, GuidesStateResponse, SnapshotV1, SyncLogEntry } from "../src/types/snapshot.ts";
 
 const DEMO = demoSnapshot as SnapshotV1;
 // Demo server day is Sunday 2026-12-06; its reset is 2026-12-07T09:00Z.
@@ -17,7 +17,12 @@ interface FakeApi {
   syncLogs?: SyncLogEntry[];
   /** Status for settings writes; 200 by default. */
   settingsStatus?: number;
+  guides?: GuidesStateResponse;
+  /** Status for guide progress writes; 200 by default. */
+  guidesStatus?: number;
 }
+
+const NO_GUIDES: GuidesStateResponse = { playlists: [], videos: [], watch: [], progress: [], read_only: false };
 
 function dashboard(overrides: Partial<DashboardResponse> = {}): DashboardResponse {
   return {
@@ -69,6 +74,11 @@ function installApi(api: FakeApi = {}) {
     }
     if (url === "/api/collections" && method === "PUT") return json(JSON.parse(String(init?.body)));
     if (url.startsWith("/api/sync-logs")) return json({ logs: api.syncLogs ?? [] });
+    if (url === "/api/guides/state") return json(api.guides ?? NO_GUIDES);
+    if (url.startsWith("/api/guides/progress/") && method === "PUT") {
+      if (api.guidesStatus && api.guidesStatus >= 400) return json({ error: "nope" }, api.guidesStatus);
+      return json(JSON.parse(String(init?.body)));
+    }
     return json({ error: "not found" }, 404);
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -654,6 +664,105 @@ describe("Explore", () => {
     installApi({ dashboard: dashboard({ snapshot: { ...DEMO, exploration: { ...EXPLORATION, changes: null } } }) });
     renderAt("/explore");
     expect(await screen.findByText(/first run with exploration/)).toBeInTheDocument();
+  });
+
+  const GUIDES: GuidesStateResponse = {
+    playlists: [
+      {
+        playlist_id: "PLfixture001",
+        title: "Genshin Impact - Fixture Land 7.2",
+        region: "Fixture Land",
+        version: "7.2",
+        tracked: true,
+        complete: false,
+        video_count: 29,
+        first_seen: "2026-12-01T00:00:00Z",
+        last_scanned: "2026-12-06T00:00:00Z",
+      },
+    ],
+    videos: [
+      {
+        video_id: "aaaaaaaaaa1",
+        playlist_id: "PLfixture001",
+        position: 0,
+        title: "All 90 Fixtureculus Locations in Fixture Land 7.2 | In Depth Follow Along Guide",
+        duration_s: 2700,
+        description: null,
+        chapters: [
+          { title: "Maps Preview", start_s: 0 },
+          { title: "1 to 20", start_s: 89 },
+          { title: "21 to 42", start_s: 911 },
+        ],
+        last_seen: "2026-12-06T00:00:00Z",
+      },
+      {
+        video_id: "aaaaaaaaaa2",
+        playlist_id: "PLfixture001",
+        position: 1,
+        title: "Curious Fixtures | World Quests & Puzzles【Genshin Impact】",
+        duration_s: 240,
+        description: null,
+        chapters: [],
+        last_seen: "2026-12-06T00:00:00Z",
+      },
+    ],
+    watch: [
+      { video_id: "aaaaaaaaaa1", watched_pct: null, furthest_s: 1200, updated_at: "2026-12-06T00:00:00Z" },
+      { video_id: "aaaaaaaaaa2", watched_pct: 100, furthest_s: null, updated_at: "2026-12-06T00:00:00Z" },
+    ],
+    progress: [],
+    read_only: false,
+  };
+
+  it("lists a playlist's videos with timed YouTube links and watched hints", async () => {
+    installApi({ guides: GUIDES });
+    renderAt("/explore");
+    expect(await screen.findByRole("heading", { level: 3, name: "Fixture Land 7.2" })).toBeInTheDocument();
+    expect(screen.getByText(/Only 2 of 29 videos are in so far/)).toBeInTheDocument();
+    expect(screen.getByText("0 of 2 done")).toBeInTheDocument();
+
+    const resume = screen.getByRole("link", { name: /^Resume All 90 Fixtureculus/ });
+    expect(resume).toHaveAttribute("href", "https://www.youtube.com/watch?v=aaaaaaaaaa1&list=PLfixture001&t=1200s");
+    const range = screen.getByRole("link", { name: "Open 21 to 42 at 15:11" });
+    expect(range).toHaveAttribute("href", "https://www.youtube.com/watch?v=aaaaaaaaaa1&list=PLfixture001&t=911s");
+    // "Maps Preview" isn't a range, so it gets no row.
+    expect(screen.queryByText("Maps Preview")).not.toBeInTheDocument();
+
+    const quest = screen.getByRole("link", { name: "Open Curious Fixtures on YouTube" });
+    expect(quest).toHaveAttribute("href", "https://www.youtube.com/watch?v=aaaaaaaaaa2&list=PLfixture001");
+    // Watched on YouTube is a hint, not done.
+    expect(screen.getAllByText("Watched").length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("ticks a video and a chapter, and saves them", async () => {
+    const { calls } = installApi({ guides: GUIDES });
+    renderAt("/explore");
+    await screen.findByRole("heading", { level: 3, name: "Fixture Land 7.2" });
+    const [video] = screen.getAllByRole("checkbox", { name: /^Done:/ });
+    fireEvent.click(video);
+    fireEvent.click(screen.getByRole("checkbox", { name: "1 to 20" }));
+    await waitFor(() => expect(screen.getByText("1 of 2 done")).toBeInTheDocument());
+    const puts = calls.filter((c) => c.method === "PUT" && c.url.startsWith("/api/guides/progress/"));
+    expect(puts.map((c) => c.body)).toEqual([
+      { status: "done", chapter: 0 },
+      { status: "done", chapter: 2 },
+    ]);
+  });
+
+  it("rolls a tick back when it can't be saved", async () => {
+    installApi({ guides: GUIDES, guidesStatus: 500 });
+    renderAt("/explore");
+    await screen.findByRole("heading", { level: 3, name: "Fixture Land 7.2" });
+    const [video] = screen.getAllByRole("checkbox", { name: /^Done:/ });
+    fireEvent.click(video);
+    expect(await screen.findByText("That change wasn't saved. Try again.")).toBeInTheDocument();
+    expect(video).not.toBeChecked();
+  });
+
+  it("says how to bring playlists in when there are none", async () => {
+    installApi();
+    renderAt("/explore");
+    expect(await screen.findByText(/No playlists yet/)).toBeInTheDocument();
   });
 
   it("explains where the numbers come from when a snapshot has none", async () => {

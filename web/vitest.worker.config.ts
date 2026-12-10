@@ -20,6 +20,7 @@ export default defineConfig(async () => {
           bindings: {
             TEST_MIGRATIONS: migrations,
             WEB_INGEST_TOKEN: "test-local-ingest-token",
+            GUIDES_SYNC_TOKEN: "test-guides-sync-token",
           },
         },
       }),

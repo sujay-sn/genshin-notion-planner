@@ -148,12 +148,14 @@ Each video's status is worked out every run, in this order:
 
 - **Region card:** Snezhnaya's overall percentage, each sub-area as a bar, Cryoculi collected against the tracked total, chests by tier (account-wide). It also shows what changed since the last run ("+12 chests, Volkodlak Tundra 96% → 100%").
 - **Next up:** each item has a kind chip, why it's next ("needed for the Novokitezhgrad chest route"), and an "Open at 23:27" link.
-- **Per playlist:** a progress ring (done out of total), videos grouped by series in order, oculus videos expanding into their chapter ranges, and a "may still be growing" flag for a new playlist.
+- **Per playlist:** a progress ring (done out of total), videos grouped by series in order, oculus videos expanding into their chapter ranges, and a banner when the extension hasn't seen the whole list yet (more videos load on scroll, or the playlist's count is higher than what's in).
 - **Unsorted:** videos n8n couldn't place, still tickable.
 - **Today** gets one line at most ("Next exploration: Curious Lights, 4 min") and links to Explore. Today stays about resin and builds.
 - It uses the same liquid-glass look, mobile tab bar and demo-host behaviour as the other pages.
 
 ## 9. Stages
+
+**Status, 9 Dec 2026:** stages 1 to 3 are built. Stage 1 is checked against the live account. Stages 2 and 3 pass their offline tests, and the extension reads both live Snezhnaya playlists in full (29 and 45 videos, with lengths and owner) when loaded signed out. What's left before calling them done is one session in a signed-in Chrome, to confirm the watched bar field and the furthest point updating while a video plays. `GET /api/guides/videos?since=` waits for stage 4, which is the only thing that needs it.
 
 All five stages go on one branch, `feat/exploration`, with a commit or two per stage. If it's worth merging part of it early, stage 1 can be raised as its own PR from that branch, and the rest continue on it.
 

@@ -5,6 +5,8 @@ export type WorkerEnv = Env & {
   readonly WEB_INGEST_TOKEN?: string;
   readonly META_R2_UPLOAD_TOKEN?: string;
   readonly META_TOKEN?: string;
+  /** The Leyline extension's token for POST /api/guides/sync and the n8n guides read. */
+  readonly GUIDES_SYNC_TOKEN?: string;
   /** "1" serves only the bundled demo snapshot and refuses every write. */
   readonly DEMO_ONLY?: string;
 };
@@ -84,6 +86,21 @@ export const requireMetaUploadAuth = createMiddleware<{ Bindings: WorkerEnv }>(
       return denied;
     }
 
+    await next();
+  },
+);
+
+export const requireGuidesSyncAuth = createMiddleware<{ Bindings: WorkerEnv }>(
+  async (c, next) => {
+    // Its own token: the extension lives in the browser, so it never holds the ingest token.
+    const expectedToken = c.env.GUIDES_SYNC_TOKEN?.trim() ?? "";
+    if (!expectedToken) {
+      return c.json({ error: "Server guides sync token is not configured" }, 503);
+    }
+    const denied = await checkBearerHeader(c, expectedToken);
+    if (denied) {
+      return denied;
+    }
     await next();
   },
 );

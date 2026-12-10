@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Leyline options</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        font: 15px/1.5 system-ui, sans-serif;
+        background: #0b1020;
+        color: #eef1fa;
+      }
+      body {
+        max-inline-size: 36rem;
+        margin: 2.5rem auto;
+        padding: 0 1.25rem;
+      }
+      h1 {
+        font-weight: 500;
+        margin-block-end: 0.25rem;
+      }
+      p.lead {
+        color: #b3bbd3;
+        margin-block-start: 0;
+      }
+      label {
+        display: grid;
+        gap: 0.3rem;
+        margin-block: 1rem;
+        font-weight: 600;
+      }
+      label small {
+        color: #b3bbd3;
+        font-weight: 400;
+      }
+      input {
+        font: inherit;
+        padding: 0.55rem 0.75rem;
+        border-radius: 10px;
+        border: 1px solid rgb(214 222 255 / 0.16);
+        background: #121a2e;
+        color: inherit;
+      }
+      button {
+        font: inherit;
+        font-weight: 650;
+        padding: 0.6rem 1.2rem;
+        border-radius: 10px;
+        border: 0;
+        background: #e9c47d;
+        color: #0b1020;
+        cursor: pointer;
+      }
+      #status.ok {
+        color: #8fd5ae;
+      }
+      #status.bad {
+        color: #f08b7a;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Leyline</h1>
+    <p class="lead">Reads KyoStinV's region playlists as you open them on YouTube and sends them to your Leyline app.</p>
+    <form id="form">
+      <label>
+        Worker address
+        <input id="workerUrl" type="url" placeholder="http://localhost:5173" required />
+        <small>Where your Leyline web app runs.</small>
+      </label>
+      <label>
+        Sync token
+        <input id="syncToken" type="password" autocomplete="off" required />
+        <small>GUIDES_SYNC_TOKEN from the app's secrets. Not the ingest token.</small>
+      </label>
+      <label>
+        Channel ID
+        <input id="channelId" type="text" />
+        <small>Only this channel's region playlists sync on their own. KyoStinV by default.</small>
+      </label>
+      <label>
+        Oldest version
+        <input id="minVersion" type="text" inputmode="decimal" />
+        <small>Region playlists before this version are left alone.</small>
+      </label>
+      <button type="submit">Save</button>
+      <p id="status" role="status"></p>
+    </form>
+    <script src="options.js"></script>
+  </body>
+</html>

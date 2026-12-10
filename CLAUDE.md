@@ -1,7 +1,9 @@
 # CLAUDE.md
 
 Leyline: a Python planning engine (`src/gplanner/`, CLI `gplanner`), a React app on
-Cloudflare Workers (`web/`) and a weekly n8n meta pipeline (`meta-n8n/`).
+Cloudflare Workers (`web/`), a weekly n8n meta pipeline (`meta-n8n/`) and a Chrome
+extension that reads KyoStinV's YouTube playlists for exploration tracking
+(`extension/`, plan in docs/exploration-plan.md).
 
 ## Source of truth
 docs/DESIGN.md is the design. Read it before starting any task. If the code needs to
@@ -60,8 +62,18 @@ Web, from web/:
 - npm test (Worker and UI tests; set NODE_ENV=test if the UI tests fail locally)
 - npm run build
 
+Extension, from extension/:
+- npm ci (the PC has NODE_ENV=production set, so use npm ci --include=dev locally)
+- npm run typecheck
+- npm test
+- npm run build (load extension/dist/ unpacked in Chrome)
+
+The extension only reads the YouTube pages you open and talks only to your Worker.
+It never fetches other YouTube pages in the background. Its test fixtures are
+synthetic page data, never a saved page from a signed-in account.
+
 ## Done means
-Tests and ruff pass, and for changes under web/ the typecheck, web tests and build
-pass too. DESIGN.md matches the code. For a milestone in DESIGN.md section 16, its
+Tests and ruff pass, and for changes under web/ or extension/ their typecheck,
+tests and build pass too. DESIGN.md matches the code. For a milestone in DESIGN.md section 16, its
 "Done when" column is met, and any open question from section 15 you resolved is
 updated there.

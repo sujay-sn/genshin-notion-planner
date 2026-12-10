@@ -659,3 +659,93 @@ export interface TickUpdateRequest {
   key: string;
   done: boolean;
 }
+
+// Exploration guides (D1 guide_* tables, written by the Leyline extension)
+
+export type GuideStatus = "done" | "not_done" | "skipped";
+
+export interface GuideChapter {
+  title: string;
+  start_s: number;
+}
+
+export interface GuidePlaylist {
+  playlist_id: string;
+  title: string;
+  region: string | null;
+  version: string | null;
+  tracked: boolean;
+  /** True when the extension saw the whole list, with nothing left to load on scroll. */
+  complete: boolean;
+  video_count: number | null;
+  first_seen: string;
+  last_scanned: string;
+}
+
+export interface GuideVideo {
+  video_id: string;
+  playlist_id: string;
+  position: number;
+  title: string;
+  duration_s: number | null;
+  description: string | null;
+  chapters: GuideChapter[];
+  last_seen: string;
+}
+
+export interface GuideWatch {
+  video_id: string;
+  watched_pct: number | null;
+  furthest_s: number | null;
+  updated_at: string;
+}
+
+export interface GuideProgress {
+  video_id: string;
+  chapter: number;
+  status: GuideStatus;
+  set_at: string;
+}
+
+export interface GuidesStateResponse {
+  playlists: GuidePlaylist[];
+  videos: GuideVideo[];
+  watch: GuideWatch[];
+  progress: GuideProgress[];
+  read_only: boolean;
+}
+
+/** What the extension sends for a playlist page. */
+export interface GuidePlaylistSync {
+  kind: "playlist";
+  playlist_id: string;
+  title: string;
+  video_count: number | null;
+  complete: boolean;
+  videos: {
+    video_id: string;
+    position: number;
+    title: string;
+    duration_s: number | null;
+    watched_pct: number | null;
+  }[];
+}
+
+/** What the extension sends from a tracked video's watch page. */
+export interface GuideVideoSync {
+  kind: "video";
+  video_id: string;
+  duration_s: number | null;
+  description: string | null;
+  chapters: GuideChapter[];
+  furthest_s: number | null;
+}
+
+export type GuideSyncRequest = GuidePlaylistSync | GuideVideoSync;
+
+export interface GuideSyncResponse {
+  ok: true;
+  kind: GuideSyncRequest["kind"];
+  /** Playlist syncs: videos stored. Video syncs: playlists the video is in. */
+  count: number;
+}
