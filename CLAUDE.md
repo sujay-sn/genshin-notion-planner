@@ -33,8 +33,14 @@ docs/endpoints.md describes the unofficial map endpoints.
 - Web changes get Worker or UI tests in web/test/.
 
 ## Git
-- One feature or fix per branch, named feat/..., fix/..., docs/... or chore/...
-  Small commits with conventional commit messages.
+- Keep branches few. One branch per body of work, not per step: all stages of a
+  milestone, or a group of related features, go on one branch, with the fixes and
+  docs that belong to them. Named feat/..., fix/..., docs/... or chore/...
+  after the area (e.g. feat/exploration), not the step.
+- Start a new branch only for work unrelated to the open one, or for a fix that has
+  to merge before it. Don't stack a new branch on an unmerged one; add to it instead.
+- Inside a branch, keep small commits with conventional commit messages, one per
+  stage or step, so the PR still reads in order.
 - Planning numbers (milestone, stage and open-question numbers) stay out of commit
   messages, PR titles and descriptions, and code comments. DESIGN.md may use them.
 - Run git status and show me the staged files before every commit.
