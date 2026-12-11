@@ -3,7 +3,9 @@ import {
   chapterReached,
   cleanTitle,
   groupBySeries,
+  minutesLeft,
   missingVideos,
+  nextUp,
   ownStatuses,
   playlistViews,
   rangeChapters,
@@ -224,5 +226,90 @@ describe("matches from guides.json", () => {
   it("groups by series in the order each series first appears", () => {
     const [view] = playlistViews(state, ownStatuses(state.progress), matches);
     expect(groupBySeries(view.videos.slice(0, 3)).map((g) => g.series)).toEqual(["Fixture Saga", null]);
+  });
+});
+
+describe("done from the account, and next up", () => {
+  const playlist = (id: string, version: string) => ({
+    playlist_id: id,
+    title: `Genshin Impact - Fixture Land ${version}`,
+    region: "Fixture Land",
+    version,
+    tracked: true,
+    complete: true,
+    video_count: 3,
+    first_seen: "2026-12-01T00:00:00Z",
+    last_scanned: "2026-12-09T00:00:00Z",
+  });
+  const m = (video_id: string, overrides: Partial<GuideMatch> = {}): GuideMatch => ({
+    video_id,
+    kind: "world_quest",
+    series: null,
+    quests: [],
+    achievement_ids: [],
+    sub_areas: [],
+    oculus: null,
+    prereq_video_ids: [],
+    dropped_reason: null,
+    matched_by: "plain",
+    auto_done: null,
+    ...overrides,
+  });
+  const state: GuidesStateResponse = {
+    playlists: [playlist("PLfixture070", "7.0"), playlist("PLfixture072", "7.2")],
+    videos: [
+      video({ video_id: "old00000001", playlist_id: "PLfixture070", position: 0, title: "Old Chests" }),
+      video({ video_id: "old00000002", playlist_id: "PLfixture070", position: 1, title: "Old Quest" }),
+      video({ video_id: "new00000001", playlist_id: "PLfixture072", position: 0, title: "New Chests" }),
+      video({ video_id: "new00000002", playlist_id: "PLfixture072", position: 1, title: "Second Act" }),
+      video({ video_id: "new00000003", playlist_id: "PLfixture072", position: 2, title: "First Act" }),
+    ],
+    watch: [{ video_id: "new00000003", watched_pct: 95, furthest_s: null, updated_at: "2026-12-09T00:00:00Z" }],
+    progress: [],
+    read_only: false,
+  };
+  const matches: GuidesMatchSnapshot = {
+    generated_at: "2026-12-10T05:17:00Z",
+    amber_version: "0123456789ab",
+    videos: [
+      m("old00000001", { kind: "chest_route", auto_done: "Fixture Vale at 100%" }),
+      m("old00000002"),
+      m("new00000001", { kind: "chest_route" }),
+      m("new00000002", { prereq_video_ids: ["new00000003"] }),
+      m("new00000003"),
+    ],
+  };
+
+  it("counts what the account proves done, unless you've said otherwise", () => {
+    expect(videoState(video(), undefined, undefined, "Fixture Vale at 100%")).toBe("auto_done");
+    expect(videoState(video(), "not_done", undefined, "Fixture Vale at 100%")).toBe("todo");
+    const [older] = playlistViews(state, ownStatuses(state.progress), matches);
+    expect(older.videos[0].state).toBe("auto_done");
+    expect([older.done, older.total]).toEqual([1, 2]);
+  });
+
+  it("finishes the oldest version first and never mixes versions", () => {
+    const views = playlistViews(state, ownStatuses(state.progress), matches);
+    // 7.0's chest route is already proven done, so only its quest is left.
+    expect(nextUp(views).map((u) => u.item.video.video_id)).toEqual(["old00000002"]);
+
+    // With 7.0 finished, 7.2 comes up: prerequisites first, chest routes last.
+    const finished = new Map([["old00000002#0", "done" as const]]);
+    const up = nextUp(playlistViews(state, finished, matches));
+    expect(up.map((u) => u.item.video.video_id)).toEqual(["new00000003", "new00000001"]);
+    expect(up.every((u) => u.playlist.version === "7.2")).toBe(true);
+    expect(up[0].reason).toBe("Needed for Second Act");
+    expect(up[0].item.state).toBe("watched");
+    expect(up[1].reason).toBe("Sweeps up after the quests");
+
+    // Once the first act is done, the second one is free.
+    const more = new Map([...finished, ["new00000003#0", "done" as const]]);
+    const after = nextUp(playlistViews(state, more, matches), 2);
+    expect(after.map((u) => u.item.video.video_id)).toEqual(["new00000002", "new00000001"]);
+  });
+
+  it("says how long is left to watch", () => {
+    const [view] = playlistViews(state, new Map(), matches);
+    expect(minutesLeft(view.videos[0])).toBe(10);
   });
 });

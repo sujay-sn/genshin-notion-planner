@@ -133,7 +133,22 @@ Runs by hand, or daily at 05:17 UTC once it's switched on in n8n. Most runs ask 
 4. **Validate.** Every ID must exist in Amber, `kind` must be in the enum, prerequisite IDs must be tracked videos, and Archon quests are marked dropped. A failure becomes `matched_by: "none"` instead of a guess.
 5. **Write** `output/guides.json`. `tests/test_guides_workflow.py` runs each Code node under node against a fixture cut from Amber's lists, checks the output against the schema, and fails if the workflow JSON is out of date with its sources.
 
-## 7. Done, hints and what's next (`planner/exploration.py`, pure)
+## 7. Done, hints and what's next
+
+**As built (10 Dec 2026), the work is split in two.** This first draft had gplanner work out every status and the Next up list at run time. Ticks happen in the app between runs, though, so a list worked out at run time would be wrong the moment you tick something. So:
+
+- **gplanner** (`planner/guide_status.py`, pure) works out only what the account's numbers prove, and why. Those numbers only change when a run happens anyway. They go into the snapshot as `guides.videos[].auto_done` (a reason or `null`), with `guides.oculi` (collected against what the routes track), `guides.playlist_areas` and `guides.unmatched_areas`.
+- **The app** (`web/src/lib/guides.ts`) puts that together with your live ticks and watch positions, so the status and Next up change the moment you tick. gplanner doesn't need to read guide progress from the Worker at all.
+
+Changes to the rules below, made while building:
+
+- A chest route is done when the sub-areas it names are all at 100%. The Pre-Requirements condition is gone: once an area is at 100%, what the route is for is done, whatever order you got there in.
+- "Every sub-area of a playlist's region" became the areas the playlist covers. A playlist covers the areas its chest routes name, and the region's areas no playlist names go to its oldest playlist, since each new version adds map areas that its own chest routes name. On the live account that gives 7.2 Novokitezhgrad and Wingspan Peak, and 7.0 the other five.
+- Achievements and local legends are left out of the whole-playlist rule. They don't move the percentage, so 100% doesn't prove them.
+- Unticking a video the account proves done saves `not_done`, so your call sticks.
+- Next up never mixes versions and starts with the oldest: it lists videos from the oldest playlist that still has something ready, and moves to the next version only once that one is through. (The first draft put the newest playlist first.)
+
+The first draft, for reference:
 
 Each video's status is worked out every run, in this order:
 
@@ -167,6 +182,8 @@ Each video's status is worked out every run, in this order:
 **Status, 10 Dec 2026:** stages 1 to 3 are done and checked live. Stage 1 runs against the real account. In a signed-in Chrome, both Snezhnaya playlists synced in full (45 and 29 videos), YouTube's watched bar came through for 24 of the 7.0 videos, and watch pages saved descriptions, lengths and a furthest point that kept moving while a video played. Oculus chapters were checked by running the same reader and the Worker's validator on the live 7.0 Cryoculus page: all seven chapters pass, and they reach D1 the first time that video is opened. `GET /api/guides/videos?since=` waits for stage 4, which is the only thing that needs it.
 
 **Status, 10 Dec 2026 (stage 4):** built on `feat/exploration-matching` (stages 1 to 3 merged earlier) and run live in n8n against the real playlists and Amber's live lists. 73 of 74 videos match plainly; the LLM placed the last one, "Edge of Survival", as the "Ace of Survival" achievement, the only candidate it was offered. Nothing ended up `none`, every ID checks out against Amber, the seven quest series group as expected, and none of the 74 is an Archon quest. No prerequisites yet: only two videos have descriptions in D1 so far, and neither has a Pre-Requirements block. They fill in as watch pages are opened. Getting the workflow to reach the local Worker took two dev-server settings: Vite now binds to `127.0.0.1` (Docker Desktop can't reach `::1`) and allows the `host.docker.internal` host name.
+
+**Status, 10 Dec 2026 (stage 5):** built on `feat/exploration-progress`. On the live account the playlists split their areas as expected (7.2: Novokitezhgrad and Wingspan Peak; 7.0: the other five), Cryoculi show 28 of 230, every area name in a title matches HoYoLAB, and nothing is marked done automatically, which is right: no Snezhnaya area is at 100% yet (Volkodlak Tundra is highest at 64.1%). The automatic marking itself is checked by tests on the fixture until an area gets there. Next up and the Today line work from your ticks and watch positions, live in the app. Next up finishes 7.0 before it shows anything from 7.2.
 
 All five stages go on one branch, `feat/exploration`, with a commit or two per stage. If it's worth merging part of it early, stage 1 can be raised as its own PR from that branch, and the rest continue on it.
 

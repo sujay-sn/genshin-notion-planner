@@ -91,14 +91,27 @@ export function isWatched(video: GuideVideo, watch: GuideWatch | undefined): boo
   return Boolean(video.duration_s && watch.furthest_s !== null && watch.furthest_s >= video.duration_s * 0.9);
 }
 
-/** Your setting wins; a watched video is only a hint; everything else is still to do. */
-export type VideoState = "done" | "skipped" | "watched" | "todo";
+/**
+ * Your setting wins. Then what the account's numbers prove (`auto_done`, worked out by
+ * gplanner). A watched video is only a hint; everything else is still to do.
+ */
+export type VideoState = "done" | "auto_done" | "skipped" | "watched" | "todo";
 
-export function videoState(video: GuideVideo, own: GuideStatus | undefined, watch: GuideWatch | undefined): VideoState {
+export function videoState(
+  video: GuideVideo,
+  own: GuideStatus | undefined,
+  watch: GuideWatch | undefined,
+  autoDone: string | null = null,
+): VideoState {
   if (own === "done") return "done";
   if (own === "skipped") return "skipped";
   if (own === "not_done") return "todo";
+  if (autoDone) return "auto_done";
   return isWatched(video, watch) ? "watched" : "todo";
+}
+
+export function isDone(state: VideoState): boolean {
+  return state === "done" || state === "auto_done";
 }
 
 export function chapterReached(end_s: number | null, start_s: number, watch: GuideWatch | undefined): boolean {
@@ -202,7 +215,7 @@ export function playlistViews(
           watch: w,
           match,
           kind: match ? match.kind : videoKind(video.title),
-          state: videoState(video, own.get(progressKey(video.video_id, 0)), w),
+          state: videoState(video, own.get(progressKey(video.video_id, 0)), w, found?.auto_done ?? null),
         };
         videos.push(view);
         if (matches && !match) unsorted.push(view);
@@ -215,7 +228,7 @@ export function playlistViews(
         groups: groupBySeries(sorted),
         unsorted,
         dropped,
-        done: counted.filter((v) => v.state === "done").length,
+        done: counted.filter((v) => isDone(v.state)).length,
         total: counted.length,
       };
     });
@@ -225,4 +238,76 @@ export function playlistViews(
 export function missingVideos(view: PlaylistView): boolean {
   const count = view.playlist.video_count;
   return !view.playlist.complete || (count !== null && count > view.videos.length + view.dropped);
+}
+
+export interface NextUpItem {
+  item: VideoView;
+  playlist: GuidePlaylist;
+  /** Why it's here, when there's more to say than its place in the playlist. */
+  reason: string | null;
+}
+
+/**
+ * Up to `limit` videos to do next: still to do or only watched, with every
+ * prerequisite done. They all come from one playlist, the oldest version with
+ * something ready, so an older version is finished before a newer one starts.
+ * Within it: quests and puzzles in playlist order, then chest routes, which
+ * sweep up after them.
+ */
+export function nextUp(views: readonly PlaylistView[], limit = 5): NextUpItem[] {
+  const stateById = new Map<string, VideoState>();
+  const titleById = new Map<string, string>();
+  for (const view of views) {
+    for (const v of view.videos) {
+      stateById.set(v.video.video_id, v.state);
+      titleById.set(v.video.video_id, cleanTitle(v.video.title));
+    }
+  }
+  const open = (s: VideoState | undefined) => s === "todo" || s === "watched";
+  // Who's waiting on whom, among videos still open.
+  const neededFor = new Map<string, string>();
+  for (const view of views) {
+    for (const v of view.videos) {
+      if (!open(v.state)) continue;
+      for (const pre of v.match?.prereq_video_ids ?? []) {
+        if (!neededFor.has(pre)) neededFor.set(pre, cleanTitle(v.video.title));
+      }
+    }
+  }
+  const ready = (v: VideoView) =>
+    (v.match?.prereq_video_ids ?? []).every((id) => {
+      const s = stateById.get(id);
+      // A prerequisite outside the tracked playlists can't be checked, so it doesn't block.
+      return s === undefined || isDone(s) || s === "skipped";
+    });
+
+  const ordered = [...views].sort((a, b) => versionKey(a.playlist.version) - versionKey(b.playlist.version));
+  for (const view of ordered) {
+    const candidates = view.videos.filter((v) => open(v.state) && ready(v));
+    if (candidates.length === 0) continue;
+    const chests = candidates.filter((v) => v.kind === "chest_route");
+    return [...candidates.filter((c) => c.kind !== "chest_route"), ...chests].slice(0, limit).map((v) => {
+      const waiting = neededFor.get(v.video.video_id);
+      return {
+        item: v,
+        playlist: view.playlist,
+        reason: waiting ? `Needed for ${waiting}` : v.kind === "chest_route" ? "Sweeps up after the quests" : null,
+      };
+    });
+  }
+  return [];
+}
+
+function versionKey(version: string | null): number {
+  if (!version) return 0;
+  const [major, minor] = version.split(".").map((n) => Number.parseInt(n, 10) || 0);
+  return major * 1000 + (minor ?? 0);
+}
+
+/** Minutes left to watch, for "4 min" on the Today line. */
+export function minutesLeft(item: VideoView): number | null {
+  const duration = item.video.duration_s;
+  if (!duration) return null;
+  const from = resumeAt(item.video, item.watch) ?? 0;
+  return Math.max(1, Math.round((duration - from) / 60));
 }

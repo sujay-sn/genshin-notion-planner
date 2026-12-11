@@ -814,6 +814,66 @@ describe("Explore", () => {
     expect(screen.queryByText(/videos are in so far/)).not.toBeInTheDocument();
   });
 
+  it("shows what the account proves done, offers Done? for watched videos, and lists what's next", async () => {
+    const base = {
+      kind: "world_quest" as const,
+      series: null,
+      quests: [],
+      achievement_ids: [],
+      sub_areas: [],
+      prereq_video_ids: [],
+      dropped_reason: null,
+      matched_by: "plain" as const,
+    };
+    const guides = {
+      generated_at: "2026-12-10T05:17:00Z",
+      amber_version: "0123456789ab",
+      videos: [
+        {
+          ...base,
+          video_id: "aaaaaaaaaa1",
+          kind: "oculus_route" as const,
+          oculus: { element: "cryoculus" as const, count: 90 },
+          auto_done: "90 of 90 Cryoculi collected",
+        },
+        { ...base, video_id: "aaaaaaaaaa2", oculus: null, auto_done: null },
+      ],
+      oculi: [{ element: "cryoculus" as const, collected: 90, tracked_total: 90, routes: 1 }],
+      playlist_areas: {},
+      unmatched_areas: [],
+    };
+    const { calls } = installApi({ guides: GUIDES, dashboard: dashboard({ snapshot: { ...DEMO, guides } }) });
+    renderAt("/explore");
+    expect(await screen.findByText("Done: 90 of 90 Cryoculi collected")).toBeInTheDocument();
+    expect(screen.getByText(/Cryoculi: 90 of 90 from the tracked route, all collected/)).toBeInTheDocument();
+    expect(screen.getByText("1 of 2 done")).toBeInTheDocument();
+
+    const next = screen.getByRole("region", { name: "Next up" });
+    expect(within(next).getByText(/Curious Fixtures/)).toBeInTheDocument();
+    expect(within(next).queryByText(/Fixtureculus/)).not.toBeInTheDocument();
+
+    // The quest was watched on YouTube: one tap confirms it.
+    const [confirm] = screen.getAllByRole("button", { name: "Mark Curious Fixtures done" });
+    fireEvent.click(confirm);
+    await waitFor(() => expect(screen.getByText("2 of 2 done")).toBeInTheDocument());
+    // Unticking the route the account proves done records "not done".
+    fireEvent.click(screen.getByRole("checkbox", { name: /^Done: All 90 Fixtureculus/ }));
+    await waitFor(() => expect(screen.getByText("1 of 2 done")).toBeInTheDocument());
+    const puts = calls.filter((c) => c.method === "PUT" && c.url.startsWith("/api/guides/progress/"));
+    expect(puts.map((c) => [c.url, c.body])).toEqual([
+      ["/api/guides/progress/aaaaaaaaaa2", { status: "done", chapter: 0 }],
+      ["/api/guides/progress/aaaaaaaaaa1", { status: "not_done", chapter: 0 }],
+    ]);
+  });
+
+  it("puts the next guide on Today", async () => {
+    installApi({ guides: GUIDES });
+    renderAt("/");
+    const link = await screen.findByRole("link", { name: /^All 90 Fixtureculus/ });
+    expect(link).toHaveAttribute("href", "/explore");
+    expect(link.closest("p")).toHaveTextContent(/^Next exploration: All 90 Fixtureculus .*, 25 min$/);
+  });
+
   it("says how to bring playlists in when there are none", async () => {
     installApi();
     renderAt("/explore");

@@ -662,7 +662,25 @@ describe("Worker API, D1 & R2 integration", () => {
     it("keeps the block through ingest and reads older snapshots as null", async () => {
       expect((await ingest(guides)).status).toBe(201);
       const { snapshot } = (await (await SELF.fetch("http://localhost/api/dashboard")).json()) as DashboardResponse;
-      expect(snapshot.guides).toEqual(guides);
+      // Snapshots from before automatic done-marking read with empty extras.
+      expect(snapshot.guides).toEqual({
+        ...guides,
+        videos: [{ ...match, auto_done: null }],
+        oculi: [],
+        playlist_areas: {},
+        unmatched_areas: [],
+      });
+
+      const full = {
+        ...guides,
+        videos: [{ ...match, auto_done: "Volkodlak Tundra at 100%" }],
+        oculi: [{ element: "cryoculus", collected: 28, tracked_total: 230, routes: 2 }],
+        playlist_areas: { PLfixtureGuides01: ["Volkodlak Tundra"] },
+        unmatched_areas: ["Snezhnaya: Nowhere Vale"],
+      };
+      expect((await ingest(full)).status).toBe(201);
+      const after = (await (await SELF.fetch("http://localhost/api/dashboard")).json()) as DashboardResponse;
+      expect(after.snapshot.guides).toEqual(full);
       expect(validateSnapshotV1({ ...makeSnapshot(), guides: undefined }).guides).toBeNull();
     });
 
@@ -677,6 +695,10 @@ describe("Worker API, D1 & R2 integration", () => {
         { ...guides, videos: [{ ...match, quests: [{ chapter_id: 0, story_id: null }] }] },
         { ...guides, videos: [{ ...match, prereq_video_ids: ["nope"] }] },
         { ...guides, videos: [match, match] },
+        { ...guides, videos: [{ ...match, auto_done: "" }] },
+        { ...guides, oculi: [{ element: "cryoculus", collected: -1, tracked_total: 230, routes: 2 }] },
+        { ...guides, playlist_areas: { short: ["Volkodlak Tundra"] } },
+        { ...guides, unmatched_areas: [42] },
       ];
       for (const block of bad) {
         expect((await ingest(block)).status).toBe(400);

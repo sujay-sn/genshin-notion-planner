@@ -287,6 +287,17 @@
   text-shadow: var(--text-halo);
 }
 
+.next-exploration {
+  margin: var(--s-3) 0 0;
+  color: var(--text-2);
+  text-shadow: var(--text-halo);
+}
+
+.next-exploration a {
+  color: var(--text-1);
+  font-weight: 650;
+}
+
 /* ---------- stale plan banner ---------- */
 
 .banner-stale {

@@ -351,6 +351,46 @@
   text-decoration-color: rgb(214 222 255 / 0.25);
 }
 
+/* Done because the account's numbers say so, not a tick. */
+.guide-auto {
+  flex: none;
+  padding: 0.1rem 0.55rem;
+  border-radius: var(--r-chip);
+  border: 1px solid color-mix(in oklab, var(--ok) 45%, transparent);
+  color: var(--ok);
+  font-size: var(--step--1);
+  font-weight: 650;
+}
+
+.guide-item.is-auto_done .guide-title {
+  color: var(--text-3);
+}
+
+.guide-confirm {
+  flex: none;
+}
+
+.guide-why {
+  flex-basis: 100%;
+  color: var(--text-2);
+  font-size: var(--step--1);
+}
+
+.guide-next {
+  display: grid;
+  gap: var(--s-2);
+  margin-block-end: var(--s-4);
+}
+
+.guide-next h3 {
+  margin: 0;
+}
+
+.guide-oculi {
+  margin: 0 0 var(--s-2);
+  font-size: var(--step--1);
+}
+
 .guide-hint {
   flex: none;
   padding: 0.1rem 0.55rem;
