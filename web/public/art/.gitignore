@@ -1,0 +1,3 @@
+# Region art is HoYoverse game art fetched by scripts/region-art.mjs; it stays out of the public repo.
+*
+!.gitignore

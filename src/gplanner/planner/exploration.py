@@ -66,6 +66,7 @@ def exploration_to_dict(stats: ExplorationStats) -> dict[str, Any]:
                 "name": r.name,
                 "explored": r.explored,
                 "icon": r.icon,
+                "background": r.background,
                 "offerings": [{"name": o.name, "level": o.level} for o in r.offerings],
                 "areas": [{"name": a.name, "explored": a.explored} for a in r.areas],
             }
@@ -88,6 +89,7 @@ def exploration_from_dict(raw: Mapping[str, Any]) -> ExplorationStats | None:
                 offerings=tuple(Offering(str(o["name"]), int(o["level"])) for o in r["offerings"]),
                 areas=tuple(AreaProgress(str(a["name"]), float(a["explored"])) for a in r["areas"]),
                 icon=str(r.get("icon", "")),
+                background=str(r.get("background", "")),
             )
             for r in raw["regions"]
         )

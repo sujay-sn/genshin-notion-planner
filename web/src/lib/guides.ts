@@ -53,6 +53,39 @@ export function cleanTitle(title: string): string {
     .trim();
 }
 
+/**
+ * The title as the guide list shows it, under its playlist and kind headings: without
+ * the "In Depth Follow Along" tail, without the region and version the playlist heading
+ * already gives ("in Snezhnaya 7.2", "- Snezhnaya 7.0", a leading "7.2"), without the
+ * series name its series heading gives (keeping "Act 1"), and with "ALL" in normal case.
+ * Leave the playlist out to keep the region (Today's line).
+ */
+export function shortTitle(
+  title: string,
+  playlist: Pick<GuidePlaylist, "region" | "version"> | null = null,
+  series: string | null = null,
+): string {
+  let t = cleanTitle(title).replace(/\s*\|\s*In Depth Follow Along(\s+(Guide|Routes?))?\s*$/i, "");
+  if (series) {
+    const name = escapeRegExp(series);
+    t = t.replace(new RegExp(`\\s+[-–]\\s+(?:(Act\\s+\\w+)\\s*:\\s*)?${name}\\s*$`, "i"), (_m, act?: string) =>
+      act ? ` · ${act}` : "",
+    );
+  }
+  if (playlist?.region && playlist.version) {
+    const region = escapeRegExp(playlist.region);
+    const version = escapeRegExp(playlist.version);
+    t = t
+      .replace(new RegExp(`\\s+(in|-)\\s+${region}\\s+${version}\\s*$`, "i"), "")
+      .replace(new RegExp(`^${version}\\s+`), "");
+  }
+  return t.replace(/^ALL\b/, "All").trim();
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 /** Chapters that are oculus ranges ("1 to 35", "21 tp 42"), not the preview or prerequisites. */
 export function rangeChapters(chapters: readonly GuideChapter[]): { chapter: GuideChapter; index: number; end_s: number | null }[] {
   const out: { chapter: GuideChapter; index: number; end_s: number | null }[] = [];
@@ -171,6 +204,63 @@ export function groupBySeries(items: readonly VideoView[]): VideoGroup[] {
     }
   }
   return groups;
+}
+
+/** How the guide list orders its kind groups, and what it calls them. */
+export const KIND_ORDER: readonly GuideKind[] = [
+  "world_quest",
+  "unlock",
+  "local_legend",
+  "achievement",
+  "puzzle",
+  "oculus_route",
+  "chest_route",
+  "shrine",
+  "collectible",
+  "other",
+];
+
+export const KIND_HEADINGS: Record<GuideKind, string> = {
+  world_quest: "Quests",
+  unlock: "Unlocks",
+  local_legend: "Local legends",
+  achievement: "Achievements",
+  puzzle: "Puzzles",
+  oculus_route: "Oculus routes",
+  chest_route: "Chest routes",
+  shrine: "Shrines",
+  collectible: "Collectibles",
+  other: "Other guides",
+};
+
+export interface KindGroup {
+  kind: GuideKind;
+  /** The kind's videos in playlist order, with quest series gathered as before. */
+  groups: VideoGroup[];
+  done: number;
+  /** Skipped videos don't count toward the total. */
+  total: number;
+}
+
+/**
+ * A playlist's placed videos (not the unsorted ones) under one heading per kind,
+ * so the list needs no kind badge on every row. Empty kinds are left out.
+ */
+export function groupByKind(view: PlaylistView): KindGroup[] {
+  const placed = view.videos.filter((v) => !view.unsorted.includes(v));
+  return KIND_ORDER.flatMap((kind) => {
+    const items = placed.filter((v) => v.kind === kind);
+    if (items.length === 0) return [];
+    const counted = items.filter((v) => v.state !== "skipped");
+    return [
+      {
+        kind,
+        groups: groupBySeries(items),
+        done: counted.filter((v) => isDone(v.state)).length,
+        total: counted.length,
+      },
+    ];
+  });
 }
 
 export function progressKey(videoId: string, chapter: number): string {

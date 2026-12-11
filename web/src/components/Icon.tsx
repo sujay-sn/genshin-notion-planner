@@ -11,7 +11,9 @@ type IconName =
   | "refresh"
   | "back"
   | "clock"
-  | "spark";
+  | "spark"
+  | "chevron"
+  | "external";
 
 const PATHS: Record<IconName, string> = {
   // A low sun over the horizon.
@@ -30,6 +32,10 @@ const PATHS: Record<IconName, string> = {
   back: "M14.5 6 8.5 12l6 6",
   clock: "M12 20a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM12 8v4.5l3 1.8",
   spark: "M12 4v4M12 16v4M4 12h4M16 12h4",
+  // Points down; turned with CSS when a disclosure opens.
+  chevron: "M7 10l5 5 5-5",
+  // Leaves the app (a YouTube link).
+  external: "M14 5h5v5M19 5l-8 8M17 13.5v5A1.5 1.5 0 0 1 15.5 20h-10A1.5 1.5 0 0 1 4 18.5v-10A1.5 1.5 0 0 1 5.5 7h5",
 };
 
 export function Icon({ name, ...props }: { name: IconName } & SVGProps<SVGSVGElement>) {

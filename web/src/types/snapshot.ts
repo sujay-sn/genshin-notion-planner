@@ -320,6 +320,8 @@ export interface RegionExplorationSnapshot {
   name: string;
   explored: number;
   icon: string;
+  /** HoYoLAB's painting of the region. Missing from snapshots made before it was kept. */
+  background?: string;
   offerings: { name: string; level: number }[];
   areas: AreaProgressSnapshot[];
 }

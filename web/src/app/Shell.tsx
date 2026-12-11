@@ -20,6 +20,8 @@ import { usePlanner, useNow } from "./PlannerData.tsx";
 
 const SceneContext = createContext<(char: CharacterEntrySnapshot | null) => void>(() => {});
 
+const SceneArtContext = createContext<(src: string | null) => void>(() => {});
+
 /** Pages call this to choose the character whose namecard fills the backdrop. */
 export function useScene(char: CharacterEntrySnapshot | null) {
   const setScene = useContext(SceneContext);
@@ -28,13 +30,27 @@ export function useScene(char: CharacterEntrySnapshot | null) {
   }, [char, setScene]);
 }
 
-function Backdrop({ char }: { char: CharacterEntrySnapshot | null }) {
-  const art = characterArt(char);
+/**
+ * A page that has its own picture for the backdrop (Explore's region painting) puts it
+ * in place of the namecard while it's open.
+ */
+export function useSceneArt(src: string | null) {
+  const setArt = useContext(SceneArtContext);
+  useEffect(() => {
+    setArt(src);
+    return () => setArt(null);
+  }, [src, setArt]);
+}
+
+function Backdrop({ char, art: override }: { char: CharacterEntrySnapshot | null; art: string | null }) {
+  const src = override ?? characterArt(char).backdrop;
   return (
-    <div className="backdrop" aria-hidden="true" style={char ? elementVar(char.roster?.element) : undefined}>
-      {art.backdrop ? (
-        <Img key={art.backdrop} src={art.backdrop} alt="" className="backdrop-img" eager />
-      ) : null}
+    <div
+      className="backdrop"
+      aria-hidden="true"
+      style={char && !override ? elementVar(char.roster?.element) : undefined}
+    >
+      {src ? <Img key={src} src={src} alt="" className="backdrop-img" eager /> : null}
       <div className="backdrop-veil" />
     </div>
   );
@@ -144,11 +160,13 @@ function RouteFocus() {
 export function Shell({ children }: { children?: ReactNode }) {
   const { characters, isDemo } = usePlanner();
   const [scene, setScene] = useState<CharacterEntrySnapshot | null>(null);
+  const [sceneArt, setSceneArt] = useState<string | null>(null);
   const backdropChar = scene ?? focusCharacter(characters);
 
   return (
     <SceneContext.Provider value={setScene}>
-      <Backdrop char={backdropChar} />
+      <SceneArtContext.Provider value={setSceneArt}>
+      <Backdrop char={backdropChar} art={sceneArt} />
       <a href="#page-title" className="skip-link">
         Skip to content
       </a>
@@ -162,6 +180,7 @@ export function Shell({ children }: { children?: ReactNode }) {
       <TabBar />
       <RouteFocus />
       <ScrollRestoration />
+      </SceneArtContext.Provider>
     </SceneContext.Provider>
   );
 }

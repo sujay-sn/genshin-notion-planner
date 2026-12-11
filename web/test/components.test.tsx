@@ -617,24 +617,35 @@ describe("Explore", () => {
     },
   };
 
-  it("shows unfinished regions with their areas and what changed", async () => {
+  it("shows one region at a time with its areas, the rest in the rail, and what changed", async () => {
     installApi({ dashboard: dashboard({ snapshot: { ...DEMO, exploration: EXPLORATION } }) });
     renderAt("/explore");
-    expect(await screen.findByRole("heading", { level: 1, name: "Explore" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { level: 3, name: "Fixture Northland" })).toBeInTheDocument();
-    // A region at 100% stays out of the way until asked for.
-    expect(screen.queryByRole("heading", { level: 3, name: "Fixture Old Coast" })).not.toBeInTheDocument();
-    expect(screen.getByText("1 of 2 areas left")).toBeInTheDocument();
+    // With no guides, the stage opens on the first region with something left.
+    expect(await screen.findByRole("heading", { level: 1, name: "Fixture Northland" })).toBeInTheDocument();
+    expect(
+      screen.getByText("87.2% explored. Fixture Valley needs the most, at 74.5%."),
+    ).toBeInTheDocument();
     expect(screen.getByRole("meter", { name: "Fixture Valley explored" })).toHaveAttribute("aria-valuenow", "74.5");
+    expect(screen.getByText("Fixture Tree")).toBeInTheDocument();
+    const rail = screen.getByRole("navigation", { name: "Regions" });
+    expect(within(rail).getByRole("button", { name: /Fixture Northland/ })).toHaveAttribute("aria-pressed", "true");
+    // A region at 100% stays out of the rail until asked for.
+    expect(within(rail).queryByRole("button", { name: /Fixture Old Coast/ })).not.toBeInTheDocument();
+    expect(screen.getByText(/New since/)).toBeInTheDocument();
     expect(screen.getByText("5 chests opened")).toBeInTheDocument();
     expect(screen.getByText("1 Cryoculus")).toBeInTheDocument();
     expect(screen.getByText("Fixture Valley 70% → 74.5%")).toBeInTheDocument();
 
     fireEvent.click(screen.getByLabelText("Show the 1 at 100%"));
-    expect(screen.getByRole("heading", { level: 3, name: "Fixture Old Coast" })).toBeInTheDocument();
+    fireEvent.click(within(rail).getByRole("button", { name: /Fixture Old Coast/ }));
+    expect(screen.getByRole("heading", { level: 1, name: "Fixture Old Coast" })).toBeInTheDocument();
+    expect(screen.getByText("Fully explored. Every area is at 100%.")).toBeInTheDocument();
+    // The arrows step through the rail.
+    fireEvent.click(screen.getByRole("button", { name: "Previous region" }));
+    expect(screen.getByRole("heading", { level: 1, name: "Fixture Northland" })).toBeInTheDocument();
   });
 
-  it("puts child regions inside their parent's card", async () => {
+  it("lists a parent's parts as its areas", async () => {
     const vale = { id: 10, parent_id: 0, name: "Fixture Vale", explored: 0, icon: "", offerings: [], areas: [] };
     const upper = { ...vale, id: 13, parent_id: 10, name: "Fixture Vale: Upper", explored: 19.6 };
     const south = { ...vale, id: 12, parent_id: 10, name: "Fixture Vale: South", explored: 100 };
@@ -644,11 +655,12 @@ describe("Explore", () => {
       }),
     });
     renderAt("/explore");
-    expect(await screen.findByRole("heading", { level: 3, name: "Fixture Vale" })).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { level: 3, name: "Fixture Vale: Upper" })).not.toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Fixture Vale" })).toBeInTheDocument();
+    const rail = screen.getByRole("navigation", { name: "Regions" });
+    expect(within(rail).queryByRole("button", { name: /Fixture Vale: Upper/ })).not.toBeInTheDocument();
     expect(screen.getByRole("meter", { name: "Fixture Vale: Upper explored" })).toHaveAttribute("aria-valuenow", "19.6");
     expect(screen.queryByRole("meter", { name: "Fixture Vale explored" })).not.toBeInTheDocument();
-    expect(screen.getByText("1 of 2 areas left")).toBeInTheDocument();
+    expect(screen.getByText("1 of 2")).toBeInTheDocument();
   });
 
   it("lists collected oculi and chests, leaving out kinds at zero", async () => {
@@ -657,7 +669,33 @@ describe("Explore", () => {
     const collected = await screen.findByRole("region", { name: "Collected" });
     expect(within(collected).getByText("Cryoculi")).toBeInTheDocument();
     expect(within(collected).queryByText("Lunoculi")).not.toBeInTheDocument();
-    expect(within(collected).getByText("4270")).toBeInTheDocument();
+    expect(within(collected).getByText("4,270")).toBeInTheDocument();
+  });
+
+  it("puts regions nobody has started after the rest and hides offerings at level 0", async () => {
+    const untouched = { id: 903, parent_id: 0, name: "Fixture Hollow", explored: 0, icon: "", areas: [] };
+    installApi({
+      dashboard: dashboard({
+        snapshot: {
+          ...DEMO,
+          exploration: {
+            ...EXPLORATION,
+            regions: [
+              ...EXPLORATION.regions,
+              { ...untouched, offerings: [{ name: "Fixture Shrine", level: 0 }] },
+              { ...untouched, id: 904, name: "Fixture Sea", offerings: [] },
+            ],
+          },
+        },
+      }),
+    });
+    renderAt("/explore");
+    const rail = await screen.findByRole("navigation", { name: "Regions" });
+    const order = Array.from(rail.querySelectorAll("li")).map((li) => li.getAttribute("data-region"));
+    expect(order).toEqual(["901", "903", "904"]);
+    fireEvent.click(within(rail).getByRole("button", { name: /Fixture Hollow/ }));
+    expect(screen.getByText("Not started yet. Nothing here is explored.")).toBeInTheDocument();
+    expect(screen.queryByText(/Fixture Shrine/)).not.toBeInTheDocument();
   });
 
   it("says the first run has nothing to compare against", async () => {
@@ -802,8 +840,11 @@ describe("Explore", () => {
     };
     installApi({ guides: state, dashboard: dashboard({ snapshot: { ...DEMO, guides } }) });
     renderAt("/explore");
-    expect(await screen.findByRole("heading", { level: 4, name: "Fixture Saga" })).toBeInTheDocument();
-    const series = screen.getByRole("heading", { level: 4, name: "Fixture Saga" }).closest("li");
+    expect(await screen.findByRole("heading", { level: 5, name: "Fixture Saga" })).toBeInTheDocument();
+    // Kinds head their own groups instead of a badge on every row.
+    expect(screen.getByRole("heading", { level: 4, name: "Quests" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 4, name: "Oculus routes" })).toBeInTheDocument();
+    const series = screen.getByRole("heading", { level: 5, name: "Fixture Saga" }).closest("li");
     expect(series).not.toBeNull();
     expect(within(series as HTMLElement).getAllByRole("checkbox", { name: /^Done: Act/ })).toHaveLength(2);
 
@@ -844,8 +885,11 @@ describe("Explore", () => {
     };
     const { calls } = installApi({ guides: GUIDES, dashboard: dashboard({ snapshot: { ...DEMO, guides } }) });
     renderAt("/explore");
+    // What's already done is tucked away until asked for.
+    fireEvent.click(await screen.findByLabelText("Show the 1 done"));
     expect(await screen.findByText("Done: 90 of 90 Cryoculi collected")).toBeInTheDocument();
-    expect(screen.getByText(/Cryoculi: 90 of 90 from the tracked route, all collected/)).toBeInTheDocument();
+    expect(screen.getByRole("meter", { name: "Cryoculi from tracked routes" })).toHaveAttribute("aria-valuenow", "100");
+    expect(screen.getByText("90 of 90")).toBeInTheDocument();
     expect(screen.getByText("1 of 2 done")).toBeInTheDocument();
 
     const next = screen.getByRole("region", { name: "Next up" });
@@ -864,6 +908,49 @@ describe("Explore", () => {
       ["/api/guides/progress/aaaaaaaaaa2", { status: "done", chapter: 0 }],
       ["/api/guides/progress/aaaaaaaaaa1", { status: "not_done", chapter: 0 }],
     ]);
+  });
+
+  it("leads with Next up and the region it covers, and folds away playlists that aren't next", async () => {
+    const older: GuidesStateResponse = {
+      ...GUIDES,
+      playlists: [
+        { ...GUIDES.playlists[0], region: "Fixture Northland", complete: true, video_count: 2 },
+        {
+          ...GUIDES.playlists[0],
+          playlist_id: "PLfixture002",
+          title: "Genshin Impact - Fixture Northland 7.3",
+          region: "Fixture Northland",
+          version: "7.3",
+          complete: true,
+          video_count: 1,
+        },
+      ],
+      videos: [
+        { ...GUIDES.videos[0], title: "All 90 Fixtureculus Locations in Fixture Northland 7.2 | In Depth Follow Along Guide" },
+        GUIDES.videos[1],
+        { ...GUIDES.videos[1], video_id: "bbbbbbbbbb1", playlist_id: "PLfixture002", position: 0, title: "Later Fixtures | World Quests & Puzzles" },
+      ],
+    };
+    installApi({ guides: older, dashboard: dashboard({ snapshot: { ...DEMO, exploration: EXPLORATION } }) });
+    renderAt("/explore");
+    const next = await screen.findByRole("region", { name: "Next up" });
+    expect(screen.getByText("0 of 3")).toBeInTheDocument();
+    // The region and version are already on screen, so the title drops them.
+    expect(within(next).getByText("All 90 Fixtureculus Locations")).toBeInTheDocument();
+    expect(within(next).getByRole("link", { name: /^Next up: All 90 Fixtureculus.*, open at 20:00$/ })).toHaveAttribute(
+      "href",
+      "https://www.youtube.com/watch?v=aaaaaaaaaa1&list=PLfixture001&t=1200s",
+    );
+    // The stage is the region Next up is in, and its guides list under it by version.
+    expect(screen.getByRole("heading", { level: 1, name: "Fixture Northland" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2, name: "Fixture Northland guides" })).toBeInTheDocument();
+
+    // The newer version waits, folded, until the older one is done.
+    const later = screen.getByRole("heading", { level: 3, name: "Version 7.3" }).closest("article");
+    expect(later).not.toBeNull();
+    expect(within(later as HTMLElement).queryByText("Later Fixtures")).not.toBeInTheDocument();
+    fireEvent.click(within(later as HTMLElement).getByRole("button", { name: "Show list" }));
+    expect(within(later as HTMLElement).getByText("Later Fixtures")).toBeInTheDocument();
   });
 
   it("puts the next guide on Today", async () => {

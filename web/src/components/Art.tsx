@@ -1,6 +1,6 @@
 import { useState, type CSSProperties, type ReactNode } from "react";
 import type { CharacterEntrySnapshot } from "../types/snapshot.ts";
-import { getCharacterInitials, getElementStyle, sanitizeHttpUrl } from "../lib/elements.ts";
+import { getCharacterInitials, getElementStyle, sanitizeImageSrc } from "../lib/elements.ts";
 import { characterArt } from "../lib/derive.ts";
 
 /** An external image that fades in when loaded and disappears cleanly if it fails. */
@@ -11,6 +11,8 @@ export function Img({
   style,
   fallback = null,
   eager = false,
+  srcSet,
+  sizes,
 }: {
   src: string | null | undefined;
   alt: string;
@@ -18,8 +20,11 @@ export function Img({
   style?: CSSProperties;
   fallback?: ReactNode;
   eager?: boolean;
+  /** Only paths on this site; anything else is dropped. */
+  srcSet?: string;
+  sizes?: string;
 }) {
-  const safe = sanitizeHttpUrl(src ?? null);
+  const safe = sanitizeImageSrc(src ?? null);
   const [state, setState] = useState<"loading" | "ok" | "broken">("loading");
   const [lastSrc, setLastSrc] = useState(safe);
   if (safe !== lastSrc) {
@@ -30,6 +35,8 @@ export function Img({
   return (
     <img
       src={safe}
+      srcSet={srcSet && /^[\w\-./ ,]+$/.test(srcSet) && srcSet.startsWith("/") ? srcSet : undefined}
+      sizes={srcSet ? sizes : undefined}
       alt={alt}
       className={className}
       style={style}
