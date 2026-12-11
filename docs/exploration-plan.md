@@ -146,6 +146,7 @@ Changes to the rules below, made while building:
 - "Every sub-area of a playlist's region" became the areas the playlist covers. A playlist covers the areas its chest routes name, and the region's areas no playlist names go to its oldest playlist, since each new version adds map areas that its own chest routes name. On the live account that gives 7.2 Novokitezhgrad and Wingspan Peak, and 7.0 the other five.
 - Achievements and local legends are left out of the whole-playlist rule. They don't move the percentage, so 100% doesn't prove them.
 - Unticking a video the account proves done saves `not_done`, so your call sticks.
+- Next up never mixes versions and starts with the oldest: it lists videos from the oldest playlist that still has something ready, and moves to the next version only once that one is through. (The first draft put the newest playlist first.)
 
 The first draft, for reference:
 
@@ -182,7 +183,7 @@ Each video's status is worked out every run, in this order:
 
 **Status, 10 Dec 2026 (stage 4):** built on `feat/exploration-matching` (stages 1 to 3 merged earlier) and run live in n8n against the real playlists and Amber's live lists. 73 of 74 videos match plainly; the LLM placed the last one, "Edge of Survival", as the "Ace of Survival" achievement, the only candidate it was offered. Nothing ended up `none`, every ID checks out against Amber, the seven quest series group as expected, and none of the 74 is an Archon quest. No prerequisites yet: only two videos have descriptions in D1 so far, and neither has a Pre-Requirements block. They fill in as watch pages are opened. Getting the workflow to reach the local Worker took two dev-server settings: Vite now binds to `127.0.0.1` (Docker Desktop can't reach `::1`) and allows the `host.docker.internal` host name.
 
-**Status, 10 Dec 2026 (stage 5):** built on `feat/exploration-progress`. On the live account the playlists split their areas as expected (7.2: Novokitezhgrad and Wingspan Peak; 7.0: the other five), Cryoculi show 28 of 230, every area name in a title matches HoYoLAB, and nothing is marked done automatically, which is right: no Snezhnaya area is at 100% yet (Volkodlak Tundra is highest at 64.1%). The automatic marking itself is checked by tests on the fixture until an area gets there. Next up and the Today line work from your ticks and watch positions, live in the app.
+**Status, 10 Dec 2026 (stage 5):** built on `feat/exploration-progress`. On the live account the playlists split their areas as expected (7.2: Novokitezhgrad and Wingspan Peak; 7.0: the other five), Cryoculi show 28 of 230, every area name in a title matches HoYoLAB, and nothing is marked done automatically, which is right: no Snezhnaya area is at 100% yet (Volkodlak Tundra is highest at 64.1%). The automatic marking itself is checked by tests on the fixture until an area gets there. Next up and the Today line work from your ticks and watch positions, live in the app. Next up finishes 7.0 before it shows anything from 7.2.
 
 All five stages go on one branch, `feat/exploration`, with a commit or two per stage. If it's worth merging part of it early, stage 1 can be raised as its own PR from that branch, and the rest continue on it.
 

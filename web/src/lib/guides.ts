@@ -249,8 +249,10 @@ export interface NextUpItem {
 
 /**
  * Up to `limit` videos to do next: still to do or only watched, with every
- * prerequisite done. The newest playlist comes first; within one, quests and
- * puzzles in playlist order, then chest routes, which sweep up after them.
+ * prerequisite done. They all come from one playlist, the oldest version with
+ * something ready, so an older version is finished before a newer one starts.
+ * Within it: quests and puzzles in playlist order, then chest routes, which
+ * sweep up after them.
  */
 export function nextUp(views: readonly PlaylistView[], limit = 5): NextUpItem[] {
   const stateById = new Map<string, VideoState>();
@@ -279,22 +281,21 @@ export function nextUp(views: readonly PlaylistView[], limit = 5): NextUpItem[] 
       return s === undefined || isDone(s) || s === "skipped";
     });
 
-  const out: NextUpItem[] = [];
-  const ordered = [...views].sort((a, b) => versionKey(b.playlist.version) - versionKey(a.playlist.version));
+  const ordered = [...views].sort((a, b) => versionKey(a.playlist.version) - versionKey(b.playlist.version));
   for (const view of ordered) {
     const candidates = view.videos.filter((v) => open(v.state) && ready(v));
+    if (candidates.length === 0) continue;
     const chests = candidates.filter((v) => v.kind === "chest_route");
-    for (const v of [...candidates.filter((c) => c.kind !== "chest_route"), ...chests]) {
-      if (out.length >= limit) return out;
+    return [...candidates.filter((c) => c.kind !== "chest_route"), ...chests].slice(0, limit).map((v) => {
       const waiting = neededFor.get(v.video.video_id);
-      out.push({
+      return {
         item: v,
         playlist: view.playlist,
         reason: waiting ? `Needed for ${waiting}` : v.kind === "chest_route" ? "Sweeps up after the quests" : null,
-      });
-    }
+      };
+    });
   }
-  return out;
+  return [];
 }
 
 function versionKey(version: string | null): number {

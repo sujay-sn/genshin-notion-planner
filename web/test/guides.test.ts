@@ -288,17 +288,23 @@ describe("done from the account, and next up", () => {
     expect([older.done, older.total]).toEqual([1, 2]);
   });
 
-  it("puts the newest playlist first, waits for prerequisites, and leaves chest routes for last", () => {
+  it("finishes the oldest version first and never mixes versions", () => {
     const views = playlistViews(state, ownStatuses(state.progress), matches);
-    const up = nextUp(views);
-    expect(up.map((u) => u.item.video.video_id)).toEqual(["new00000003", "new00000001", "old00000002"]);
+    // 7.0's chest route is already proven done, so only its quest is left.
+    expect(nextUp(views).map((u) => u.item.video.video_id)).toEqual(["old00000002"]);
+
+    // With 7.0 finished, 7.2 comes up: prerequisites first, chest routes last.
+    const finished = new Map([["old00000002#0", "done" as const]]);
+    const up = nextUp(playlistViews(state, finished, matches));
+    expect(up.map((u) => u.item.video.video_id)).toEqual(["new00000003", "new00000001"]);
+    expect(up.every((u) => u.playlist.version === "7.2")).toBe(true);
     expect(up[0].reason).toBe("Needed for Second Act");
     expect(up[0].item.state).toBe("watched");
     expect(up[1].reason).toBe("Sweeps up after the quests");
 
     // Once the first act is done, the second one is free.
-    const ticked = new Map([["new00000003#0", "done" as const]]);
-    const after = nextUp(playlistViews(state, ticked, matches), 2);
+    const more = new Map([...finished, ["new00000003#0", "done" as const]]);
+    const after = nextUp(playlistViews(state, more, matches), 2);
     expect(after.map((u) => u.item.video.video_id)).toEqual(["new00000002", "new00000001"]);
   });
 
