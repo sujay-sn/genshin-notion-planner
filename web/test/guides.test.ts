@@ -368,7 +368,7 @@ describe("done from the account, and next up", () => {
 
 describe("region paintings", () => {
   it("uses the painting, else works it out from the emblem, else has none", async () => {
-    const { regionArt } = await import("../src/components/Plate.tsx");
+    const { regionArt } = await import("../src/lib/regions.ts");
     expect(regionArt({ icon: "https://example.invalid/UI_ChapterIcon_A.png", background: "https://example.invalid/bg.png" })).toBe(
       "https://example.invalid/bg.png",
     );

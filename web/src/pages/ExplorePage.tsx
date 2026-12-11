@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type {
   ExplorationChangesSnapshot,
   ExplorationSnapshot,
@@ -7,8 +7,10 @@ import type {
 } from "../types/snapshot.ts";
 import { usePlanner } from "../app/PlannerData.tsx";
 import { useSceneArt } from "../app/Shell.tsx";
-import { GuideLibrary, NextUpPlate, useGuideViews } from "../components/Guides.tsx";
-import { Plate, regionArt } from "../components/Plate.tsx";
+import { Img } from "../components/Art.tsx";
+import { GuideLibrary, HeroNext, NextUpList, useGuideViews } from "../components/Guides.tsx";
+import { Icon } from "../components/Icon.tsx";
+import { regionArt, regionTint } from "../lib/regions.ts";
 import { formatInTimeZone } from "../lib/time.ts";
 
 const OCULUS_NAMES: Record<OculusKind, string> = {
@@ -69,16 +71,6 @@ export function groupFinished(group: RegionGroup): boolean {
 export function groupUntouched(group: RegionGroup): boolean {
   const own = group.children.length > 0 ? group.children.every((c) => c.explored === 0) : group.region.explored === 0;
   return own && group.region.areas.every((a) => a.explored === 0);
-}
-
-/**
- * How much of the painting to light. A region's own percentage; for a parent, which
- * HoYoLAB reports as 0%, the mean of its parts. Only the picture uses the mean: the text
- * names each part's own number.
- */
-export function groupLit(group: RegionGroup): number {
-  if (group.children.length === 0) return group.region.explored;
-  return group.children.reduce((sum, c) => sum + Math.min(100, c.explored), 0) / group.children.length;
 }
 
 /**
@@ -148,38 +140,146 @@ function areaRows(group: RegionGroup): { name: string; explored: number }[] {
     : group.region.areas;
 }
 
-function areasLeft(group: RegionGroup): string | null {
+function areasLeft(group: RegionGroup): number {
+  return areaRows(group).filter((a) => !isFinished(a.explored)).length;
+}
+
+/**
+ * One or two sentences about where a region stands: how far it is, and the area that
+ * needs the most work. Plain facts from the account, nothing invented about the place.
+ */
+export function regionStory(group: RegionGroup): string {
   const rows = areaRows(group);
-  if (rows.length === 0) return null;
-  const left = rows.filter((a) => !isFinished(a.explored)).length;
-  return left === 0 ? "Every area done" : `${left} of ${rows.length} areas left`;
+  const open = rows.filter((a) => !isFinished(a.explored)).sort((a, b) => a.explored - b.explored);
+  const own = group.children.length === 0;
+  if (groupFinished(group)) return "Fully explored. Every area is at 100%.";
+  if (groupUntouched(group)) return "Not started yet. Nothing here is explored.";
+  const lead = own ? `${percent(group.region.explored)} explored.` : `${rows.length} parts, each tracked on its own.`;
+  if (open.length === 0) return lead;
+  const lowest = open[0];
+  const rest = open.length - 1;
+  return `${lead} ${lowest.name} needs the most, at ${percent(lowest.explored)}${
+    rest > 0 ? `, with ${rest} more ${rest === 1 ? "area" : "areas"} to finish` : ""
+  }.`;
 }
 
-/** "17% explored, 6 of 7 areas left", or the parts' count for a parent. */
-function regionSummary(group: RegionGroup): string {
-  const left = areasLeft(group);
-  if (group.children.length > 0) return left ?? "";
-  const pct = `${percent(group.region.explored)} explored`;
-  return left ? `${pct}, ${left.charAt(0).toLowerCase()}${left.slice(1)}` : pct;
+function regionPct(group: RegionGroup): number | null {
+  return group.children.length === 0 ? group.region.explored : null;
 }
 
-function AreaList({ group }: { group: RegionGroup }) {
-  const rows = [...areaRows(group)].sort((a, b) => Number(isFinished(a.explored)) - Number(isFinished(b.explored)));
+/** A region HoYoLAB has no painting for: its emblem on the region's tint. */
+function BlankArt({ icon }: { icon: string }) {
+  return (
+    <span className="rail-art is-blank">
+      <Img src={icon} alt="" className="rail-emblem" />
+    </span>
+  );
+}
+
+/** The other regions, as a strip of painted cards beside the stage. */
+function RegionRail({
+  groups,
+  selectedId,
+  onSelect,
+}: {
+  groups: RegionGroup[];
+  selectedId: number;
+  onSelect: (id: number) => void;
+}) {
+  const listRef = useRef<HTMLUListElement>(null);
+  const index = groups.findIndex((g) => g.region.id === selectedId);
+  // Scroll the rail (only the rail, never the page) so the selected card is in view.
+  useEffect(() => {
+    const list = listRef.current;
+    const el = list?.querySelector<HTMLElement>(`[data-region="${selectedId}"]`);
+    if (!list || !el || typeof list.scrollTo !== "function") return;
+    list.scrollTo({ left: el.offsetLeft - list.offsetLeft, behavior: "smooth" });
+  }, [selectedId]);
+  const step = (by: number) => {
+    const next = groups[(index + by + groups.length) % groups.length];
+    if (next) onSelect(next.region.id);
+  };
+  return (
+    <nav className="stage-rail" aria-label="Regions">
+      <ul ref={listRef} className="rail-list">
+        {groups.map((g) => {
+          const pct = regionPct(g);
+          const selected = g.region.id === selectedId;
+          const art = regionArt(g.region);
+          return (
+            <li key={g.region.id} data-region={g.region.id} style={regionTint(g.region.name)}>
+              <button
+                type="button"
+                className={`rail-card${selected ? " is-selected" : ""}${groupFinished(g) ? " is-done" : ""}`}
+                aria-pressed={selected}
+                onClick={() => onSelect(g.region.id)}
+              >
+                {art ? (
+                  <Img src={art} alt="" className="rail-art" fallback={<BlankArt icon={g.region.icon} />} />
+                ) : (
+                  <BlankArt icon={g.region.icon} />
+                )}
+                <span className="rail-name">{g.region.name}</span>
+                <span className="rail-pct num">{pct !== null ? percent(pct) : `${areaRows(g).length} parts`}</span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      <div className="rail-arrows">
+        <button type="button" className="rail-arrow" onClick={() => step(-1)} aria-label="Previous region">
+          <Icon name="back" width={18} height={18} />
+        </button>
+        <button type="button" className="rail-arrow is-next" onClick={() => step(1)} aria-label="Next region">
+          <Icon name="back" width={18} height={18} />
+        </button>
+      </div>
+    </nav>
+  );
+}
+
+function RegionFacts({ group, guidesDone }: { group: RegionGroup; guidesDone: string | null }) {
+  const pct = regionPct(group);
+  const rows = areaRows(group);
+  return (
+    <dl className="stage-facts">
+      <div>
+        <dt>Explored</dt>
+        <dd className="num">{pct !== null ? percent(pct) : "By part"}</dd>
+      </div>
+      <div>
+        <dt>Areas left</dt>
+        <dd className="num">{rows.length > 0 ? `${areasLeft(group)} of ${rows.length}` : "Not split"}</dd>
+      </div>
+      <div>
+        <dt>Guides done</dt>
+        <dd className="num">{guidesDone ?? "None tracked"}</dd>
+      </div>
+    </dl>
+  );
+}
+
+function AreaSection({ group }: { group: RegionGroup }) {
+  const rows = [...areaRows(group)].sort((a, b) => a.explored - b.explored);
   const offerings = group.region.offerings.filter((o) => o.level > 0);
   return (
-    <>
+    <section className="explore-section" aria-labelledby="areas-heading">
+      <div className="explore-head">
+        <h2 id="areas-heading">Areas</h2>
+        {rows.length > 0 ? <p className="muted">Least explored first</p> : null}
+      </div>
       {rows.length > 0 ? (
         <ul className="area-list">
           {rows.map((a) => (
             <li key={a.name} className={isFinished(a.explored) ? "is-done" : undefined}>
               <span className="area-name">{a.name}</span>
-              <Meter value={a.explored} label={`${a.name} explored`} />
               <span className="area-pct num">{percent(a.explored)}</span>
+              <Meter value={a.explored} label={`${a.name} explored`} />
             </li>
           ))}
         </ul>
       ) : (
-        <p className="muted">HoYoLAB doesn't split this region into areas.</p>
+        <p className="muted">HoYoLAB doesn't split {group.region.name} into areas.</p>
       )}
       {offerings.length > 0 ? (
         <ul className="offering-list" aria-label={`${group.region.name} levels`}>
@@ -190,89 +290,6 @@ function AreaList({ group }: { group: RegionGroup }) {
           ))}
         </ul>
       ) : null}
-    </>
-  );
-}
-
-function AtlasItem({
-  group,
-  open,
-  focus,
-  onToggle,
-}: {
-  group: RegionGroup;
-  open: boolean;
-  focus: boolean;
-  onToggle: () => void;
-}) {
-  const { region, children } = group;
-  const detailId = `region-${region.id}-detail`;
-  const classes = ["atlas-item"];
-  if (open) classes.push("is-open");
-  if (focus) classes.push("is-focus");
-  if (groupFinished(group)) classes.push("is-done");
-  return (
-    <li className={classes.join(" ")}>
-      <button
-        type="button"
-        className="atlas-plate-button"
-        aria-expanded={open}
-        aria-controls={detailId}
-        aria-label={`${region.name} areas`}
-        onClick={onToggle}
-      >
-        <Plate src={regionArt(region)} pct={groupLit(group)} />
-      </button>
-      <div className="atlas-caption">
-        <h3>{region.name}</h3>
-        {children.length === 0 ? <span className="atlas-pct num">{percent(region.explored)}</span> : null}
-        {areasLeft(group) ? <p className="atlas-left">{areasLeft(group)}</p> : null}
-      </div>
-      {open ? (
-        <div id={detailId} className="atlas-detail">
-          <AreaList group={group} />
-        </div>
-      ) : null}
-    </li>
-  );
-}
-
-function Atlas({
-  exploration,
-  first,
-  focusId,
-}: {
-  exploration: ExplorationSnapshot;
-  first: readonly string[];
-  focusId: number | null;
-}) {
-  const [showFinished, setShowFinished] = useState(false);
-  const [openId, setOpenId] = useState<number | null>(null);
-  const { open, untouched, finished } = splitRegions(exploration.regions, first);
-  const items = [...open, ...untouched, ...(showFinished ? finished : [])];
-  return (
-    <section className="explore-section" aria-labelledby="regions-heading">
-      <div className="explore-head">
-        <h2 id="regions-heading">Regions</h2>
-        {finished.length > 0 ? (
-          <label className="toggle">
-            <input type="checkbox" checked={showFinished} onChange={(e) => setShowFinished(e.target.checked)} />
-            <span>Show the {finished.length} at 100%</span>
-          </label>
-        ) : null}
-      </div>
-      {items.length === 0 ? <p className="empty">Every region is at 100%.</p> : null}
-      <ul className="atlas">
-        {items.map((g) => (
-          <AtlasItem
-            key={g.region.id}
-            group={g}
-            open={openId === g.region.id}
-            focus={g.region.id === focusId}
-            onToggle={() => setOpenId((current) => (current === g.region.id ? null : g.region.id))}
-          />
-        ))}
-      </ul>
     </section>
   );
 }
@@ -317,21 +334,34 @@ function Collected({ exploration }: { exploration: ExplorationSnapshot }) {
     <section className="explore-section collected" aria-labelledby="collected-heading">
       <div className="explore-head">
         <h2 id="collected-heading">Collected</h2>
+        <p className="muted">Across the whole account</p>
       </div>
-      <p className="collected-prose">
-        You've opened <strong className="num">{count.format(chests.total)}</strong> chests and earned{" "}
-        <strong className="num">{count.format(exploration.achievements)}</strong> achievements, with{" "}
-        <strong className="num">{count.format(exploration.waypoints)}</strong> waypoints and{" "}
-        <strong className="num">{count.format(exploration.domains)}</strong> domains unlocked.
-      </p>
-      <dl className="chest-tiers" aria-label="Chests by tier">
-        {CHEST_TIERS.map((tier) => (
-          <div key={tier}>
-            <dt>{tier.charAt(0).toUpperCase() + tier.slice(1)}</dt>
-            <dd className="num">{count.format(chests[tier])}</dd>
-          </div>
-        ))}
+      <dl className="collected-grid">
+        <div>
+          <dt>Chests</dt>
+          <dd className="num">{count.format(chests.total)}</dd>
+        </div>
+        <div>
+          <dt>Achievements</dt>
+          <dd className="num">{count.format(exploration.achievements)}</dd>
+        </div>
+        <div>
+          <dt>Waypoints</dt>
+          <dd className="num">{count.format(exploration.waypoints)}</dd>
+        </div>
+        <div>
+          <dt>Domains</dt>
+          <dd className="num">{count.format(exploration.domains)}</dd>
+        </div>
       </dl>
+      <p className="collected-line muted">
+        {CHEST_TIERS.map((tier, i) => (
+          <span key={tier}>
+            {i > 0 ? ", " : ""}
+            <span className="num">{count.format(chests[tier])}</span> {tier}
+          </span>
+        ))}
+      </p>
       {oculi.length > 0 ? (
         <ul className="oculus-strip" aria-label="Oculi">
           {oculi.map((o) => (
@@ -351,56 +381,104 @@ export function ExplorePage() {
   const matches = snapshot?.guides ?? null;
   const guides = useGuideViews(matches);
   const exploration = snapshot?.exploration ?? null;
+  const [picked, setPicked] = useState<number | null>(null);
 
   const activeView = guides.views.find((v) => v.playlist.playlist_id === guides.active) ?? null;
-  // Regions your tracked playlists cover lead the atlas, the active playlist's first.
+  // Regions your tracked playlists cover lead, the active playlist's first.
   const covered = [
     ...new Set(
       [activeView, ...guides.views].map((v) => v?.playlist.region ?? null).filter((r): r is string => r !== null),
     ),
   ];
-  const groups = exploration ? groupRegions(exploration.regions) : [];
-  const byName = new Map(groups.map((g) => [g.region.name, g]));
-  // The hero: the region Next up is in, else the first region with something left.
-  const focus =
-    (activeView?.playlist.region ? byName.get(activeView.playlist.region) : undefined) ??
-    (exploration ? splitRegions(exploration.regions, covered).open[0] : undefined) ??
-    null;
-  // The page sits in the hero region's world, not a character's.
-  const heroArt = focus ? regionArt(focus.region) : null;
-  const artFor = (region: string | null) => {
-    const g = region ? byName.get(region) : undefined;
-    return g ? regionArt(g.region) : null;
-  };
-  useSceneArt(heroArt);
+  const split = exploration ? splitRegions(exploration.regions, covered) : null;
+  const [showFinished, setShowFinished] = useState(false);
+  const railGroups = split ? [...split.open, ...split.untouched, ...(showFinished ? split.finished : [])] : [];
+  const allGroups = split ? [...split.open, ...split.untouched, ...split.finished] : [];
+  // Start on the region Next up is in, else the first one with something left.
+  const nextRegion = activeView?.playlist.region ?? null;
+  const fallback =
+    allGroups.find((g) => g.region.name === nextRegion && !groupFinished(g)) ?? railGroups[0] ?? allGroups[0] ?? null;
+  const selected = allGroups.find((g) => g.region.id === picked) ?? fallback;
+  const art = selected ? regionArt(selected.region) : null;
+  useSceneArt(art);
   if (!snapshot) return null;
   const tz = snapshot.local_tz;
 
-  return (
-    <div className="explore">
-      <header className={`explore-hero${guides.upNext.length > 0 ? " has-plate" : ""}`}>
-        <Plate src={heroArt} pct={focus ? groupLit(focus) : 0} intro className="hero-plate">
-          <div className="hero-plate-copy">
-            <h1 id="page-title" tabIndex={-1}>
-              {focus ? focus.region.name : "Explore"}
-            </h1>
-            <p>{focus ? regionSummary(focus) : "How far each region is, straight from your account."}</p>
-          </div>
-        </Plate>
-        <NextUpPlate items={guides.upNext} view={activeView} onSet={guides.onSet} readOnly={guides.readOnly} />
-      </header>
-
-      {exploration ? (
-        <SyncLine exploration={exploration} tz={tz} />
-      ) : (
+  if (!exploration || !selected || !split) {
+    return (
+      <div className="explore">
+        <header className="page-head">
+          <h1 id="page-title" tabIndex={-1}>
+            Explore
+          </h1>
+        </header>
         <p className="empty">
           No exploration numbers yet. They come with the next <code>gplanner run</code>.
         </p>
-      )}
+        {guides.upNext[0] ? (
+          <div className="explore-columns">
+            <HeroNext item={guides.upNext[0]} onSet={guides.onSet} readOnly={guides.readOnly} />
+            <NextUpList items={guides.upNext.slice(1)} onSet={guides.onSet} readOnly={guides.readOnly} />
+          </div>
+        ) : null}
+        <GuideLibrary guides={guides} matches={matches} />
+      </div>
+    );
+  }
 
-      {exploration ? <Atlas exploration={exploration} first={covered} focusId={focus?.region.id ?? null} /> : null}
-      <GuideLibrary guides={guides} matches={matches} artFor={artFor} />
-      {exploration ? <Collected exploration={exploration} /> : null}
+  const name = selected.region.name;
+  const regionViews = guides.views.filter((v) => v.playlist.region === name);
+  const done = regionViews.reduce((n, v) => n + v.done, 0);
+  const total = regionViews.reduce((n, v) => n + v.total, 0);
+  const upHere = guides.upNext.filter((u) => u.playlist.region === name);
+  // A finished region that's open in the rail stays visible even with the toggle off.
+  const rail = railGroups.some((g) => g.region.id === selected.region.id) ? railGroups : [...railGroups, selected];
+
+  return (
+    <div className="explore" style={regionTint(name)}>
+      <section className="stage" aria-labelledby="page-title">
+        <div className="stage-art-frame">
+          {art ? (
+            <Img key={art} src={art} alt="" className="stage-art" eager fallback={<span className="stage-art is-blank" />} />
+          ) : (
+            <span className="stage-art is-blank" />
+          )}
+        </div>
+        <div className="stage-copy">
+          <h1 id="page-title" tabIndex={-1}>
+            {name}
+          </h1>
+          <p className="stage-story">{regionStory(selected)}</p>
+          <RegionFacts group={selected} guidesDone={total > 0 ? `${done} of ${total}` : null} />
+          {upHere[0] ? <HeroNext item={upHere[0]} onSet={guides.onSet} readOnly={guides.readOnly} /> : null}
+        </div>
+        <RegionRail groups={rail} selectedId={selected.region.id} onSelect={setPicked} />
+      </section>
+
+      <div className="explore-tools">
+        <SyncLine exploration={exploration} tz={tz} />
+        {split.finished.length > 0 ? (
+          <label className="toggle">
+            <input type="checkbox" checked={showFinished} onChange={(e) => setShowFinished(e.target.checked)} />
+            <span>Show the {split.finished.length} at 100%</span>
+          </label>
+        ) : null}
+      </div>
+
+      <div className="explore-columns">
+        <AreaSection group={selected} />
+        {upHere.length > 1 ? (
+          <section className="explore-section" aria-labelledby="after-heading">
+            <div className="explore-head">
+              <h2 id="after-heading">After that</h2>
+            </div>
+            <NextUpList items={upHere.slice(1)} onSet={guides.onSet} readOnly={guides.readOnly} />
+          </section>
+        ) : null}
+      </div>
+
+      <GuideLibrary guides={guides} matches={matches} region={name} />
+      <Collected exploration={exploration} />
     </div>
   );
 }

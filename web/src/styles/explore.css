@@ -1,216 +1,337 @@
 /*
- * Explore: a field atlas. Every region is its HoYoLAB painting, lit as far as it's
- * explored and washed out in ink beyond, with a fine gold line where the light stops.
- * That reveal is the page's one bold idea; everything around it stays quiet. Gold marks
- * only the reveal edge, Next up and watched videos to confirm.
+ * Explore, after Genshin's own region showcase: one region at a time on a stage, its
+ * painting at full colour, the name large on the left and the other regions as painted
+ * cards on the right. On phones the painting heads the page and a card overlaps it with
+ * the name and a few facts. Each region tints the page with its nation's element.
  */
 
-@property --reveal {
-  syntax: "<percentage>";
-  inherits: true;
-  initial-value: 0%;
-}
-
 .explore {
-  --thumb-w: 112px;
+  --el: var(--el-unknown);
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--s-7);
+  gap: var(--s-6);
 }
 
-/* ---------- plate ---------- */
+/* ---------- stage ---------- */
 
-.plate {
-  --reveal: var(--pct);
+.stage {
   position: relative;
   isolation: isolate;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.92fr);
+  grid-template-areas: "copy rail";
+  align-items: end;
+  gap: var(--s-6);
+  min-block-size: clamp(440px, 62vh, 620px);
+  padding: clamp(1.5rem, 3.5vw, 3rem);
+  border-radius: var(--r-plate);
   overflow: hidden;
-  border-radius: 14px;
-  background: var(--ink-1);
-  outline: 1px solid rgb(255 255 255 / 0.07);
-  outline-offset: -1px;
+  box-shadow:
+    0 40px 80px -40px rgb(0 0 0 / 0.9),
+    inset 0 0 0 1px rgb(255 255 255 / 0.08);
 }
 
-.plate-art {
+.stage-art-frame {
   position: absolute;
   inset: 0;
-  z-index: 0;
+  z-index: -1;
+  background: var(--ink-1);
 }
 
-.plate-ink,
-.plate-lit {
+.stage-art {
   position: absolute;
   inset: 0;
   inline-size: 100%;
   block-size: 100%;
   max-inline-size: none;
   object-fit: cover;
-  object-position: 72% 50%;
-  /* Some paintings fade out at their left edge; zooming from the right keeps that out of frame. */
-  scale: 1.24;
-  transform-origin: 100% 50%;
+  object-position: 70% 55%;
 }
 
-/* Unexplored reads as a cold blueprint of the place: the same painting, one blue ink. */
-.plate-ink {
-  filter: grayscale(1) sepia(0.55) hue-rotate(178deg) saturate(1.6) brightness(0.7) contrast(1.1);
+.stage-art[data-state="ok"] {
+  animation: stage-in 700ms var(--ease-out) both;
 }
 
-.plate-lit {
-  clip-path: inset(0 calc(100% - var(--reveal)) 0 0);
+@keyframes stage-in {
+  from {
+    opacity: 0;
+    scale: 1.03;
+  }
 }
 
-/* A cold ink tint over what's still unexplored. */
-.plate-art::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(90deg, transparent var(--reveal), rgb(10 18 44 / 0.3) var(--reveal));
-  pointer-events: none;
-}
-
-.plate-edge {
-  position: absolute;
-  inset-block: 0;
-  inset-inline-start: var(--reveal);
-  z-index: 1;
-  inline-size: 1px;
-  translate: -0.5px 0;
-  background: linear-gradient(180deg, transparent, var(--gold) 16%, var(--gold) 84%, transparent);
-  box-shadow: 0 0 12px 1px rgb(233 196 125 / 0.65);
-}
-
-.plate.is-dark .plate-edge,
-.plate.is-lit .plate-edge {
-  display: none;
-}
-
-/* Regions without a painting: contour lines, warmed where explored. */
-.plate.is-blank .plate-art {
+/* No painting from HoYoLAB: the region's colour with contour lines, like a survey map. */
+.stage-art.is-blank,
+.rail-art.is-blank {
   background:
-    repeating-radial-gradient(ellipse 120% 90% at 26% 64%, transparent 0 13px, rgb(214 222 255 / 0.08) 13px 14px),
-    repeating-radial-gradient(ellipse 90% 120% at 80% 22%, transparent 0 17px, rgb(214 222 255 / 0.05) 17px 18px),
+    repeating-radial-gradient(ellipse 120% 90% at 72% 40%, transparent 0 22px, color-mix(in oklab, var(--el) 16%, transparent) 22px 23px),
+    radial-gradient(70% 80% at 72% 35%, color-mix(in oklab, var(--el) 34%, transparent), transparent 72%),
     var(--ink-1);
 }
 
-.plate.is-blank .plate-art::before {
+/* Shade the left and the floor so the copy and the cards read on any painting. */
+.stage-art-frame::after {
   content: "";
   position: absolute;
   inset: 0;
-  background: rgb(233 196 125 / 0.1);
-  clip-path: inset(0 calc(100% - var(--reveal)) 0 0);
-}
-
-.plate.is-blank .plate-art::after {
-  display: none;
-}
-
-.plate.is-intro {
-  animation: plate-reveal 1700ms var(--ease-out) 250ms both;
-}
-
-@keyframes plate-reveal {
-  from {
-    --reveal: 0%;
-  }
-  to {
-    --reveal: var(--pct);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .plate.is-intro {
-    animation: none;
-  }
-}
-
-/* ---------- hero ---------- */
-
-.explore-hero {
-  --next-w: min(29rem, 40%);
-  position: relative;
-}
-
-.hero-plate {
-  aspect-ratio: 21 / 9;
-  min-block-size: 360px;
-  max-block-size: 560px;
-  inline-size: 100%;
-  border-radius: var(--r-plate);
-}
-
-.hero-plate .plate-ink,
-.hero-plate .plate-lit {
-  object-position: 100% 62%;
-  scale: 1.32;
-}
-
-/* A scrim under the copy so the name reads on any painting. */
-.hero-plate::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  pointer-events: none;
   background:
-    linear-gradient(180deg, transparent 40%, rgb(8 12 26 / 0.82)),
-    linear-gradient(90deg, rgb(8 12 26 / 0.45), transparent 50%);
+    linear-gradient(90deg, rgb(8 12 26 / 0.86) 0%, rgb(8 12 26 / 0.55) 38%, transparent 66%),
+    linear-gradient(0deg, rgb(8 12 26 / 0.75) 0%, transparent 46%);
 }
 
-.hero-plate-copy {
-  position: absolute;
-  inset-inline-start: clamp(1.25rem, 4vw, 3rem);
-  inset-block-end: clamp(1.25rem, 3.5vw, 2.75rem);
-  z-index: 2;
+.stage-copy {
+  grid-area: copy;
   display: grid;
-  gap: var(--s-2);
-  max-inline-size: 60%;
+  gap: var(--s-4);
+  justify-items: start;
+  max-inline-size: 34rem;
 }
 
-.explore-hero.has-plate .hero-plate-copy {
-  max-inline-size: calc(100% - var(--next-w) - clamp(2.5rem, 7vw, 6rem));
-}
-
-.hero-plate-copy h1 {
-  font-size: var(--step-5);
+.stage-copy h1 {
+  font-size: clamp(3rem, 2rem + 4vw, 5.25rem);
   line-height: 0.95;
-  letter-spacing: -0.01em;
-  text-shadow: 0 2px 30px rgb(0 0 0 / 0.5);
+  letter-spacing: 0;
+  text-shadow: 0 2px 24px rgb(0 0 0 / 0.55);
 }
 
-.hero-plate-copy p {
-  color: color-mix(in oklab, var(--text-2) 55%, var(--text));
+.stage-story {
+  max-inline-size: 42ch;
   font-size: var(--step-1);
+  line-height: 1.5;
+  color: color-mix(in oklab, var(--text-2) 40%, var(--text));
   text-shadow: var(--text-halo);
 }
 
-/* Next up sits on the painting, overhanging its lower edge. */
-.explore-hero .next-plate {
-  position: absolute;
-  inset-inline-end: clamp(1rem, 3vw, 2.5rem);
-  inset-block-end: calc(-1 * var(--s-7));
-  z-index: 3;
-  inline-size: var(--next-w);
+.stage-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-3) var(--s-6);
+  margin: 0;
 }
 
-.explore-hero.has-plate {
-  margin-block-end: var(--s-7);
+.stage-facts div {
+  display: grid;
+  gap: 2px;
+}
+
+.stage-facts dt {
+  color: var(--text-2);
+  font-size: var(--step--1);
+  text-shadow: var(--text-halo);
+}
+
+.stage-facts dd {
+  margin: 0;
+  font-size: var(--step-1);
+  font-weight: 700;
+  text-shadow: var(--text-halo);
+}
+
+.stage-next {
+  display: grid;
+  gap: var(--s-1);
+  margin-block-start: var(--s-2);
+  padding-inline-start: var(--s-4);
+  border-inline-start: 2px solid var(--el);
+}
+
+.stage-next-label {
+  color: var(--text-2);
+  font-size: var(--step--1);
+  text-shadow: var(--text-halo);
+}
+
+.stage-next-title {
+  font-family: var(--font-display);
+  font-size: var(--step-2);
+  line-height: 1.2;
+  text-shadow: var(--text-halo);
+}
+
+.stage-next-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  margin-block-start: var(--s-2);
+}
+
+.button-gold {
+  border-color: transparent;
+  background: var(--gold);
+  color: #20180a;
+}
+
+.button-gold:hover {
+  background: var(--focus);
+}
+
+/* ---------- region rail ---------- */
+
+.stage-rail {
+  grid-area: rail;
+  display: grid;
+  gap: var(--s-4);
+  min-inline-size: 0;
+}
+
+.rail-list {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: clamp(118px, 11vw, 150px);
+  gap: var(--s-3);
+  margin: 0;
+  padding: var(--s-2) var(--s-1);
+  list-style: none;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(90deg, #000 85%, transparent);
+  mask-image: linear-gradient(90deg, #000 85%, transparent);
+}
+
+.rail-list::-webkit-scrollbar {
+  display: none;
+}
+
+.rail-list li {
+  scroll-snap-align: start;
+}
+
+.rail-card {
+  position: relative;
+  display: block;
+  inline-size: 100%;
+  aspect-ratio: 3 / 4;
+  padding: 0;
+  border: 0;
+  border-radius: 16px;
+  overflow: hidden;
+  background: var(--ink-2);
+  color: var(--text);
+  text-align: start;
+  cursor: pointer;
+  box-shadow:
+    0 14px 30px -16px rgb(0 0 0 / 0.9),
+    inset 0 0 0 1px rgb(255 255 255 / 0.12);
+  transition:
+    translate var(--dur) var(--ease-out),
+    box-shadow var(--dur) var(--ease-out);
+}
+
+.rail-card:hover {
+  translate: 0 -4px;
+}
+
+.rail-card.is-selected {
+  box-shadow:
+    0 14px 30px -16px rgb(0 0 0 / 0.9),
+    inset 0 0 0 2px var(--el);
+}
+
+.rail-card:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+
+.rail-art {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  max-inline-size: none;
+  object-fit: cover;
+  object-position: 62% 50%;
+}
+
+.rail-art.is-blank {
+  display: grid;
+  place-items: center;
+}
+
+.rail-emblem {
+  inline-size: 46%;
+  opacity: 0.55;
+  translate: 0 -18%;
+}
+
+.rail-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(0deg, rgb(8 12 26 / 0.85) 0%, transparent 55%);
+}
+
+.rail-name,
+.rail-pct {
+  position: absolute;
+  inset-inline: var(--s-3);
+  z-index: 1;
+}
+
+.rail-name {
+  inset-block-end: calc(var(--s-3) + 1.15rem);
+  font-family: var(--font-display);
+  font-size: var(--step-0);
+  line-height: 1.15;
+}
+
+.rail-pct {
+  inset-block-end: var(--s-3);
+  color: var(--text-2);
+  font-size: var(--step--1);
+  font-weight: 650;
+}
+
+.rail-card.is-selected .rail-pct {
+  color: var(--el);
+}
+
+.rail-card.is-done .rail-pct {
+  color: var(--ok);
+}
+
+.rail-arrows {
+  display: flex;
+  gap: var(--s-2);
+  padding-inline-start: var(--s-1);
+}
+
+.rail-arrow {
+  display: grid;
+  place-items: center;
+  inline-size: 40px;
+  block-size: 40px;
+  padding: 0;
+  border: 1px solid rgb(255 255 255 / 0.28);
+  border-radius: 50%;
+  background: rgb(8 12 26 / 0.4);
+  color: var(--text);
+  cursor: pointer;
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+
+.rail-arrow:hover {
+  background: rgb(255 255 255 / 0.12);
+}
+
+.rail-arrow.is-next svg {
+  rotate: 180deg;
+}
+
+/* ---------- below the stage ---------- */
+
+.explore-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s-2) var(--s-5);
+  margin-block-start: calc(-1 * var(--s-3));
 }
 
 .explore-meta {
   color: var(--text-2);
   font-size: var(--step--1);
-}
-
-.explore-hero + .explore-meta,
-.explore-hero + .explore-changes {
-  margin-block-start: calc(var(--s-4) - var(--s-7));
-}
-
-.explore-hero.has-plate + .explore-meta,
-.explore-hero.has-plate + .explore-changes {
-  margin-block-start: calc(var(--s-4) - 2 * var(--s-7));
-  max-inline-size: calc(100% - var(--next-w) - 4rem);
 }
 
 .explore-changes {
@@ -231,118 +352,20 @@
   padding: 0.25rem 0.7rem;
   border-radius: var(--r-chip);
   border: 1px solid color-mix(in oklab, var(--ok) 35%, transparent);
-  color: var(--text);
   font-size: var(--step--1);
   font-weight: 600;
 }
 
-/* Next up */
-
-.next-plate {
+.explore-columns {
   display: grid;
-  gap: var(--s-4);
-  inline-size: 100%;
-  max-inline-size: 40rem;
-  padding: clamp(1.25rem, 0.9rem + 1.2vw, 1.85rem);
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: var(--s-7);
+  align-items: start;
 }
 
-.next-plate-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--s-1) var(--s-3);
+.explore-columns > :only-child {
+  grid-column: 1 / -1;
 }
-
-.next-plate-head h2 {
-  font-family: var(--font-ui);
-  font-size: var(--step-0);
-  font-weight: 700;
-  color: var(--gold);
-}
-
-.next-plate-head .muted {
-  font-size: var(--step--1);
-}
-
-.next-first {
-  display: grid;
-  gap: var(--s-1);
-}
-
-.next-kind {
-  color: var(--text-2);
-  font-size: var(--step--1);
-}
-
-.next-title {
-  font-family: var(--font-display);
-  font-size: var(--step-3);
-  line-height: 1.15;
-  text-wrap: balance;
-}
-
-.next-why {
-  display: block;
-  font-size: var(--step--1);
-}
-
-.next-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--s-2);
-  margin-block-start: var(--s-3);
-}
-
-.button-gold {
-  border-color: transparent;
-  background: var(--gold);
-  color: #20180a;
-}
-
-.button-gold:hover {
-  background: var(--focus);
-}
-
-.next-rest {
-  display: grid;
-  margin: 0;
-  padding: var(--s-2) 0 0;
-  list-style: none;
-  border-block-start: 1px solid rgb(255 255 255 / 0.1);
-}
-
-.next-rest li {
-  display: flex;
-  align-items: center;
-  gap: var(--s-3);
-}
-
-.next-rest-link {
-  flex: 1 1 auto;
-  min-inline-size: 0;
-  display: flex;
-  align-items: center;
-  gap: var(--s-3);
-  min-block-size: max(var(--target), 40px);
-  padding-block: var(--s-1);
-  color: var(--text);
-  text-decoration: none;
-}
-
-.next-rest-title {
-  flex: 1 1 auto;
-  min-inline-size: 0;
-}
-
-.next-rest-link:hover .next-rest-title,
-.guide-link:hover .guide-title {
-  text-decoration: underline;
-  text-decoration-color: rgb(214 222 255 / 0.35);
-  text-underline-offset: 3px;
-}
-
-/* ---------- section heads ---------- */
 
 .explore-head {
   display: flex;
@@ -350,7 +373,7 @@
   align-items: baseline;
   justify-content: space-between;
   gap: var(--s-2) var(--s-4);
-  margin-block-end: var(--s-5);
+  margin-block-end: var(--s-4);
 }
 
 .explore-head h2 {
@@ -361,113 +384,7 @@
   font-size: var(--step--1);
 }
 
-/* ---------- atlas ---------- */
-
-.atlas {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr));
-  gap: var(--s-6) var(--s-5);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.atlas-item {
-  display: grid;
-  grid-template-areas:
-    "plate"
-    "caption";
-  gap: var(--s-3);
-  align-content: start;
-}
-
-.atlas-plate-button {
-  grid-area: plate;
-  display: block;
-  padding: 0;
-  border: 0;
-  border-radius: 14px;
-  background: none;
-  cursor: pointer;
-}
-
-.atlas-plate-button .plate {
-  aspect-ratio: 4 / 3;
-  transition: translate var(--dur) var(--ease-out);
-}
-
-.atlas-plate-button:hover .plate {
-  translate: 0 -3px;
-}
-
-.atlas-plate-button:hover .plate-edge {
-  box-shadow: 0 0 18px 2px rgb(233 196 125 / 0.85);
-}
-
-.atlas-plate-button:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 3px;
-}
-
-.atlas-caption {
-  grid-area: caption;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: baseline;
-  gap: 2px var(--s-3);
-}
-
-.atlas-caption h3 {
-  font-size: var(--step-1);
-}
-
-.atlas-pct {
-  font-weight: 650;
-}
-
-.atlas-left {
-  grid-column: 1 / -1;
-  color: var(--text-3);
-  font-size: var(--step--1);
-}
-
-.atlas-item.is-focus .atlas-pct {
-  color: var(--gold);
-}
-
-.atlas-item.is-done .atlas-pct {
-  color: var(--ok);
-}
-
-/* An opened region takes the whole row: its painting beside its areas. */
-.atlas-item.is-open {
-  grid-column: 1 / -1;
-  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
-  grid-template-areas:
-    "plate caption"
-    "plate detail";
-  grid-template-rows: auto 1fr;
-  gap: var(--s-3) var(--s-6);
-  padding-block: var(--s-2);
-}
-
-.atlas-item.is-open .atlas-caption h3 {
-  font-size: var(--step-3);
-}
-
-.atlas-item.is-open .atlas-pct {
-  font-size: var(--step-2);
-}
-
-.atlas-detail {
-  grid-area: detail;
-  display: grid;
-  align-content: start;
-  gap: var(--s-4);
-}
-
 .meter {
-  position: relative;
   block-size: 4px;
   border-radius: 999px;
   background: rgb(214 222 255 / 0.1);
@@ -478,7 +395,7 @@
   display: block;
   block-size: 100%;
   border-radius: inherit;
-  background: var(--text-2);
+  background: var(--el);
 }
 
 .meter.is-done > span {
@@ -487,11 +404,15 @@
 
 .area-list {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr));
-  gap: var(--s-3) var(--s-6);
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr));
+  gap: var(--s-4) var(--s-6);
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+.explore-columns > :only-child .area-list {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
 }
 
 .area-list li {
@@ -500,8 +421,7 @@
   grid-template-areas:
     "name pct"
     "meter meter";
-  gap: var(--s-1) var(--s-3);
-  font-size: var(--step--1);
+  gap: var(--s-2) var(--s-3);
 }
 
 .area-name {
@@ -511,13 +431,13 @@
   white-space: nowrap;
 }
 
-.area-list .meter {
-  grid-area: meter;
-}
-
 .area-pct {
   grid-area: pct;
-  color: var(--text-2);
+  font-weight: 650;
+}
+
+.area-list .meter {
+  grid-area: meter;
 }
 
 .area-list li.is-done .area-name,
@@ -529,7 +449,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--s-1) var(--s-5);
-  margin: 0;
+  margin: var(--s-5) 0 0;
   padding: 0;
   list-style: none;
   color: var(--text-2);
@@ -541,39 +461,67 @@
   font-weight: 650;
 }
 
+.next-list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.next-list li {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  border-block-end: 1px solid var(--line);
+}
+
+.next-list-link {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "kind end"
+    "title end";
+  align-items: center;
+  column-gap: var(--s-3);
+  padding-block: var(--s-3);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.next-list-kind {
+  grid-area: kind;
+  color: var(--text-3);
+  font-size: var(--step--1);
+}
+
+.next-list-title {
+  grid-area: title;
+}
+
+.next-list-link > :last-child {
+  grid-area: end;
+}
+
+.next-list-link:hover .next-list-title {
+  text-decoration: underline;
+  text-decoration-color: rgb(214 222 255 / 0.35);
+  text-underline-offset: 3px;
+}
+
+.next-why {
+  display: block;
+  color: var(--text-3);
+  font-size: var(--step--1);
+}
+
 /* ---------- guides ---------- */
 
 .guide-stack {
   display: grid;
   gap: var(--s-6);
 }
-
-.guide-thumb {
-  position: relative;
-  flex: none;
-  inline-size: var(--thumb-w);
-}
-
-.guide-thumb .plate {
-  aspect-ratio: 16 / 9;
-  border-radius: 10px;
-}
-
-.guide-thumb-pct {
-  position: absolute;
-  inset-inline-end: 6px;
-  inset-block-end: 4px;
-  z-index: 2;
-  font-size: 0.75rem;
-  font-weight: 700;
-  text-shadow: var(--text-halo);
-}
-
-.guide-playlist.is-active .guide-thumb-pct {
-  color: var(--gold);
-}
-
-/* ---------- guides ---------- */
 
 .oculus-progress {
   display: grid;
@@ -638,6 +586,32 @@
   gap: var(--s-4);
 }
 
+.guide-meter {
+  display: block;
+  inline-size: min(100%, 22rem);
+  block-size: 4px;
+  margin-block: var(--s-2) var(--s-1);
+  border-radius: 999px;
+  background: rgb(214 222 255 / 0.1);
+  overflow: hidden;
+}
+
+.guide-meter > span {
+  display: block;
+  block-size: 100%;
+  border-radius: inherit;
+  background: var(--el);
+}
+
+.guide-meter.is-done > span {
+  background: var(--ok);
+}
+
+.guide-playlist {
+  padding-block-end: var(--s-4);
+  border-block-end: 1px solid var(--line);
+}
+
 .guide-head-copy {
   flex: 1 1 auto;
   min-inline-size: 0;
@@ -685,7 +659,7 @@
 .guide-body {
   display: grid;
   gap: var(--s-5);
-  padding: var(--s-4) 0 var(--s-2) calc(var(--thumb-w) + var(--s-4) - var(--s-2));
+  padding: var(--s-4) 0 var(--s-2);
 }
 
 .guide-done-toggle {
@@ -903,47 +877,40 @@
 .collected {
   display: grid;
   gap: var(--s-4);
-  max-inline-size: 62rem;
 }
 
 .collected .explore-head {
   margin-block-end: 0;
 }
 
-.collected-prose {
-  max-inline-size: 46ch;
-  font-family: var(--font-display);
-  font-size: var(--step-2);
-  line-height: 1.45;
-  color: var(--text-2);
-}
-
-.collected-prose strong {
-  color: var(--text);
-  font-weight: 400;
-}
-
-.chest-tiers {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--s-2) var(--s-6);
+.collected-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--s-4);
   margin: 0;
+  padding: var(--s-5) 0;
+  border-block: 1px solid var(--line);
 }
 
-.chest-tiers div {
-  display: flex;
-  align-items: baseline;
-  gap: var(--s-2);
+.collected-grid div {
+  display: grid;
+  gap: 2px;
 }
 
-.chest-tiers dt {
-  color: var(--text-3);
+.collected-grid dt {
+  color: var(--text-2);
   font-size: var(--step--1);
 }
 
-.chest-tiers dd {
+.collected-grid dd {
   margin: 0;
-  font-weight: 650;
+  font-family: var(--font-display);
+  font-size: var(--step-3);
+  line-height: 1.1;
+}
+
+.collected-line {
+  font-size: var(--step--1);
 }
 
 .oculus-strip {
@@ -985,72 +952,99 @@
 .oc-lunoculus { --oc: #d6cff5; }
 .oc-cryoculus { --oc: var(--el-cryo); }
 
-/* ---------- smaller screens ---------- */
+/* ---------- tablets ---------- */
 
-@media (max-width: 980px) {
-  .hero-plate {
-    aspect-ratio: 4 / 3;
-    min-block-size: 300px;
-  }
-
-  .explore-hero.has-plate .hero-plate-copy,
-  .hero-plate-copy {
-    max-inline-size: calc(100% - 2.5rem);
-  }
-
-  .explore-hero.has-plate {
-    margin-block-end: 0;
-  }
-
-  .explore-hero .next-plate {
-    position: relative;
-    inset: auto;
-    inline-size: auto;
-    max-inline-size: none;
-    margin: var(--s-3) 0 0;
-  }
-
-  .explore-hero.has-plate + .explore-meta,
-  .explore-hero.has-plate + .explore-changes {
-    margin-block-start: calc(var(--s-4) - var(--s-7));
-    max-inline-size: none;
-  }
-
-  .atlas-item.is-open {
+@media (max-width: 1080px) {
+  .stage {
     grid-template-columns: minmax(0, 1fr);
     grid-template-areas:
-      "plate"
-      "caption"
-      "detail";
-    grid-template-rows: none;
+      "copy"
+      "rail";
+  }
+
+  .explore-columns {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--s-6);
   }
 }
 
+/* ---------- phones: the painting heads the page, a card overlaps it ---------- */
+
 @media (max-width: 640px) {
   .explore {
-    --thumb-w: 84px;
-    gap: var(--s-6);
+    gap: var(--s-5);
   }
 
-  .hero-plate-copy h1 {
+  .stage {
+    display: block;
+    min-block-size: 0;
+    padding: 0;
+    border-radius: 0;
+    margin-inline: calc(-1 * var(--gutter));
+    overflow: visible;
+    box-shadow: none;
+  }
+
+  .stage-art-frame {
+    position: relative;
+    z-index: 0;
+    aspect-ratio: 5 / 4;
+    overflow: hidden;
+  }
+
+  .stage-art-frame::after {
+    background: linear-gradient(0deg, var(--ink-0) 0%, transparent 45%);
+  }
+
+  .stage-copy {
+    position: relative;
+    z-index: 1;
+    max-inline-size: none;
+    gap: var(--s-3);
+    margin: calc(-1 * clamp(4rem, 22vw, 6rem)) var(--gutter) 0;
+    padding: var(--s-5);
+    border-radius: var(--r-panel);
+    background: rgb(18 26 46 / 0.94);
+    border: 1px solid var(--line-strong);
+    box-shadow: 0 24px 50px -24px rgb(0 0 0 / 0.9);
+  }
+
+  .stage-copy h1 {
     font-size: var(--step-4);
   }
 
-  .hero-plate-copy p {
+  .stage-story {
     font-size: var(--step-0);
   }
 
-  .atlas {
+  .stage-facts {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    inline-size: 100%;
+    gap: var(--s-3);
+    padding-block-start: var(--s-3);
+    border-block-start: 1px solid var(--line);
+  }
+
+  .stage-facts dd {
+    font-size: var(--step-0);
+  }
+
+  .stage-rail {
+    margin-block-start: var(--s-4);
+    padding-inline-start: var(--gutter);
+  }
+
+  .rail-list {
+    grid-auto-columns: 104px;
+  }
+
+  .rail-arrows {
+    display: none;
+  }
+
+  .collected-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--s-5) var(--s-3);
-  }
-
-  .collected-prose {
-    font-size: var(--step-1);
-  }
-
-  .guide-body {
-    padding-inline-start: 0;
   }
 
   .guide-row {
@@ -1066,5 +1060,15 @@
   .guide-watched {
     margin-inline-start: calc(18px + var(--s-3));
     margin-block-end: var(--s-2);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stage-art[data-state="ok"] {
+    animation: none;
+  }
+
+  .rail-card {
+    transition: none;
   }
 }
