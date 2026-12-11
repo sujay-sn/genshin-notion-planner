@@ -20,12 +20,18 @@ from gplanner.models import (
     CharacterSnapshot,
     CostPurpose,
     DailyNotes,
+    ExplorationStats,
     FarmCharacter,
     FarmMaterial,
     FarmNeed,
     FarmTeam,
 )
 from gplanner.planner.daily import DailyPage
+from gplanner.planner.exploration import (
+    ExplorationChanges,
+    changes_to_dict,
+    exploration_to_dict,
+)
 from gplanner.planner.keys import material_key
 from gplanner.planner.recommend import (
     CharacterEvaluation,
@@ -631,6 +637,8 @@ def build_snapshot(
     warnings: Sequence[str] = (),
     needs: Sequence[FarmNeed] = (),
     respawn_hours: int | None = None,
+    exploration: ExplorationStats | None = None,
+    exploration_changes: ExplorationChanges | None = None,
 ) -> dict[str, Any]:
     """Build the JSON-serializable daily snapshot payload for M11a / ``snapshot.json``."""
     now_utc = clock.now_utc(now)
@@ -661,5 +669,20 @@ def build_snapshot(
             characters, roster, recommendations, _needs_by_character(needs, materials)
         ),
         "materials": _serialize_materials(materials),
+        "exploration": _serialize_exploration(now_utc, exploration, exploration_changes),
         "warnings": [str(w) for w in warnings],
+    }
+
+
+def _serialize_exploration(
+    now_utc: datetime,
+    stats: ExplorationStats | None,
+    changes: ExplorationChanges | None,
+) -> dict[str, Any] | None:
+    if stats is None:
+        return None
+    return {
+        "as_of_utc": now_utc.isoformat(timespec="seconds"),
+        **exploration_to_dict(stats),
+        "changes": changes_to_dict(changes),
     }

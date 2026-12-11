@@ -1,0 +1,135 @@
+{
+  "_comment": "Synthetic ytInitialData for a public playlist page, trimmed to the paths the extension reads. Shape copied from a real page on 9 Dec 2026; IDs and titles are made up.",
+  "header": {
+    "pageHeaderRenderer": {
+      "pageTitle": "Genshin Impact - Fixture Land 7.2",
+      "content": {
+        "pageHeaderViewModel": {
+          "metadata": {
+            "contentMetadataViewModel": {
+              "metadataRows": [
+                {
+                  "metadataParts": [
+                    {
+                      "avatarStack": {
+                        "avatarStackViewModel": {
+                          "rendererContext": {
+                            "commandContext": {
+                              "onTap": {
+                                "innertubeCommand": {
+                                  "browseEndpoint": { "browseId": "UCWwuijyo4x78iXup5hOvkbw" }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                },
+                { "metadataParts": [{ "text": { "content": "Playlist" } }, { "text": { "content": "3 videos" } }] }
+              ]
+            }
+          }
+        }
+      }
+    }
+  },
+  "metadata": {
+    "playlistMetadataRenderer": { "title": "Genshin Impact - Fixture Land 7.2" }
+  },
+  "contents": {
+    "twoColumnBrowseResultsRenderer": {
+      "tabs": [
+        {
+          "tabRenderer": {
+            "content": {
+              "sectionListRenderer": {
+                "contents": [
+                  {
+                    "itemSectionRenderer": {
+                      "contents": [
+                        {
+                          "lockupViewModel": {
+                            "contentId": "aaaaaaaaaa1",
+                            "contentImage": {
+                              "thumbnailViewModel": {
+                                "overlays": [
+                                  {
+                                    "thumbnailBottomOverlayViewModel": {
+                                      "progressBar": {
+                                        "thumbnailOverlayProgressBarViewModel": { "startPercent": 100 }
+                                      },
+                                      "badges": [{ "thumbnailBadgeViewModel": { "text": "1:34" } }]
+                                    }
+                                  }
+                                ]
+                              }
+                            },
+                            "metadata": {
+                              "lockupMetadataViewModel": {
+                                "title": { "content": "Fixture Statue Unlock | World Quests & Puzzles【Genshin Impact】" }
+                              }
+                            }
+                          }
+                        },
+                        {
+                          "lockupViewModel": {
+                            "contentId": "aaaaaaaaaa2",
+                            "contentImage": {
+                              "thumbnailViewModel": {
+                                "overlays": [
+                                  {
+                                    "thumbnailBottomOverlayViewModel": {
+                                      "badges": [{ "thumbnailBadgeViewModel": { "text": "45:30" } }]
+                                    }
+                                  }
+                                ]
+                              }
+                            },
+                            "metadata": {
+                              "lockupMetadataViewModel": {
+                                "title": { "content": "All 90 Fixtureculus Locations in Fixture Land 7.2 | In Depth Follow Along Guide【Genshin Impact】" }
+                              }
+                            }
+                          }
+                        },
+                        {
+                          "lockupViewModel": {
+                            "contentId": "aaaaaaaaaa3",
+                            "contentImage": {
+                              "thumbnailViewModel": {
+                                "overlays": [
+                                  {
+                                    "thumbnailBottomOverlayViewModel": {
+                                      "badges": [{ "thumbnailBadgeViewModel": { "text": "1:02:03" } }]
+                                    }
+                                  }
+                                ]
+                              }
+                            },
+                            "metadata": {
+                              "lockupMetadataViewModel": {
+                                "title": { "content": "ALL Chest Locations in Fixture Land 7.2 | Fixture Bay【Genshin Impact】" }
+                              }
+                            }
+                          }
+                        },
+                        {
+                          "lockupViewModel": {
+                            "contentId": "PLnotAVideoButAPlaylist",
+                            "metadata": { "lockupMetadataViewModel": { "title": { "content": "Ignored" } } }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

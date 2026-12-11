@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 # Character level caps before each ascension: ascension N lifts the cap from
 # ASCENSION_CAPS[N - 1] to the next one. Ascension 6 is the last.
@@ -392,6 +392,79 @@ class DailyNotes:
     max_realm_currency: int
     # None when the account has no Parametric Transformer, 0 when it's ready.
     transformer_ready_in_seconds: int | None
+
+
+# Exploration, from the Battle Chronicle summary (``index``).
+
+# Oculus kinds in the order the game added them. Keys match HoYoLAB's
+# ``<kind>_number`` stats, renamed where genshin.py renames them.
+OCULUS_KINDS: tuple[str, ...] = (
+    "anemoculus",
+    "geoculus",
+    "electroculus",
+    "dendroculus",
+    "hydroculus",
+    "pyroculus",
+    "lunoculus",
+    "cryoculus",
+)
+
+
+@dataclass(frozen=True)
+class AreaProgress:
+    """One sub-area inside a region, as the in-game map shows it."""
+
+    name: str
+    explored: float  # percent, one decimal
+
+
+@dataclass(frozen=True)
+class Offering:
+    """A region's Statue, reputation or tree level."""
+
+    name: str
+    level: int
+
+
+@dataclass(frozen=True)
+class RegionExploration:
+    region_id: int
+    parent_id: int
+    name: str
+    explored: float  # percent, one decimal
+    offerings: tuple[Offering, ...] = ()
+    areas: tuple[AreaProgress, ...] = ()
+    icon: str = ""
+
+
+@dataclass(frozen=True)
+class ChestCounts:
+    """Chests opened, account-wide. HoYoLAB doesn't split them by region."""
+
+    common: int = 0
+    exquisite: int = 0
+    precious: int = 0
+    luxurious: int = 0
+    remarkable: int = 0
+
+    @property
+    def total(self) -> int:
+        return self.common + self.exquisite + self.precious + self.luxurious + self.remarkable
+
+
+@dataclass(frozen=True)
+class ExplorationStats:
+    """Account-wide exploration numbers. Nothing here says which chest or quest is done."""
+
+    regions: tuple[RegionExploration, ...] = ()
+    oculi: tuple[tuple[str, int], ...] = ()  # (kind from OCULUS_KINDS, count)
+    chests: ChestCounts = field(default_factory=ChestCounts)
+    achievements: int = 0
+    waypoints: int = 0
+    domains: int = 0
+
+    def oculus(self, kind: str) -> int:
+        return dict(self.oculi).get(kind, 0)
 
 
 @dataclass(frozen=True)

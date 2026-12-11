@@ -11,6 +11,7 @@ export default defineConfig({
       "test/components.test.tsx",
       "test/derive.test.ts",
       "test/reasons.test.ts",
+      "test/guides.test.ts",
     ],
   },
 });

@@ -1,7 +1,9 @@
 # CLAUDE.md
 
 Leyline: a Python planning engine (`src/gplanner/`, CLI `gplanner`), a React app on
-Cloudflare Workers (`web/`) and a weekly n8n meta pipeline (`meta-n8n/`).
+Cloudflare Workers (`web/`), a weekly n8n meta pipeline (`meta-n8n/`) and a Chrome
+extension that reads KyoStinV's YouTube playlists for exploration tracking
+(`extension/`, plan in docs/exploration-plan.md).
 
 ## Source of truth
 docs/DESIGN.md is the design. Read it before starting any task. If the code needs to
@@ -33,8 +35,14 @@ docs/endpoints.md describes the unofficial map endpoints.
 - Web changes get Worker or UI tests in web/test/.
 
 ## Git
-- One feature or fix per branch, named feat/..., fix/..., docs/... or chore/...
-  Small commits with conventional commit messages.
+- Keep branches few. One branch per body of work, not per step: all stages of a
+  milestone, or a group of related features, go on one branch, with the fixes and
+  docs that belong to them. Named feat/..., fix/..., docs/... or chore/...
+  after the area (e.g. feat/exploration), not the step.
+- Start a new branch only for work unrelated to the open one, or for a fix that has
+  to merge before it. Don't stack a new branch on an unmerged one; add to it instead.
+- Inside a branch, keep small commits with conventional commit messages, one per
+  stage or step, so the PR still reads in order.
 - Planning numbers (milestone, stage and open-question numbers) stay out of commit
   messages, PR titles and descriptions, and code comments. DESIGN.md may use them.
 - Run git status and show me the staged files before every commit.
@@ -54,8 +62,18 @@ Web, from web/:
 - npm test (Worker and UI tests; set NODE_ENV=test if the UI tests fail locally)
 - npm run build
 
+Extension, from extension/:
+- npm ci (the PC has NODE_ENV=production set, so use npm ci --include=dev locally)
+- npm run typecheck
+- npm test
+- npm run build (load extension/dist/ unpacked in Chrome)
+
+The extension only reads the YouTube pages you open and talks only to your Worker.
+It never fetches other YouTube pages in the background. Its test fixtures are
+synthetic page data, never a saved page from a signed-in account.
+
 ## Done means
-Tests and ruff pass, and for changes under web/ the typecheck, web tests and build
-pass too. DESIGN.md matches the code. For a milestone in DESIGN.md section 16, its
+Tests and ruff pass, and for changes under web/ or extension/ their typecheck,
+tests and build pass too. DESIGN.md matches the code. For a milestone in DESIGN.md section 16, its
 "Done when" column is met, and any open question from section 15 you resolved is
 updated there.

@@ -8,6 +8,7 @@ import {
 import { beforeEach, describe, expect, it } from "vitest";
 import type {
   DashboardResponse,
+  GuidesStateResponse,
   HealthResponse,
   IngestResponse,
   LatestSnapshotResponse,
@@ -566,6 +567,72 @@ describe("Worker API, D1 & R2 integration", () => {
       body: JSON.stringify(bad),
     });
     expect(rejected.status).toBe(400);
+  });
+
+  it("keeps the exploration block through ingest and reads older snapshots as null", async () => {
+    const exploration: NonNullable<SnapshotV1["exploration"]> = {
+      as_of_utc: "2026-12-06T12:00:00+00:00",
+      achievements: 812,
+      waypoints: 410,
+      domains: 60,
+      chests: { common: 10, exquisite: 5, precious: 2, luxurious: 1, remarkable: 0, total: 18 },
+      oculi: [{ kind: "cryoculus", count: 180 }],
+      regions: [
+        {
+          id: 901,
+          parent_id: 0,
+          name: "Fixture Northland",
+          explored: 87.2,
+          icon: "https://example.invalid/n.png",
+          offerings: [{ name: "Fixture Tree", level: 12 }],
+          areas: [{ name: "Fixture Valley", explored: 100.2 }],
+        },
+      ],
+      changes: {
+        since_utc: "2026-12-05T12:00:00+00:00",
+        chests_opened: 3,
+        oculi: [{ kind: "cryoculus", gained: 2 }],
+        achievements: 1,
+        percents: [{ region: "Fixture Northland", area: null, before: 86, after: 87.2 }],
+      },
+    };
+    const res = await SELF.fetch("http://localhost/api/ingest", {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify(makeSnapshot({ exploration })),
+    });
+    expect(res.status).toBe(201);
+    const { snapshot } = (await (await SELF.fetch("http://localhost/api/dashboard")).json()) as DashboardResponse;
+    expect(snapshot.exploration).toEqual(exploration);
+
+    expect(validateSnapshotV1({ ...makeSnapshot(), exploration: undefined }).exploration).toBeNull();
+  });
+
+  it("rejects a malformed exploration block", async () => {
+    const base = {
+      as_of_utc: "2026-12-06T12:00:00+00:00",
+      achievements: 0,
+      waypoints: 0,
+      domains: 0,
+      chests: { common: 0, exquisite: 0, precious: 0, luxurious: 0, remarkable: 0, total: 0 },
+      oculi: [],
+      regions: [],
+      changes: null,
+    };
+    const bad = [
+      { ...base, oculi: [{ kind: "moonoculus", count: 1 }] },
+      { ...base, chests: { ...base.chests, common: -1 } },
+      { ...base, regions: [{ id: 1, parent_id: 0, name: "X", explored: 250, icon: "", offerings: [], areas: [] }] },
+      { ...base, changes: { since_utc: "nope", chests_opened: 0, oculi: [], achievements: 0, percents: [] } },
+    ];
+    for (const exploration of bad) {
+      const res = await SELF.fetch("http://localhost/api/ingest", {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify(makeSnapshot({ exploration } as unknown as Partial<SnapshotV1>)),
+      });
+      expect(res.status).toBe(400);
+    }
   });
 
   it("rejects a snapshot whose needs are malformed", async () => {
@@ -1337,6 +1404,155 @@ describe("Worker API, D1 & R2 integration", () => {
         authHeaders(),
       );
       expect(dupes.status).toBe(400);
+    });
+  });
+
+  describe("exploration guides", () => {
+    const SYNC_TOKEN = "test-guides-sync-token";
+    const PLAYLIST = "PLT5Qn4XaBe3w";
+
+    function playlistSync(videos: { id: string; title: string; watched?: number | null }[], complete = true) {
+      return {
+        kind: "playlist",
+        playlist_id: PLAYLIST,
+        title: "Genshin Impact - Fixture Land 7.2",
+        video_count: videos.length,
+        complete,
+        videos: videos.map((v, position) => ({
+          video_id: v.id,
+          position,
+          title: v.title,
+          duration_s: 240,
+          watched_pct: v.watched ?? null,
+        })),
+      };
+    }
+
+    async function sync(body: unknown, token = SYNC_TOKEN) {
+      return SELF.fetch("http://localhost/api/guides/sync", {
+        method: "POST",
+        headers: authHeaders(token),
+        body: JSON.stringify(body),
+      });
+    }
+
+    async function state(): Promise<GuidesStateResponse> {
+      return (await (await SELF.fetch("http://localhost/api/guides/state")).json()) as GuidesStateResponse;
+    }
+
+    it("stores a playlist, parses its region and version, and keeps watched bars", async () => {
+      const res = await sync(
+        playlistSync([
+          { id: "aaaaaaaaaa1", title: "Fixture Quest | World Quests & Puzzles", watched: 100 },
+          { id: "aaaaaaaaaa2", title: "All 90 Fixtureculus Locations", watched: null },
+        ]),
+      );
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ ok: true, kind: "playlist", count: 2 });
+
+      const body = await state();
+      expect(body.read_only).toBe(false);
+      expect(body.playlists).toMatchObject([
+        { playlist_id: PLAYLIST, region: "Fixture Land", version: "7.2", tracked: true, complete: true, video_count: 2 },
+      ]);
+      expect(body.videos.map((v) => [v.video_id, v.position])).toEqual([
+        ["aaaaaaaaaa1", 0],
+        ["aaaaaaaaaa2", 1],
+      ]);
+      expect(body.watch).toMatchObject([{ video_id: "aaaaaaaaaa1", watched_pct: 100 }]);
+    });
+
+    it("drops a video only when a full list no longer has it", async () => {
+      await sync(playlistSync([{ id: "aaaaaaaaaa1", title: "One" }, { id: "aaaaaaaaaa2", title: "Two" }]));
+      await sync(playlistSync([{ id: "aaaaaaaaaa1", title: "One" }], false));
+      expect((await state()).videos).toHaveLength(2);
+      await sync(playlistSync([{ id: "aaaaaaaaaa1", title: "One" }], true));
+      expect((await state()).videos.map((v) => v.video_id)).toEqual(["aaaaaaaaaa1"]);
+    });
+
+    it("adds a description, chapters and the furthest point from a watch page", async () => {
+      await sync(playlistSync([{ id: "aaaaaaaaaa1", title: "All 90 Fixtureculus Locations" }]));
+      const chapters = [
+        { title: "Maps Preview", start_s: 0 },
+        { title: "1 to 20", start_s: 89 },
+      ];
+      const first = await sync({ kind: "video", video_id: "aaaaaaaaaa1", duration_s: 2700, description: "Route", chapters, furthest_s: 600 });
+      expect(await first.json()).toEqual({ ok: true, kind: "video", count: 1 });
+      // An earlier position later on doesn't move the furthest point back.
+      await sync({ kind: "video", video_id: "aaaaaaaaaa1", duration_s: 2700, description: null, chapters: [], furthest_s: 120 });
+
+      const body = await state();
+      expect(body.videos[0]).toMatchObject({ duration_s: 2700, description: "Route", chapters });
+      expect(body.watch[0].furthest_s).toBe(600);
+
+      const unknown = await sync({ kind: "video", video_id: "zzzzzzzzzz9", duration_s: 10, description: null, chapters: [], furthest_s: 5 });
+      expect(await unknown.json()).toEqual({ ok: true, kind: "video", count: 0 });
+    });
+
+    it("sets, overrides and clears your own status per video and chapter", async () => {
+      await sync(playlistSync([{ id: "aaaaaaaaaa1", title: "One" }]));
+      const put = (body: unknown) =>
+        SELF.fetch("http://localhost/api/guides/progress/aaaaaaaaaa1", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+      expect((await put({ status: "done" })).status).toBe(200);
+      expect((await put({ status: "done", chapter: 2 })).status).toBe(200);
+      expect((await state()).progress.map((p) => [p.chapter, p.status])).toEqual([
+        [0, "done"],
+        [2, "done"],
+      ]);
+      await put({ status: "not_done" });
+      await put({ status: null, chapter: 2 });
+      expect((await state()).progress.map((p) => [p.chapter, p.status])).toEqual([[0, "not_done"]]);
+    });
+
+    it("untracks a playlist and answers 404 for one it never saw", async () => {
+      await sync(playlistSync([{ id: "aaaaaaaaaa1", title: "One" }]));
+      const put = (id: string) =>
+        SELF.fetch(`http://localhost/api/guides/playlists/${id}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ tracked: false }),
+        });
+      expect((await put(PLAYLIST)).status).toBe(200);
+      expect((await state()).playlists[0].tracked).toBe(false);
+      expect((await put("PLnothingHere1")).status).toBe(404);
+    });
+
+    it("shows nothing on the demo host and refuses its writes", async () => {
+      await sync(playlistSync([{ id: "aaaaaaaaaa1", title: "One" }]));
+      const demo = (await (await SELF.fetch("http://demo.example.com/api/guides/state")).json()) as GuidesStateResponse;
+      expect(demo).toEqual({ playlists: [], videos: [], watch: [], progress: [], read_only: true });
+      const write = await SELF.fetch("http://demo.example.com/api/guides/sync", {
+        method: "POST",
+        headers: authHeaders(SYNC_TOKEN),
+        body: JSON.stringify(playlistSync([{ id: "aaaaaaaaaa1", title: "One" }])),
+      });
+      expect(write.status).toBe(403);
+    });
+
+    it("needs its own token, and rejects malformed syncs and progress", async () => {
+      const good = playlistSync([{ id: "aaaaaaaaaa1", title: "One" }]);
+      expect((await sync(good, VALID_TOKEN)).status).toBe(401);
+      const bad: unknown[] = [
+        { ...good, kind: "nope" },
+        { ...good, playlist_id: "x" },
+        { ...good, videos: [{ ...good.videos[0], video_id: "short" }] },
+        { ...good, videos: [good.videos[0], good.videos[0]] },
+        { ...good, videos: [{ ...good.videos[0], watched_pct: 101 }] },
+        { kind: "video", video_id: "aaaaaaaaaa1", chapters: [{ title: "B", start_s: 9 }, { title: "A", start_s: 3 }] },
+      ];
+      for (const body of bad) {
+        expect((await sync(body)).status).toBe(400);
+      }
+      const progress = await SELF.fetch("http://localhost/api/guides/progress/aaaaaaaaaa1", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: "watched" }),
+      });
+      expect(progress.status).toBe(400);
     });
   });
 

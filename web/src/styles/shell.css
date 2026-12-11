@@ -286,7 +286,7 @@
 
 .tabbar ul {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   block-size: 100%;
   margin: 0;
   padding: 6px;

@@ -13,6 +13,7 @@ import { RosterPage } from "./pages/RosterPage.tsx";
 import { CharacterPage } from "./pages/CharacterPage.tsx";
 import { TeamsPage } from "./pages/TeamsPage.tsx";
 import { LogPage } from "./pages/LogPage.tsx";
+import { ExplorePage } from "./pages/ExplorePage.tsx";
 
 function Gate({ children }: { children: ReactNode }) {
   const { status, error, refresh } = usePlanner();
@@ -76,6 +77,7 @@ export const appRoutes: RouteObject[] = [
       { path: "roster", element: <RosterPage /> },
       { path: "roster/:charKey", element: <CharacterPage /> },
       { path: "teams", element: <TeamsPage /> },
+      { path: "explore", element: <ExplorePage /> },
       { path: "log", element: <LogPage /> },
       { path: "*", element: <NotFound /> },
     ],
