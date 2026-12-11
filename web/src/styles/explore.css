@@ -402,26 +402,51 @@
   background: var(--ok);
 }
 
+/* Each area is a picture tile: its own place, then how far it is. */
 .area-list {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr));
-  gap: var(--s-4) var(--s-6);
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr));
+  gap: var(--s-5) var(--s-4);
   margin: 0;
   padding: 0;
   list-style: none;
-}
-
-.explore-columns > :only-child .area-list {
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
 }
 
 .area-list li {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   grid-template-areas:
+    "art art"
     "name pct"
     "meter meter";
   gap: var(--s-2) var(--s-3);
+}
+
+.area-art {
+  grid-area: art;
+  position: relative;
+  display: block;
+  aspect-ratio: 16 / 9;
+  margin-block-end: var(--s-1);
+  border-radius: 12px;
+  overflow: hidden;
+  background:
+    repeating-radial-gradient(ellipse 120% 90% at 70% 40%, transparent 0 14px, color-mix(in oklab, var(--el) 14%, transparent) 14px 15px),
+    var(--ink-2);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.08);
+}
+
+.area-img {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  max-inline-size: none;
+  object-fit: cover;
+}
+
+.area-list li.is-done .area-img {
+  filter: saturate(0.55) brightness(0.8);
 }
 
 .area-name {
@@ -1045,6 +1070,15 @@
 
   .collected-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .area-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--s-4) var(--s-3);
+  }
+
+  .area-list li {
+    font-size: var(--step--1);
   }
 
   .guide-row {

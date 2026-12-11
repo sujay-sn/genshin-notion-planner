@@ -1,16 +1,60 @@
-import type { CSSProperties } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import type { RegionExplorationSnapshot } from "../types/snapshot.ts";
 
 /**
- * HoYoLAB's painting of a region. Snapshots made before gplanner kept it only have the
- * emblem, whose name differs from the painting's by one word, so that stands in for it.
+ * HD art for regions and areas, keyed by name: WebP copies that scripts/region-art.mjs
+ * writes to public/art/regions/ (kept out of git). Empty when the script hasn't run.
  */
-export function regionArt(region: Pick<RegionExplorationSnapshot, "icon" | "background">): string | null {
+export type RegionArtManifest = Record<string, { card: string; hero?: string; source?: string }>;
+
+let manifestLoad: Promise<RegionArtManifest> | null = null;
+
+export function loadRegionArtManifest(): Promise<RegionArtManifest> {
+  manifestLoad ??= fetch("/art/regions/manifest.json", { headers: { Accept: "application/json" } })
+    .then((res) => (res.ok ? (res.json() as Promise<RegionArtManifest>) : {}))
+    .catch(() => ({}));
+  return manifestLoad;
+}
+
+/** The manifest, or null while it loads (so the page doesn't flash the small art first). */
+export function useRegionArtManifest(): RegionArtManifest | null {
+  const [manifest, setManifest] = useState<RegionArtManifest | null>(null);
+  useEffect(() => {
+    let alive = true;
+    void loadRegionArtManifest().then((m) => {
+      if (alive) setManifest(m);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+  return manifest;
+}
+
+/**
+ * A region's art: the HD copy when the manifest has one ("hero" for the stage, "card" for
+ * the smaller cards), else HoYoLAB's painting. Snapshots made before gplanner kept the
+ * painting only have the emblem, whose name differs from the painting's by one word.
+ * Null while the manifest is still loading.
+ */
+export function regionArt(
+  region: Pick<RegionExplorationSnapshot, "name" | "icon" | "background">,
+  manifest: RegionArtManifest | null,
+  size: "hero" | "card" = "hero",
+): string | null {
+  if (manifest === null) return null;
+  const hd = manifest[region.name];
+  if (hd) return size === "hero" ? (hd.hero ?? hd.card) : hd.card;
   if (region.background) return region.background;
   if (region.icon && region.icon.includes("UI_ChapterIcon_")) {
     return region.icon.replace("UI_ChapterIcon_", "UI_ChapterBackground_");
   }
   return null;
+}
+
+/** An area's HD art, when the manifest has it. */
+export function areaArt(name: string, manifest: RegionArtManifest | null): string | null {
+  return manifest?.[name]?.card ?? null;
 }
 
 /**

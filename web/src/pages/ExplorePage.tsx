@@ -10,7 +10,13 @@ import { useSceneArt } from "../app/Shell.tsx";
 import { Img } from "../components/Art.tsx";
 import { GuideLibrary, HeroNext, NextUpList, useGuideViews } from "../components/Guides.tsx";
 import { Icon } from "../components/Icon.tsx";
-import { regionArt, regionTint } from "../lib/regions.ts";
+import {
+  areaArt,
+  regionArt,
+  regionTint,
+  useRegionArtManifest,
+  type RegionArtManifest,
+} from "../lib/regions.ts";
 import { formatInTimeZone } from "../lib/time.ts";
 
 const OCULUS_NAMES: Record<OculusKind, string> = {
@@ -181,10 +187,12 @@ function RegionRail({
   groups,
   selectedId,
   onSelect,
+  manifest,
 }: {
   groups: RegionGroup[];
   selectedId: number;
   onSelect: (id: number) => void;
+  manifest: RegionArtManifest | null;
 }) {
   const listRef = useRef<HTMLUListElement>(null);
   const index = groups.findIndex((g) => g.region.id === selectedId);
@@ -205,7 +213,7 @@ function RegionRail({
         {groups.map((g) => {
           const pct = regionPct(g);
           const selected = g.region.id === selectedId;
-          const art = regionArt(g.region);
+          const art = regionArt(g.region, manifest, "card");
           return (
             <li key={g.region.id} data-region={g.region.id} style={regionTint(g.region.name)}>
               <button
@@ -259,7 +267,7 @@ function RegionFacts({ group, guidesDone }: { group: RegionGroup; guidesDone: st
   );
 }
 
-function AreaSection({ group }: { group: RegionGroup }) {
+function AreaSection({ group, manifest }: { group: RegionGroup; manifest: RegionArtManifest | null }) {
   const rows = [...areaRows(group)].sort((a, b) => a.explored - b.explored);
   const offerings = group.region.offerings.filter((o) => o.level > 0);
   return (
@@ -272,6 +280,7 @@ function AreaSection({ group }: { group: RegionGroup }) {
         <ul className="area-list">
           {rows.map((a) => (
             <li key={a.name} className={isFinished(a.explored) ? "is-done" : undefined}>
+              <AreaPicture src={areaArt(a.name, manifest)} />
               <span className="area-name">{a.name}</span>
               <span className="area-pct num">{percent(a.explored)}</span>
               <Meter value={a.explored} label={`${a.name} explored`} />
@@ -291,6 +300,14 @@ function AreaSection({ group }: { group: RegionGroup }) {
         </ul>
       ) : null}
     </section>
+  );
+}
+
+function AreaPicture({ src }: { src: string | null }) {
+  return (
+    <span className="area-art" aria-hidden="true">
+      {src ? <Img src={src} alt="" className="area-img" /> : null}
+    </span>
   );
 }
 
@@ -382,6 +399,7 @@ export function ExplorePage() {
   const guides = useGuideViews(matches);
   const exploration = snapshot?.exploration ?? null;
   const [picked, setPicked] = useState<number | null>(null);
+  const manifest = useRegionArtManifest();
 
   const activeView = guides.views.find((v) => v.playlist.playlist_id === guides.active) ?? null;
   // Regions your tracked playlists cover lead, the active playlist's first.
@@ -399,7 +417,7 @@ export function ExplorePage() {
   const fallback =
     allGroups.find((g) => g.region.name === nextRegion && !groupFinished(g)) ?? railGroups[0] ?? allGroups[0] ?? null;
   const selected = allGroups.find((g) => g.region.id === picked) ?? fallback;
-  const art = selected ? regionArt(selected.region) : null;
+  const art = selected ? regionArt(selected.region, manifest) : null;
   useSceneArt(art);
   if (!snapshot) return null;
   const tz = snapshot.local_tz;
@@ -452,7 +470,7 @@ export function ExplorePage() {
           <RegionFacts group={selected} guidesDone={total > 0 ? `${done} of ${total}` : null} />
           {upHere[0] ? <HeroNext item={upHere[0]} onSet={guides.onSet} readOnly={guides.readOnly} /> : null}
         </div>
-        <RegionRail groups={rail} selectedId={selected.region.id} onSelect={setPicked} />
+        <RegionRail groups={rail} selectedId={selected.region.id} onSelect={setPicked} manifest={manifest} />
       </section>
 
       <div className="explore-tools">
@@ -466,7 +484,7 @@ export function ExplorePage() {
       </div>
 
       <div className="explore-columns">
-        <AreaSection group={selected} />
+        <AreaSection group={selected} manifest={manifest} />
         {upHere.length > 1 ? (
           <section className="explore-section" aria-labelledby="after-heading">
             <div className="explore-head">

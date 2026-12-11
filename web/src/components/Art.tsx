@@ -1,6 +1,6 @@
 import { useState, type CSSProperties, type ReactNode } from "react";
 import type { CharacterEntrySnapshot } from "../types/snapshot.ts";
-import { getCharacterInitials, getElementStyle, sanitizeHttpUrl } from "../lib/elements.ts";
+import { getCharacterInitials, getElementStyle, sanitizeImageSrc } from "../lib/elements.ts";
 import { characterArt } from "../lib/derive.ts";
 
 /** An external image that fades in when loaded and disappears cleanly if it fails. */
@@ -19,7 +19,7 @@ export function Img({
   fallback?: ReactNode;
   eager?: boolean;
 }) {
-  const safe = sanitizeHttpUrl(src ?? null);
+  const safe = sanitizeImageSrc(src ?? null);
   const [state, setState] = useState<"loading" | "ok" | "broken">("loading");
   const [lastSrc, setLastSrc] = useState(safe);
   if (safe !== lastSrc) {

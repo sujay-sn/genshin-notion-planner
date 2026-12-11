@@ -144,3 +144,12 @@ export function formatRarityStars(rarity: number | null | undefined): string {
   const clamped = Math.min(Math.max(Math.round(rarity), 1), 5);
   return "★".repeat(clamped);
 }
+
+/**
+ * An image source: a safe http(s) URL, or a path on this site such as
+ * /art/regions/natlan-2560.webp (letters, digits, - _ . / only; never //host).
+ */
+export function sanitizeImageSrc(raw: string | null | undefined): string | null {
+  if (typeof raw === "string" && /^\/(?!\/)[\w\-./]+$/.test(raw) && !raw.includes("..")) return raw;
+  return sanitizeHttpUrl(raw);
+}

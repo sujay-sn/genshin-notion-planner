@@ -366,15 +366,33 @@ describe("done from the account, and next up", () => {
   });
 });
 
-describe("region paintings", () => {
-  it("uses the painting, else works it out from the emblem, else has none", async () => {
-    const { regionArt } = await import("../src/lib/regions.ts");
-    expect(regionArt({ icon: "https://example.invalid/UI_ChapterIcon_A.png", background: "https://example.invalid/bg.png" })).toBe(
+describe("region art", () => {
+  it("prefers the HD copy, else HoYoLAB's painting, else works it out from the emblem", async () => {
+    const { regionArt, areaArt } = await import("../src/lib/regions.ts");
+    const manifest = { A: { card: "/art/regions/a-720.webp", hero: "/art/regions/a-2560.webp" } };
+    const region = { name: "A", icon: "https://example.invalid/city_icon/UI_ChapterIcon_A.png" };
+    expect(regionArt(region, manifest)).toBe("/art/regions/a-2560.webp");
+    expect(regionArt(region, manifest, "card")).toBe("/art/regions/a-720.webp");
+    expect(regionArt({ ...region, name: "B", background: "https://example.invalid/bg.png" }, manifest)).toBe(
       "https://example.invalid/bg.png",
     );
-    expect(regionArt({ icon: "https://example.invalid/city_icon/UI_ChapterIcon_A.png" })).toBe(
-      "https://example.invalid/city_icon/UI_ChapterBackground_A.png",
-    );
-    expect(regionArt({ icon: "" })).toBeNull();
+    expect(regionArt({ ...region, name: "B" }, {})).toBe("https://example.invalid/city_icon/UI_ChapterBackground_A.png");
+    expect(regionArt({ name: "B", icon: "" }, {})).toBeNull();
+    // Nothing until the manifest has loaded, so the small art never flashes first.
+    expect(regionArt(region, null)).toBeNull();
+    expect(areaArt("A", manifest)).toBe("/art/regions/a-720.webp");
+    expect(areaArt("Z", manifest)).toBeNull();
+  });
+});
+
+describe("image sources", () => {
+  it("allows paths on this site and http(s) URLs, nothing else", async () => {
+    const { sanitizeImageSrc } = await import("../src/lib/elements.ts");
+    expect(sanitizeImageSrc("/art/regions/natlan-2560.webp")).toBe("/art/regions/natlan-2560.webp");
+    expect(sanitizeImageSrc("https://example.invalid/a.png")).toBe("https://example.invalid/a.png");
+    expect(sanitizeImageSrc("//evil.invalid/a.png")).toBeNull();
+    expect(sanitizeImageSrc("/art/../secret")).toBeNull();
+    expect(sanitizeImageSrc("javascript:alert(1)")).toBeNull();
+    expect(sanitizeImageSrc("art/x.png")).toBeNull();
   });
 });
