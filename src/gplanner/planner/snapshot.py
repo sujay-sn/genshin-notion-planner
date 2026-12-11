@@ -33,6 +33,7 @@ from gplanner.planner.exploration import (
     changes_to_dict,
     exploration_to_dict,
 )
+from gplanner.planner.guide_status import guide_facts
 from gplanner.planner.keys import material_key
 from gplanner.planner.recommend import (
     CharacterEvaluation,
@@ -672,9 +673,33 @@ def build_snapshot(
         ),
         "materials": _serialize_materials(materials),
         "exploration": _serialize_exploration(now_utc, exploration, exploration_changes),
-        "guides": guides_to_dict(guides) if guides is not None else None,
+        "guides": _serialize_guides(guides, exploration),
         "warnings": [str(w) for w in warnings],
     }
+
+
+def _serialize_guides(
+    guides: GuidesData | None, exploration: ExplorationStats | None
+) -> dict[str, Any] | None:
+    """The matches, plus what the account's numbers prove done. The app adds your ticks."""
+    if guides is None:
+        return None
+    facts = guide_facts(guides, exploration)
+    block = guides_to_dict(guides)
+    for video in block["videos"]:
+        video["auto_done"] = facts.auto_done.get(video["video_id"])
+    block["oculi"] = [
+        {
+            "element": o.element,
+            "collected": o.collected,
+            "tracked_total": o.tracked_total,
+            "routes": o.routes,
+        }
+        for o in facts.oculi
+    ]
+    block["playlist_areas"] = {pid: list(names) for pid, names in facts.playlist_areas.items()}
+    block["unmatched_areas"] = list(facts.unmatched_areas)
+    return block
 
 
 def _serialize_exploration(
