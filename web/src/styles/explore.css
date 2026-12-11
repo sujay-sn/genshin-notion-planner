@@ -14,7 +14,19 @@
 
 /* ---------- stage ---------- */
 
+/* The stage runs edge to edge, so keep its full-width art from adding a sideways scroll. */
+html:has(.explore) {
+  overflow-x: clip;
+}
+
+/*
+ * Full-bleed: the stage breaks out of the page column to the screen's edges and fills the
+ * window's height, running up behind the floating nav. Its content still lines up with
+ * the page column, and its foot fades into the page.
+ */
 .stage {
+  --page-top: calc(var(--nav-h) + 48px);
+  --column-inset: max(var(--gutter), calc((100vw - var(--page-max)) / 2));
   position: relative;
   isolation: isolate;
   display: grid;
@@ -22,13 +34,12 @@
   grid-template-areas: "copy rail";
   align-items: end;
   gap: var(--s-6);
-  min-block-size: clamp(440px, 62vh, 620px);
-  padding: clamp(1.5rem, 3.5vw, 3rem);
-  border-radius: var(--r-plate);
+  inline-size: 100vw;
+  min-block-size: max(560px, 100svh);
+  margin-inline: calc(50% - 50vw);
+  margin-block-start: calc(-1 * var(--page-top));
+  padding: calc(var(--page-top) + var(--s-6)) var(--column-inset) clamp(2.5rem, 6vh, 4.5rem);
   overflow: hidden;
-  box-shadow:
-    0 40px 80px -40px rgb(0 0 0 / 0.9),
-    inset 0 0 0 1px rgb(255 255 255 / 0.08);
 }
 
 .stage-art-frame {
@@ -45,7 +56,7 @@
   block-size: 100%;
   max-inline-size: none;
   object-fit: cover;
-  object-position: 70% 55%;
+  object-position: 60% 40%;
 }
 
 .stage-art[data-state="ok"] {
@@ -68,14 +79,15 @@
     var(--ink-1);
 }
 
-/* Shade the left and the floor so the copy and the cards read on any painting. */
+/* Shade the left, the top under the nav and the floor, which fades into the page. */
 .stage-art-frame::after {
   content: "";
   position: absolute;
   inset: 0;
   background:
-    linear-gradient(90deg, rgb(8 12 26 / 0.86) 0%, rgb(8 12 26 / 0.55) 38%, transparent 66%),
-    linear-gradient(0deg, rgb(8 12 26 / 0.75) 0%, transparent 46%);
+    linear-gradient(90deg, rgb(8 12 26 / 0.8) 0%, rgb(8 12 26 / 0.45) 34%, transparent 62%),
+    linear-gradient(180deg, rgb(8 12 26 / 0.55) 0%, transparent 22%),
+    linear-gradient(0deg, var(--ink-0) 0%, rgb(11 16 32 / 0.6) 20%, transparent 50%);
 }
 
 .stage-copy {
@@ -87,7 +99,7 @@
 }
 
 .stage-copy h1 {
-  font-size: clamp(3rem, 2rem + 4vw, 5.25rem);
+  font-size: clamp(3.25rem, 2rem + 5vw, 7rem);
   line-height: 0.95;
   letter-spacing: 0;
   text-shadow: 0 2px 24px rgb(0 0 0 / 0.55);
@@ -176,7 +188,7 @@
 .rail-list {
   display: grid;
   grid-auto-flow: column;
-  grid-auto-columns: clamp(118px, 11vw, 150px);
+  grid-auto-columns: clamp(130px, 11vw, 190px);
   gap: var(--s-3);
   margin: 0;
   padding: var(--s-2) var(--s-1);
@@ -977,6 +989,13 @@
 .oc-lunoculus { --oc: #d6cff5; }
 .oc-cryoculus { --oc: var(--el-cryo); }
 
+/* Under 760px the nav moves to the bottom and the page starts closer to the top. */
+@media (max-width: 759px) {
+  .stage {
+    --page-top: max(20px, env(safe-area-inset-top, 0px));
+  }
+}
+
 /* ---------- tablets ---------- */
 
 @media (max-width: 1080px) {
@@ -1004,16 +1023,15 @@
     display: block;
     min-block-size: 0;
     padding: 0;
-    border-radius: 0;
-    margin-inline: calc(-1 * var(--gutter));
     overflow: visible;
-    box-shadow: none;
   }
 
   .stage-art-frame {
     position: relative;
     z-index: 0;
-    aspect-ratio: 5 / 4;
+    aspect-ratio: 4 / 5;
+    max-block-size: 62svh;
+    inline-size: 100%;
     overflow: hidden;
   }
 
