@@ -29,6 +29,12 @@ A small Chrome extension that reads KyoStinV's Genshin region playlists as you o
 
 After a code change, run `npm run build` again and press the reload button on the extension's card in `chrome://extensions`.
 
+## What happens to what it reads
+
+- The `guides-match` workflow in `meta-n8n/` matches each video to Project Amber's quests and achievements, and works out prerequisites from the descriptions the extension saved. Open a video once for its description to count.
+- `gplanner run` adds those matches to the plan, along with which videos your exploration numbers already prove done.
+- The Explore page groups the videos by quest series, ticks off what's proven done, and lists what to do next, oldest version first.
+
 ## Checks
 
 ```
