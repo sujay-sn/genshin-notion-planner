@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
 import type { GuidePlaylist, GuidesMatchSnapshot, GuidesStateResponse, GuideStatus } from "../types/snapshot.ts";
 import {
@@ -25,6 +25,7 @@ import {
 } from "../lib/guides.ts";
 import { Icon } from "./Icon.tsx";
 import { LiquidGlass } from "./LiquidGlass.tsx";
+import { Plate } from "./Plate.tsx";
 
 function clock(seconds: number): string {
   const s = Math.floor(seconds);
@@ -216,18 +217,19 @@ function VideoItem({
   );
 }
 
-function Ring({ pct, label, size = "md" }: { pct: number; label: string; size?: "md" | "lg" }) {
+/** The playlist's region painting, lit as far as the playlist is done. */
+function Thumb({ pct, label, art }: { pct: number; label: string; art: string | null }) {
   return (
     <span
-      className={`guide-ring${size === "lg" ? " is-lg" : ""}${pct >= 100 ? " is-done" : ""}`}
+      className={`guide-thumb${pct >= 100 ? " is-done" : ""}`}
       role="meter"
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={pct}
       aria-label={label}
-      style={{ "--pct": `${pct}` } as CSSProperties}
     >
-      <span className="num">{pct}%</span>
+      <Plate src={art} pct={pct} />
+      <span className="guide-thumb-pct num">{pct}%</span>
     </span>
   );
 }
@@ -238,12 +240,14 @@ function PlaylistBlock({
   readOnly,
   onSet,
   isActive,
+  art,
 }: {
   view: PlaylistView;
   own: Map<string, GuideStatus>;
   readOnly: boolean;
   onSet: SetStatus;
   isActive: boolean;
+  art: string | null;
 }) {
   const { playlist } = view;
   const [open, setOpen] = useState(isActive);
@@ -281,7 +285,7 @@ function PlaylistBlock({
   return (
     <article className={`guide-playlist${open ? " is-open" : ""}${isActive ? " is-active" : ""}`}>
       <header className="guide-head">
-        <Ring pct={pct} label={`${playlist.title} done`} />
+        <Thumb pct={pct} label={`${playlist.title} done`} art={art} />
         <div className="guide-head-copy">
           <h3>{playlistName(playlist)}</h3>
           <p className="muted">
@@ -467,7 +471,16 @@ const OCULUS_LABELS: Record<string, string> = {
 };
 
 /** The playlists, each grouped by kind. Next up lives in the page's hero, not here. */
-export function GuideLibrary({ guides, matches }: { guides: GuideViews; matches: GuidesMatchSnapshot | null }) {
+export function GuideLibrary({
+  guides,
+  matches,
+  artFor = () => null,
+}: {
+  guides: GuideViews;
+  matches: GuidesMatchSnapshot | null;
+  /** The painting of a playlist's region, when the snapshot has one. */
+  artFor?: (region: string | null) => string | null;
+}) {
   const { load, own, views, readOnly, onSet, saveError, active } = guides;
   const oculi = matches?.oculi ?? [];
   // The playlist Next up draws from comes first; the rest keep their order.
@@ -478,7 +491,7 @@ export function GuideLibrary({ guides, matches }: { guides: GuideViews; matches:
   const unmatched = matches?.unmatched_areas ?? [];
   return (
     <section className="explore-section" aria-labelledby="guides-heading">
-      <div className="section-head">
+      <div className="explore-head">
         <h2 id="guides-heading">Guides</h2>
         <p className="muted">KyoStinV's region playlists</p>
       </div>
@@ -539,6 +552,7 @@ export function GuideLibrary({ guides, matches }: { guides: GuideViews; matches:
               readOnly={readOnly}
               onSet={onSet}
               isActive={view.playlist.playlist_id === active}
+              art={artFor(view.playlist.region)}
             />
           ))}
         </div>

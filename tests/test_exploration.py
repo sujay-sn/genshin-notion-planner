@@ -56,6 +56,7 @@ def test_fixture_reads_into_regions_areas_oculi_and_chests() -> None:
         AreaProgress("Fixture Valley", 74.5),
     )
     assert [o.name for o in north.offerings] == ["Fixture Tree", "Reputation"]
+    assert north.background == "https://example.invalid/northland-bg.png"
     assert stats.oculus("cryoculus") == 180
     assert stats.oculus("lunoculus") == 150
     assert stats.chests == ChestCounts(2100, 1400, 520, 160, 90)

@@ -365,3 +365,16 @@ describe("done from the account, and next up", () => {
     expect(minutesLeft(view.videos[0])).toBe(10);
   });
 });
+
+describe("region paintings", () => {
+  it("uses the painting, else works it out from the emblem, else has none", async () => {
+    const { regionArt } = await import("../src/components/Plate.tsx");
+    expect(regionArt({ icon: "https://example.invalid/UI_ChapterIcon_A.png", background: "https://example.invalid/bg.png" })).toBe(
+      "https://example.invalid/bg.png",
+    );
+    expect(regionArt({ icon: "https://example.invalid/city_icon/UI_ChapterIcon_A.png" })).toBe(
+      "https://example.invalid/city_icon/UI_ChapterBackground_A.png",
+    );
+    expect(regionArt({ icon: "" })).toBeNull();
+  });
+});

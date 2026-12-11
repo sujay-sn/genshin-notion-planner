@@ -1,47 +1,216 @@
 /*
- * Explore: one glass plate for what to watch next, then flat sections.
- * Gold marks only what to act on (Next up, the focus region, watched videos to confirm);
- * nations tint their own meters; everything else stays neutral.
+ * Explore: a field atlas. Every region is its HoYoLAB painting, lit as far as it's
+ * explored and washed out in ink beyond, with a fine gold line where the light stops.
+ * That reveal is the page's one bold idea; everything around it stays quiet. Gold marks
+ * only the reveal edge, Next up and watched videos to confirm.
  */
 
+@property --reveal {
+  syntax: "<percentage>";
+  inherits: true;
+  initial-value: 0%;
+}
+
 .explore {
+  --thumb-w: 112px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--s-7);
 }
 
+/* ---------- plate ---------- */
+
+.plate {
+  --reveal: var(--pct);
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: 14px;
+  background: var(--ink-1);
+  outline: 1px solid rgb(255 255 255 / 0.07);
+  outline-offset: -1px;
+}
+
+.plate-art {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+}
+
+.plate-ink,
+.plate-lit {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  max-inline-size: none;
+  object-fit: cover;
+  object-position: 72% 50%;
+  /* Some paintings fade out at their left edge; zooming from the right keeps that out of frame. */
+  scale: 1.24;
+  transform-origin: 100% 50%;
+}
+
+/* Unexplored reads as a cold blueprint of the place: the same painting, one blue ink. */
+.plate-ink {
+  filter: grayscale(1) sepia(0.55) hue-rotate(178deg) saturate(1.6) brightness(0.7) contrast(1.1);
+}
+
+.plate-lit {
+  clip-path: inset(0 calc(100% - var(--reveal)) 0 0);
+}
+
+/* A cold ink tint over what's still unexplored. */
+.plate-art::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent var(--reveal), rgb(10 18 44 / 0.3) var(--reveal));
+  pointer-events: none;
+}
+
+.plate-edge {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: var(--reveal);
+  z-index: 1;
+  inline-size: 1px;
+  translate: -0.5px 0;
+  background: linear-gradient(180deg, transparent, var(--gold) 16%, var(--gold) 84%, transparent);
+  box-shadow: 0 0 12px 1px rgb(233 196 125 / 0.65);
+}
+
+.plate.is-dark .plate-edge,
+.plate.is-lit .plate-edge {
+  display: none;
+}
+
+/* Regions without a painting: contour lines, warmed where explored. */
+.plate.is-blank .plate-art {
+  background:
+    repeating-radial-gradient(ellipse 120% 90% at 26% 64%, transparent 0 13px, rgb(214 222 255 / 0.08) 13px 14px),
+    repeating-radial-gradient(ellipse 90% 120% at 80% 22%, transparent 0 17px, rgb(214 222 255 / 0.05) 17px 18px),
+    var(--ink-1);
+}
+
+.plate.is-blank .plate-art::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: rgb(233 196 125 / 0.1);
+  clip-path: inset(0 calc(100% - var(--reveal)) 0 0);
+}
+
+.plate.is-blank .plate-art::after {
+  display: none;
+}
+
+.plate.is-intro {
+  animation: plate-reveal 1700ms var(--ease-out) 250ms both;
+}
+
+@keyframes plate-reveal {
+  from {
+    --reveal: 0%;
+  }
+  to {
+    --reveal: var(--pct);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .plate.is-intro {
+    animation: none;
+  }
+}
+
 /* ---------- hero ---------- */
 
 .explore-hero {
+  --next-w: min(29rem, 40%);
   position: relative;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--s-5);
-  align-items: center;
 }
 
-.explore-hero.has-figure {
-  grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr);
+.hero-plate {
+  aspect-ratio: 21 / 9;
+  min-block-size: 360px;
+  max-block-size: 560px;
+  inline-size: 100%;
+  border-radius: var(--r-plate);
 }
 
-.explore-hero-copy {
-  position: relative;
+.hero-plate .plate-ink,
+.hero-plate .plate-lit {
+  object-position: 100% 62%;
+  scale: 1.32;
+}
+
+/* A scrim under the copy so the name reads on any painting. */
+.hero-plate::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background:
+    linear-gradient(180deg, transparent 40%, rgb(8 12 26 / 0.82)),
+    linear-gradient(90deg, rgb(8 12 26 / 0.45), transparent 50%);
+}
+
+.hero-plate-copy {
+  position: absolute;
+  inset-inline-start: clamp(1.25rem, 4vw, 3rem);
+  inset-block-end: clamp(1.25rem, 3.5vw, 2.75rem);
   z-index: 2;
   display: grid;
-  gap: var(--s-4);
-  justify-items: start;
+  gap: var(--s-2);
+  max-inline-size: 60%;
 }
 
-.explore-title {
+.explore-hero.has-plate .hero-plate-copy {
+  max-inline-size: calc(100% - var(--next-w) - clamp(2.5rem, 7vw, 6rem));
+}
+
+.hero-plate-copy h1 {
   font-size: var(--step-5);
   line-height: 0.95;
   letter-spacing: -0.01em;
-  text-shadow: 0 2px 30px rgb(0 0 0 / 0.45);
+  text-shadow: 0 2px 30px rgb(0 0 0 / 0.5);
+}
+
+.hero-plate-copy p {
+  color: color-mix(in oklab, var(--text-2) 55%, var(--text));
+  font-size: var(--step-1);
+  text-shadow: var(--text-halo);
+}
+
+/* Next up sits on the painting, overhanging its lower edge. */
+.explore-hero .next-plate {
+  position: absolute;
+  inset-inline-end: clamp(1rem, 3vw, 2.5rem);
+  inset-block-end: calc(-1 * var(--s-7));
+  z-index: 3;
+  inline-size: var(--next-w);
+}
+
+.explore-hero.has-plate {
+  margin-block-end: var(--s-7);
 }
 
 .explore-meta {
-  color: color-mix(in oklab, var(--text-2) 70%, var(--text));
-  text-shadow: var(--text-halo);
+  color: var(--text-2);
+  font-size: var(--step--1);
+}
+
+.explore-hero + .explore-meta,
+.explore-hero + .explore-changes {
+  margin-block-start: calc(var(--s-4) - var(--s-7));
+}
+
+.explore-hero.has-plate + .explore-meta,
+.explore-hero.has-plate + .explore-changes {
+  margin-block-start: calc(var(--s-4) - 2 * var(--s-7));
+  max-inline-size: calc(100% - var(--next-w) - 4rem);
 }
 
 .explore-changes {
@@ -59,9 +228,8 @@
 }
 
 .change-list li {
-  padding: 0.3rem 0.75rem;
+  padding: 0.25rem 0.7rem;
   border-radius: var(--r-chip);
-  background: rgb(10 15 30 / 0.6);
   border: 1px solid color-mix(in oklab, var(--ok) 35%, transparent);
   color: var(--text);
   font-size: var(--step--1);
@@ -174,105 +342,135 @@
   text-underline-offset: 3px;
 }
 
-/* The region the active playlist covers, standing where Today puts its character. */
+/* ---------- section heads ---------- */
 
-.focus-region {
-  position: relative;
-  display: grid;
-  justify-items: center;
-  gap: var(--s-2);
-  padding-block: var(--s-5);
-  text-align: center;
+.explore-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s-2) var(--s-4);
+  margin-block-end: var(--s-5);
 }
 
-.focus-region::before {
-  content: "";
-  position: absolute;
-  inset: 0 8%;
-  z-index: -1;
-  pointer-events: none;
-  background: radial-gradient(closest-side at 50% 38%, color-mix(in oklab, var(--el) 40%, transparent), transparent 75%);
-  filter: blur(34px);
-}
-
-.focus-region-emblem-frame {
-  display: grid;
-  place-items: center;
-  inline-size: clamp(130px, 13vw, 176px);
-  aspect-ratio: 1;
-  margin-block-end: var(--s-2);
-  border-radius: 50%;
-  border: 1px solid color-mix(in oklab, var(--el) 42%, transparent);
-  background:
-    radial-gradient(closest-side, transparent 84%, color-mix(in oklab, var(--el) 16%, transparent) 99%, transparent),
-    radial-gradient(closest-side, color-mix(in oklab, var(--el) 22%, transparent), rgb(8 12 26 / 0.55));
-  box-shadow:
-    0 0 70px -12px color-mix(in oklab, var(--el) 50%, transparent),
-    inset 0 0 50px -18px color-mix(in oklab, var(--el) 55%, transparent);
-}
-
-.focus-region-emblem {
-  inline-size: 64%;
-  block-size: 64%;
-  object-fit: contain;
-  filter: drop-shadow(0 0 16px color-mix(in oklab, var(--el) 55%, transparent));
-}
-
-.focus-region-name {
-  font-family: var(--font-display);
+.explore-head h2 {
   font-size: var(--step-3);
-  line-height: 1.1;
-  text-shadow: var(--text-halo);
 }
 
-.focus-region-pct {
-  font-family: var(--font-display);
-  font-size: var(--step-4);
-  line-height: 1;
-  color: var(--gold);
-  text-shadow: 0 2px 24px rgb(0 0 0 / 0.5);
-}
-
-.focus-region .meter {
-  inline-size: min(220px, 80%);
-}
-
-.focus-region .meter > span {
-  background: linear-gradient(90deg, var(--gold-deep), var(--gold));
-}
-
-.focus-region-left {
-  color: color-mix(in oklab, var(--text-2) 70%, var(--text));
+.explore-head .muted {
   font-size: var(--step--1);
-  text-shadow: var(--text-halo);
 }
 
-/* ---------- shared ---------- */
+/* ---------- atlas ---------- */
 
-.explore-section .section-head h2 {
+.atlas {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr));
+  gap: var(--s-6) var(--s-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.atlas-item {
+  display: grid;
+  grid-template-areas:
+    "plate"
+    "caption";
+  gap: var(--s-3);
+  align-content: start;
+}
+
+.atlas-plate-button {
+  grid-area: plate;
+  display: block;
+  padding: 0;
+  border: 0;
+  border-radius: 14px;
+  background: none;
+  cursor: pointer;
+}
+
+.atlas-plate-button .plate {
+  aspect-ratio: 4 / 3;
+  transition: translate var(--dur) var(--ease-out);
+}
+
+.atlas-plate-button:hover .plate {
+  translate: 0 -3px;
+}
+
+.atlas-plate-button:hover .plate-edge {
+  box-shadow: 0 0 18px 2px rgb(233 196 125 / 0.85);
+}
+
+.atlas-plate-button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+
+.atlas-caption {
+  grid-area: caption;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 2px var(--s-3);
+}
+
+.atlas-caption h3 {
+  font-size: var(--step-1);
+}
+
+.atlas-pct {
+  font-weight: 650;
+}
+
+.atlas-left {
+  grid-column: 1 / -1;
+  color: var(--text-3);
+  font-size: var(--step--1);
+}
+
+.atlas-item.is-focus .atlas-pct {
+  color: var(--gold);
+}
+
+.atlas-item.is-done .atlas-pct {
+  color: var(--ok);
+}
+
+/* An opened region takes the whole row: its painting beside its areas. */
+.atlas-item.is-open {
+  grid-column: 1 / -1;
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
+  grid-template-areas:
+    "plate caption"
+    "plate detail";
+  grid-template-rows: auto 1fr;
+  gap: var(--s-3) var(--s-6);
+  padding-block: var(--s-2);
+}
+
+.atlas-item.is-open .atlas-caption h3 {
   font-size: var(--step-3);
 }
 
-.explore-section .section-head .muted {
-  text-shadow: var(--text-halo);
+.atlas-item.is-open .atlas-pct {
+  font-size: var(--step-2);
 }
 
-/* One quiet surface per list; rows inside it are split by hairlines, not boxed. */
-.region-list,
-.guide-playlist {
-  border-radius: var(--r-panel);
-  background: rgb(13 19 36 / 0.78);
-  border: 1px solid var(--line);
-  box-shadow: 0 18px 50px -30px rgb(0 0 0 / 0.8);
-  -webkit-backdrop-filter: blur(14px);
-  backdrop-filter: blur(14px);
+.atlas-detail {
+  grid-area: detail;
+  display: grid;
+  align-content: start;
+  gap: var(--s-4);
 }
 
 .meter {
   position: relative;
-  block-size: 6px;
+  block-size: 4px;
   border-radius: 999px;
-  background: rgb(214 222 255 / 0.09);
+  background: rgb(214 222 255 / 0.1);
   overflow: hidden;
 }
 
@@ -280,146 +478,17 @@
   display: block;
   block-size: 100%;
   border-radius: inherit;
-  background: color-mix(in oklab, var(--el) 72%, transparent);
+  background: var(--text-2);
 }
 
 .meter.is-done > span {
   background: var(--ok);
 }
 
-/* ---------- regions ---------- */
-
-.region-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  overflow: hidden;
-}
-
-.region-row + .region-row {
-  border-block-start: 1px solid var(--line);
-}
-
-.region-line {
-  position: relative;
-  display: grid;
-  grid-template-columns: 34px minmax(8rem, 1fr) minmax(7.5rem, 0.7fr) minmax(5rem, 1.3fr) 4rem 28px;
-  grid-template-areas: "emblem name left meter pct toggle";
-  align-items: center;
-  gap: var(--s-4);
-  min-block-size: 62px;
-  padding: var(--s-2) var(--s-4) var(--s-2) var(--s-5);
-  transition: background var(--dur-fast) var(--ease-out);
-}
-
-.region-line:has(.region-toggle:not(.is-empty)):hover {
-  background: rgb(255 255 255 / 0.035);
-}
-
-.region-emblem {
-  grid-area: emblem;
-  inline-size: 34px;
-  block-size: 34px;
-  object-fit: contain;
-  opacity: 0.8;
-}
-
-.region-emblem.is-blank {
-  justify-self: center;
-  inline-size: 8px;
-  block-size: 8px;
-  border-radius: 50%;
-  background: var(--text-3);
-  opacity: 0.6;
-}
-
-.region-name {
-  grid-area: name;
-  min-inline-size: 0;
-  font-size: var(--step-1);
-}
-
-.region-left {
-  grid-area: left;
-  font-size: var(--step--1);
-  white-space: nowrap;
-}
-
-.region-meter {
-  grid-area: meter;
-}
-
-.region-pct {
-  grid-area: pct;
-  text-align: end;
-  font-weight: 650;
-}
-
-.region-toggle {
-  grid-area: toggle;
-  display: grid;
-  place-items: center;
-  inline-size: 28px;
-  block-size: 28px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: none;
-  color: var(--text-2);
-  cursor: pointer;
-}
-
-/* The whole line opens the row; the button stays the one control. */
-.region-toggle:not(.is-empty)::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-}
-
-.region-toggle svg {
-  transition: rotate var(--dur) var(--ease-out);
-}
-
-.region-row.is-open .region-toggle svg {
-  rotate: 180deg;
-}
-
-.region-toggle:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-}
-
-.region-row.is-focus .region-line {
-  box-shadow: inset 3px 0 0 var(--gold);
-}
-
-.region-row.is-focus .region-pct {
-  color: var(--gold);
-}
-
-.region-row.is-focus .region-meter .meter > span {
-  background: linear-gradient(90deg, var(--gold-deep), var(--gold));
-}
-
-.region-row.is-done .region-name,
-.region-row.is-done .region-left {
-  color: var(--text-3);
-}
-
-.region-row.is-done .region-pct {
-  color: var(--ok);
-}
-
-.region-detail {
-  display: grid;
-  gap: var(--s-3);
-  padding: var(--s-1) var(--s-5) var(--s-4) calc(var(--s-5) + 34px + var(--s-4));
-}
-
 .area-list {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
-  gap: var(--s-2) var(--s-6);
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr));
+  gap: var(--s-3) var(--s-6);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -427,20 +496,27 @@
 
 .area-list li {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 32% 3.2rem;
-  align-items: center;
-  gap: var(--s-3);
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "name pct"
+    "meter meter";
+  gap: var(--s-1) var(--s-3);
   font-size: var(--step--1);
 }
 
 .area-name {
+  grid-area: name;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.area-list .meter {
+  grid-area: meter;
+}
+
 .area-pct {
-  text-align: end;
+  grid-area: pct;
   color: var(--text-2);
 }
 
@@ -449,15 +525,52 @@
   color: var(--text-3);
 }
 
-.region-offerings {
+.offering-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-1) var(--s-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text-2);
   font-size: var(--step--1);
 }
 
-.region-untouched {
-  margin-block-start: var(--s-3);
-  padding-inline: var(--s-1);
-  font-size: var(--step--1);
+.offering-list .num {
+  color: var(--text);
+  font-weight: 650;
+}
+
+/* ---------- guides ---------- */
+
+.guide-stack {
+  display: grid;
+  gap: var(--s-6);
+}
+
+.guide-thumb {
+  position: relative;
+  flex: none;
+  inline-size: var(--thumb-w);
+}
+
+.guide-thumb .plate {
+  aspect-ratio: 16 / 9;
+  border-radius: 10px;
+}
+
+.guide-thumb-pct {
+  position: absolute;
+  inset-inline-end: 6px;
+  inset-block-end: 4px;
+  z-index: 2;
+  font-size: 0.75rem;
+  font-weight: 700;
   text-shadow: var(--text-halo);
+}
+
+.guide-playlist.is-active .guide-thumb-pct {
+  color: var(--gold);
 }
 
 /* ---------- guides ---------- */
@@ -518,16 +631,11 @@
   margin-block-end: var(--s-4);
 }
 
-.guide-stack {
-  display: grid;
-  gap: var(--s-4);
-}
 
 .guide-head {
   display: flex;
   align-items: center;
   gap: var(--s-4);
-  padding: var(--s-4) var(--s-5);
 }
 
 .guide-head-copy {
@@ -542,33 +650,6 @@
 .guide-head p {
   margin-block-start: 2px;
   font-size: var(--step--1);
-}
-
-.guide-ring {
-  --pct: 0;
-  flex: none;
-  display: grid;
-  place-items: center;
-  inline-size: 50px;
-  block-size: 50px;
-  border-radius: 50%;
-  background:
-    radial-gradient(closest-side, rgb(13 19 36) 78%, transparent 80% 100%),
-    conic-gradient(var(--text-2) calc(var(--pct) * 1%), rgb(214 222 255 / 0.12) 0);
-  font-size: 0.75rem;
-  font-weight: 700;
-}
-
-.guide-playlist.is-active .guide-ring {
-  background:
-    radial-gradient(closest-side, rgb(13 19 36) 78%, transparent 80% 100%),
-    conic-gradient(var(--gold) calc(var(--pct) * 1%), rgb(214 222 255 / 0.12) 0);
-}
-
-.guide-ring.is-done {
-  background:
-    radial-gradient(closest-side, rgb(13 19 36) 78%, transparent 80% 100%),
-    conic-gradient(var(--ok) 100%, transparent 0);
 }
 
 .guide-toggle {
@@ -600,11 +681,11 @@
   rotate: 180deg;
 }
 
+/* The list lines up under the playlist name, past its painting. */
 .guide-body {
   display: grid;
   gap: var(--s-5);
-  padding: var(--s-4) var(--s-5) var(--s-5);
-  border-block-start: 1px solid var(--line);
+  padding: var(--s-4) 0 var(--s-2) calc(var(--thumb-w) + var(--s-4) - var(--s-2));
 }
 
 .guide-done-toggle {
@@ -821,11 +902,48 @@
 
 .collected {
   display: grid;
-  gap: var(--s-3);
+  gap: var(--s-4);
+  max-inline-size: 62rem;
 }
 
-.collected .section-head {
-  margin-block-end: var(--s-1);
+.collected .explore-head {
+  margin-block-end: 0;
+}
+
+.collected-prose {
+  max-inline-size: 46ch;
+  font-family: var(--font-display);
+  font-size: var(--step-2);
+  line-height: 1.45;
+  color: var(--text-2);
+}
+
+.collected-prose strong {
+  color: var(--text);
+  font-weight: 400;
+}
+
+.chest-tiers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2) var(--s-6);
+  margin: 0;
+}
+
+.chest-tiers div {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-2);
+}
+
+.chest-tiers dt {
+  color: var(--text-3);
+  font-size: var(--step--1);
+}
+
+.chest-tiers dd {
+  margin: 0;
+  font-weight: 650;
 }
 
 .oculus-strip {
@@ -835,6 +953,8 @@
   margin: 0;
   padding: 0;
   list-style: none;
+  color: var(--text-2);
+  font-size: var(--step--1);
 }
 
 .oculus-strip li {
@@ -844,25 +964,16 @@
 }
 
 .oculus-strip .num {
-  font-size: var(--step-1);
-  font-weight: 700;
+  color: var(--text);
+  font-weight: 650;
 }
 
 .oc-mark {
-  inline-size: 9px;
-  block-size: 9px;
+  inline-size: 8px;
+  block-size: 8px;
   border-radius: 2px;
   rotate: 45deg;
   background: var(--oc, var(--el-unknown));
-  box-shadow: 0 0 10px color-mix(in oklab, var(--oc, var(--el-unknown)) 60%, transparent);
-}
-
-.collected-line {
-  color: var(--text);
-}
-
-.collected-big {
-  font-weight: 700;
 }
 
 .oc-anemoculus { --oc: var(--el-anemo); }
@@ -876,57 +987,70 @@
 
 /* ---------- smaller screens ---------- */
 
-@media (max-width: 860px) {
-  .explore-hero.has-figure {
-    grid-template-columns: minmax(0, 1fr);
+@media (max-width: 980px) {
+  .hero-plate {
+    aspect-ratio: 4 / 3;
+    min-block-size: 300px;
   }
 
-  /* The region list opens with the same region, so phones skip the figure. */
-  .focus-region {
-    display: none;
+  .explore-hero.has-plate .hero-plate-copy,
+  .hero-plate-copy {
+    max-inline-size: calc(100% - 2.5rem);
+  }
+
+  .explore-hero.has-plate {
+    margin-block-end: 0;
+  }
+
+  .explore-hero .next-plate {
+    position: relative;
+    inset: auto;
+    inline-size: auto;
+    max-inline-size: none;
+    margin: var(--s-3) 0 0;
+  }
+
+  .explore-hero.has-plate + .explore-meta,
+  .explore-hero.has-plate + .explore-changes {
+    margin-block-start: calc(var(--s-4) - var(--s-7));
+    max-inline-size: none;
+  }
+
+  .atlas-item.is-open {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "plate"
+      "caption"
+      "detail";
+    grid-template-rows: none;
   }
 }
 
 @media (max-width: 640px) {
   .explore {
+    --thumb-w: 84px;
     gap: var(--s-6);
   }
 
-  .region-line {
-    grid-template-columns: 28px minmax(0, 1fr) auto 28px;
-    grid-template-areas:
-      "emblem name pct toggle"
-      "emblem left left toggle"
-      ". meter meter .";
-    gap: 2px var(--s-3);
-    padding: var(--s-3) var(--s-3) var(--s-3) var(--s-4);
+  .hero-plate-copy h1 {
+    font-size: var(--step-4);
   }
 
-  .region-emblem {
-    inline-size: 28px;
-    block-size: 28px;
-    align-self: start;
+  .hero-plate-copy p {
+    font-size: var(--step-0);
   }
 
-  .region-meter {
-    margin-block-start: var(--s-2);
+  .atlas {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--s-5) var(--s-3);
   }
 
-  .region-detail {
-    padding: 0 var(--s-4) var(--s-4);
-  }
-
-  .oculus-progress li {
-    grid-template-columns: 5.5rem minmax(0, 1fr) auto;
-  }
-
-  .guide-head {
-    gap: var(--s-3);
-    padding: var(--s-4);
+  .collected-prose {
+    font-size: var(--step-1);
   }
 
   .guide-body {
-    padding: var(--s-3) var(--s-3) var(--s-4);
+    padding-inline-start: 0;
   }
 
   .guide-row {

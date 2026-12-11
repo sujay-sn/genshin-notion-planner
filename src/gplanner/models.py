@@ -435,6 +435,8 @@ class RegionExploration:
     offerings: tuple[Offering, ...] = ()
     areas: tuple[AreaProgress, ...] = ()
     icon: str = ""
+    # HoYoLAB's painting of the region, for the Explore page. Empty for regions without one.
+    background: str = ""
 
 
 @dataclass(frozen=True)

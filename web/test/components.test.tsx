@@ -620,7 +620,9 @@ describe("Explore", () => {
   it("shows unfinished regions with their areas and what changed", async () => {
     installApi({ dashboard: dashboard({ snapshot: { ...DEMO, exploration: EXPLORATION } }) });
     renderAt("/explore");
-    expect(await screen.findByRole("heading", { level: 1, name: "Explore" })).toBeInTheDocument();
+    // With no guides, the hero is the first region with something left.
+    expect(await screen.findByRole("heading", { level: 1, name: "Fixture Northland" })).toBeInTheDocument();
+    expect(screen.getByText("87.2% explored, 1 of 2 areas left")).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 3, name: "Fixture Northland" })).toBeInTheDocument();
     // A region at 100% stays out of the way until asked for.
     expect(screen.queryByRole("heading", { level: 3, name: "Fixture Old Coast" })).not.toBeInTheDocument();
@@ -633,7 +635,7 @@ describe("Explore", () => {
     expect(toggle).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByRole("meter", { name: "Fixture Valley explored" })).toHaveAttribute("aria-valuenow", "74.5");
     expect(screen.getByText("Fixture Tree")).toBeInTheDocument();
-    expect(screen.getByText(/new since/)).toBeInTheDocument();
+    expect(screen.getByText(/New since/)).toBeInTheDocument();
     expect(screen.getByText("5 chests opened")).toBeInTheDocument();
     expect(screen.getByText("1 Cryoculus")).toBeInTheDocument();
     expect(screen.getByText("Fixture Valley 70% → 74.5%")).toBeInTheDocument();
@@ -642,7 +644,7 @@ describe("Explore", () => {
     expect(screen.getByRole("heading", { level: 3, name: "Fixture Old Coast" })).toBeInTheDocument();
   });
 
-  it("puts child regions inside their parent's card", async () => {
+  it("puts child regions inside their parent", async () => {
     const vale = { id: 10, parent_id: 0, name: "Fixture Vale", explored: 0, icon: "", offerings: [], areas: [] };
     const upper = { ...vale, id: 13, parent_id: 10, name: "Fixture Vale: Upper", explored: 19.6 };
     const south = { ...vale, id: 12, parent_id: 10, name: "Fixture Vale: South", explored: 100 };
@@ -657,7 +659,8 @@ describe("Explore", () => {
     fireEvent.click(screen.getByRole("button", { name: "Fixture Vale areas" }));
     expect(screen.getByRole("meter", { name: "Fixture Vale: Upper explored" })).toHaveAttribute("aria-valuenow", "19.6");
     expect(screen.queryByRole("meter", { name: "Fixture Vale explored" })).not.toBeInTheDocument();
-    expect(screen.getByText("1 of 2 areas left")).toBeInTheDocument();
+    // The hero and the atlas both say it; a parent has no percentage of its own.
+    expect(screen.getAllByText("1 of 2 areas left")).toHaveLength(2);
   });
 
   it("lists collected oculi and chests, leaving out kinds at zero", async () => {
@@ -669,7 +672,7 @@ describe("Explore", () => {
     expect(within(collected).getByText("4,270")).toBeInTheDocument();
   });
 
-  it("names the regions nobody has started on one line and hides offerings at level 0", async () => {
+  it("puts regions nobody has started after the rest and hides offerings at level 0", async () => {
     const untouched = { id: 903, parent_id: 0, name: "Fixture Hollow", explored: 0, icon: "", areas: [] };
     installApi({
       dashboard: dashboard({
@@ -687,8 +690,10 @@ describe("Explore", () => {
       }),
     });
     renderAt("/explore");
-    expect(await screen.findByText("Not started: Fixture Hollow, Fixture Sea")).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { level: 3, name: "Fixture Hollow" })).not.toBeInTheDocument();
+    await screen.findByRole("heading", { level: 3, name: "Fixture Hollow" });
+    const names = screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
+    expect(names.slice(0, 3)).toEqual(["Fixture Northland", "Fixture Hollow", "Fixture Sea"]);
+    fireEvent.click(screen.getByRole("button", { name: "Fixture Hollow areas" }));
     expect(screen.queryByText(/Fixture Shrine/)).not.toBeInTheDocument();
   });
 
@@ -935,9 +940,8 @@ describe("Explore", () => {
       "href",
       "https://www.youtube.com/watch?v=aaaaaaaaaa1&list=PLfixture001&t=1200s",
     );
-    expect(screen.getByRole("complementary", { name: "Exploring Fixture Northland" })).toBeInTheDocument();
-    // The focus region's row starts open.
-    expect(screen.getByRole("button", { name: "Fixture Northland areas" })).toHaveAttribute("aria-expanded", "true");
+    // The hero is the region Next up is in.
+    expect(screen.getByRole("heading", { level: 1, name: "Fixture Northland" })).toBeInTheDocument();
 
     // The newer version waits, folded, until the older one is done.
     const later = screen.getByRole("heading", { level: 3, name: "Fixture Northland 7.3" }).closest("article");

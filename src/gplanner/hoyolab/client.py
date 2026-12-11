@@ -429,6 +429,7 @@ def exploration_from(stats: genshin.models.PartialGenshinUserStats) -> Explorati
                 AreaProgress(a.name, round(a.explored, 1)) for a in e.area_exploration_list
             ),
             icon=e.icon,
+            background=e.background_image,
         )
         for e in stats.explorations
     )
