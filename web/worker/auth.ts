@@ -9,6 +9,8 @@ export type WorkerEnv = Env & {
   readonly GUIDES_SYNC_TOKEN?: string;
   /** "1" serves only the bundled demo snapshot and refuses every write. */
   readonly DEMO_ONLY?: string;
+  /** Comma-separated hostnames that serve the demo, besides any `demo.` hostname. */
+  readonly DEMO_HOSTS?: string;
 };
 
 export async function verifyBearerToken(

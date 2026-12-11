@@ -47,7 +47,7 @@ import {
   persistSnapshotToD1,
   type SnapshotRow,
 } from "./db.ts";
-import { DEMO_SNAPSHOT } from "./demo.ts";
+import { DEMO_SNAPSHOT, isDemoHostname } from "./demo.ts";
 import {
   buildSnapshotR2Key,
   getJsonObject,
@@ -106,14 +106,14 @@ function logJson(
 }
 
 /**
- * The public showcase runs on a `demo.` hostname (or with DEMO_ONLY=1): it only
- * ever serves the bundled, scrubbed demo snapshot and refuses every write, so it
- * can never expose or change live data.
+ * The public showcase runs on a `demo.` hostname, a hostname listed in DEMO_HOSTS,
+ * or anywhere with DEMO_ONLY=1: it only ever serves the bundled, scrubbed demo
+ * snapshot and refuses every write, so it can never expose or change live data.
  */
 function isDemoHost(c: Context<{ Bindings: WorkerEnv }>): boolean {
   if (c.env.DEMO_ONLY?.trim() === "1") return true;
   try {
-    return new URL(c.req.url).hostname.toLowerCase().startsWith("demo.");
+    return isDemoHostname(new URL(c.req.url).hostname, c.env);
   } catch {
     return false;
   }
@@ -175,6 +175,21 @@ app.use("/api/*", async (c, next) => {
 });
 
 app.get("/api/health", async (c) => {
+  if (isDemoHost(c)) {
+    // The demo never reads D1 or R2, so it reports the bundled snapshot instead of
+    // the live account's last ingest.
+    const body: HealthResponse = {
+      ok: true,
+      service: "leyline",
+      d1: "ok",
+      r2: "ok",
+      has_ingested: false,
+      latest_server_day: DEMO_SNAPSHOT.server_day,
+      latest_ingested_at: null,
+    };
+    return c.json(body, 200);
+  }
+
   let d1Status: "ok" | "error" = "ok";
   let r2Status: "ok" | "error" = "ok";
   let dbState = {
@@ -483,6 +498,9 @@ app.get("/api/snapshot/latest", async (c) => {
 });
 
 app.get("/api/meta.json", optionalMetaReadAuth, async (c) => {
+  if (isDemoHost(c)) {
+    return c.json({ error: "Not available on the demo" }, 404);
+  }
   const metaFromR2 = await getJsonObject<MetaDataV1>(
     c.env.BUCKET,
     META_LATEST_KEY,
@@ -494,6 +512,12 @@ app.get("/api/meta.json", optionalMetaReadAuth, async (c) => {
 });
 
 app.get("/api/meta", async (c) => {
+  if (isDemoHost(c)) {
+    // Only the bundled snapshot's meta: the demo reads nothing from R2 or D1.
+    const demoMeta = DEMO_SNAPSHOT.meta ?? null;
+    const body: MetaResponse = { source: demoMeta ? "snapshot" : "none", meta: demoMeta };
+    return c.json(body, 200);
+  }
   const metaFromR2 = await getJsonObject<MetaDataV1>(
     c.env.BUCKET,
     META_LATEST_KEY,

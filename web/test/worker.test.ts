@@ -22,7 +22,7 @@ import type {
   SyncLogsResponse,
   TicksResponse,
 } from "../src/types/snapshot.ts";
-import { DEMO_SNAPSHOT } from "../worker/demo.ts";
+import { DEMO_SNAPSHOT, isDemoHostname } from "../worker/demo.ts";
 import { D1_MAX_PAYLOAD_BYTES } from "../worker/db.ts";
 import worker from "../worker/index.ts";
 import { MAX_INGEST_BODY_BYTES, validateSnapshotV1 } from "../worker/validate.ts";
@@ -1788,5 +1788,159 @@ describe("Worker API, D1 & R2 integration", () => {
 
     const settings = (await (await SELF.fetch("http://demo.example.com/api/settings")).json()) as SettingsResponse;
     expect(settings).toEqual({ characters: [], teams: [], collections: [], resin_mode: "balanced", read_only: true });
+  });
+
+  describe("the demo host shows nothing live", () => {
+    const DEMO = "http://demo.example.com";
+
+    // Every GET route under /api/, with what it needs to answer. A new GET route
+    // fails the coverage check below until it's added here, so it gets checked too.
+    const GET_REQUESTS: Record<string, { query?: string; headers?: Record<string, string> }> = {
+      "/api/health": {},
+      "/api/dashboard": { query: "?mode=live" },
+      "/api/snapshot/latest": { query: "?mode=live" },
+      "/api/meta.json": {},
+      "/api/meta": {},
+      "/api/sync-logs": {},
+      "/api/ticks": { query: "?day=2026-12-06" },
+      "/api/settings": {},
+      "/api/guides/state": {},
+      "/api/guides/videos": { headers: authHeaders("test-guides-sync-token") },
+    };
+
+    async function seedLiveData(): Promise<string[]> {
+      const ingest = await SELF.fetch("http://localhost/api/ingest", {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify(makeSnapshot({ title: "Private live data" })),
+      });
+      expect(ingest.status).toBe(201);
+      const { snapshot_id } = (await ingest.json()) as IngestResponse;
+
+      const tick = await SELF.fetch("http://localhost/api/ticks", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ day: "2026-12-06", key: "run:secret", done: true }),
+      });
+      expect(tick.status).toBe(200);
+
+      const guide = await SELF.fetch("http://localhost/api/guides/sync", {
+        method: "POST",
+        headers: authHeaders("test-guides-sync-token"),
+        body: JSON.stringify({
+          kind: "playlist",
+          playlist_id: "PLT5Qn4XaBe3w",
+          title: "Genshin Impact - Fixture Land 7.2",
+          video_count: 1,
+          complete: true,
+          videos: [
+            { video_id: "aaaaaaaaaa1", position: 0, title: "Secret Live Quest | World Quests", duration_s: 240, watched_pct: 50 },
+          ],
+        }),
+      });
+      expect(guide.status).toBe(200);
+
+      const meta = await SELF.fetch("http://localhost/api/meta/upload", {
+        method: "PUT",
+        headers: authHeaders(),
+        body: JSON.stringify(makeValidMeta()),
+      });
+      expect(meta.ok).toBe(true);
+
+      const health = (await (await SELF.fetch("http://localhost/api/health")).json()) as HealthResponse;
+      expect(health.latest_ingested_at).not.toBeNull();
+      return ["Private live data", "run:secret", "Secret Live Quest", snapshot_id, health.latest_ingested_at as string];
+    }
+
+    it("covers every GET route", () => {
+      const routes = new Set(
+        worker.routes.filter((r) => r.method === "GET" && r.path.startsWith("/api/")).map((r) => r.path),
+      );
+      expect([...routes].sort()).toEqual(Object.keys(GET_REQUESTS).sort());
+    });
+
+    it("never returns a live marker from any GET route", async () => {
+      const markers = await seedLiveData();
+      for (const [path, { query = "", headers }] of Object.entries(GET_REQUESTS)) {
+        const res = await SELF.fetch(`${DEMO}${path}${query}`, { headers });
+        expect(res.status, path).toBeLessThan(500);
+        const text = await res.text();
+        for (const marker of markers) {
+          expect(text, `${path} leaks ${marker}`).not.toContain(marker);
+        }
+      }
+    });
+
+    it("reports the demo snapshot in /api/health, not the live ingest", async () => {
+      await seedLiveData();
+      const res = await SELF.fetch(`${DEMO}/api/health`);
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as HealthResponse;
+      expect(body.has_ingested).toBe(false);
+      expect(body.latest_ingested_at).toBeNull();
+      expect(body.latest_server_day).toBe(DEMO_SNAPSHOT.server_day);
+    });
+
+    it("answers /api/meta from the bundled demo snapshot, even with meta in R2", async () => {
+      await seedLiveData();
+      const live = (await (await SELF.fetch("http://localhost/api/meta")).json()) as MetaResponse;
+      expect(live.source).toBe("r2");
+
+      const demo = (await (await SELF.fetch(`${DEMO}/api/meta`)).json()) as MetaResponse;
+      const demoMeta = DEMO_SNAPSHOT.meta ?? null;
+      expect(demo).toEqual({ source: demoMeta ? "snapshot" : "none", meta: demoMeta });
+    });
+
+    it("refuses /api/meta.json on the demo, even with meta in R2", async () => {
+      await seedLiveData();
+      expect((await SELF.fetch("http://localhost/api/meta.json")).status).toBe(200);
+      expect((await SELF.fetch(`${DEMO}/api/meta.json`)).status).toBe(404);
+    });
+
+    it("treats a DEMO_HOSTS hostname as the demo, and only that hostname", async () => {
+      await seedLiveData();
+      const demo = (await (
+        await SELF.fetch("http://genshin-demo.projects.sujasn.dev/api/dashboard?mode=live")
+      ).json()) as DashboardResponse;
+      expect(demo.mode).toBe("demo");
+      expect(JSON.stringify(demo)).not.toContain("Private live data");
+
+      const write = await SELF.fetch("http://genshin-demo.projects.sujasn.dev/api/ticks", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ day: "2026-12-06", key: "x", done: true }),
+      });
+      expect(write.status).toBe(403);
+
+      const privateHost = (await (
+        await SELF.fetch("http://genshin.projects.sujasn.dev/api/dashboard")
+      ).json()) as DashboardResponse;
+      expect(privateHost.mode).toBe("live");
+    });
+  });
+});
+
+describe("isDemoHostname", () => {
+  const env = { DEMO_HOSTS: "genshin-demo.example.com, Other-Demo.example.com." };
+
+  it("matches demo. hostnames and listed hostnames, ignoring case and a trailing dot", () => {
+    expect(isDemoHostname("demo.example.com", {})).toBe(true);
+    expect(isDemoHostname("DEMO.example.com", {})).toBe(true);
+    expect(isDemoHostname("genshin-demo.example.com", env)).toBe(true);
+    expect(isDemoHostname("GENSHIN-DEMO.example.com.", env)).toBe(true);
+    expect(isDemoHostname("other-demo.example.com", env)).toBe(true);
+  });
+
+  it("matches listed hostnames exactly", () => {
+    expect(isDemoHostname("genshin.example.com", env)).toBe(false);
+    expect(isDemoHostname("x.genshin-demo.example.com", env)).toBe(false);
+    expect(isDemoHostname("genshin-demo.example.com.evil.test", env)).toBe(false);
+    expect(isDemoHostname("localhost", env)).toBe(false);
+    expect(isDemoHostname("localhost", { DEMO_HOSTS: " , " })).toBe(false);
+  });
+
+  it("makes every hostname the demo with DEMO_ONLY=1", () => {
+    expect(isDemoHostname("genshin.example.com", { DEMO_ONLY: "1" })).toBe(true);
+    expect(isDemoHostname("genshin.example.com", { DEMO_ONLY: "0" })).toBe(false);
   });
 });
