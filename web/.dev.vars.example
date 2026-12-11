@@ -1,4 +1,8 @@
 # Local Wrangler Worker secrets (copy to web/.dev.vars; never commit .dev.vars)
+# Skips the Cloudflare Access check, but only on localhost, 127.0.0.1,
+# *.localhost and host.docker.internal. Without it, local API calls get 503.
+# Never set it on the deployed Worker.
+ACCESS_DISABLED=1
 WEB_INGEST_TOKEN=replace-with-local-dev-token
 # Token the Leyline browser extension sends to POST /api/guides/sync. Use a
 # different value from WEB_INGEST_TOKEN: it's stored in the browser.
