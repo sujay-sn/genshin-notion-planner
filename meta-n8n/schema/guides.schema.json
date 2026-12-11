@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://leyline.local/schema/guides.schema.json",
+  "title": "Leyline exploration guides",
+  "description": "What each tracked guide video covers, matched against Project Amber by the guides-match workflow.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "generated_at", "amber_version", "min_version", "stats", "videos"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "generated_at": { "type": "string", "format": "date-time" },
+    "amber_version": { "type": "string", "pattern": "^[0-9a-f]{12}$" },
+    "min_version": { "type": "string", "pattern": "^\\d+\\.\\d+$" },
+    "stats": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["videos", "plain", "llm", "none", "dropped"],
+      "properties": {
+        "videos": { "type": "integer", "minimum": 0 },
+        "plain": { "type": "integer", "minimum": 0 },
+        "llm": { "type": "integer", "minimum": 0 },
+        "none": { "type": "integer", "minimum": 0 },
+        "dropped": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "videos": { "type": "array", "items": { "$ref": "#/$defs/video" } }
+  },
+  "$defs": {
+    "videoId": { "type": "string", "pattern": "^[A-Za-z0-9_-]{11}$" },
+    "quest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["chapter_id", "story_id"],
+      "properties": {
+        "chapter_id": { "type": "integer", "minimum": 1 },
+        "story_id": { "type": ["integer", "null"], "minimum": 1 }
+      }
+    },
+    "video": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "video_id", "playlist_id", "version", "region", "title", "changed_at", "kind", "quests",
+        "series", "achievement_ids", "sub_areas", "oculus", "prereq_video_ids", "prereq_from",
+        "dropped_reason", "matched_by"
+      ],
+      "properties": {
+        "video_id": { "$ref": "#/$defs/videoId" },
+        "playlist_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{10,64}$" },
+        "version": { "type": ["string", "null"], "pattern": "^\\d+\\.\\d+$" },
+        "region": { "type": ["string", "null"] },
+        "title": { "type": "string", "minLength": 1 },
+        "changed_at": { "type": "string", "format": "date-time" },
+        "kind": {
+          "enum": [
+            "world_quest", "puzzle", "achievement", "chest_route", "oculus_route",
+            "shrine", "collectible", "local_legend", "unlock", "other"
+          ]
+        },
+        "quests": { "type": "array", "items": { "$ref": "#/$defs/quest" } },
+        "series": { "type": ["string", "null"] },
+        "achievement_ids": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "uniqueItems": true },
+        "sub_areas": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 80 }, "maxItems": 12 },
+        "oculus": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["element", "count"],
+              "properties": {
+                "element": {
+                  "enum": [
+                    "anemoculus", "geoculus", "electroculus", "dendroculus",
+                    "hydroculus", "pyroculus", "lunoculus", "cryoculus"
+                  ]
+                },
+                "count": { "type": "integer", "minimum": 1 }
+              }
+            }
+          ]
+        },
+        "prereq_video_ids": { "type": "array", "items": { "$ref": "#/$defs/videoId" }, "uniqueItems": true },
+        "prereq_from": { "enum": ["description", "llm", null] },
+        "dropped_reason": { "enum": ["archon", null] },
+        "matched_by": { "enum": ["plain", "llm", "none"] }
+      }
+    }
+  }
+}

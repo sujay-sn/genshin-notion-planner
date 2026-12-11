@@ -1,0 +1,488 @@
+{
+ "quests": {
+  "response": 200,
+  "data": {
+   "items": {
+    "10255": {
+     "id": 10255,
+     "type": "wq",
+     "chapterNum": "",
+     "chapterTitle": "In the Dwelling of Life",
+     "chapterIcon": "UI_ChapterIcon_Snezhnaya",
+     "chapterImageTitle": "Snezhnaya",
+     "route": "In the Dwelling of Life",
+     "chapterCount": 7
+    },
+    "10187": {
+     "id": 10187,
+     "type": "wq",
+     "chapterNum": "",
+     "chapterTitle": "Hesperides of Love and Hate",
+     "chapterIcon": "UI_ChapterIcon_Snezhnaya",
+     "chapterImageTitle": "",
+     "route": "Hesperides of Love and Hate",
+     "chapterCount": 5
+    },
+    "10188": {
+     "id": 10188,
+     "type": "wq",
+     "chapterNum": "",
+     "chapterTitle": "Her Palace Collapses Into the Blizzard",
+     "chapterIcon": "UI_ChapterIcon_Snezhnaya",
+     "chapterImageTitle": "",
+     "route": "Her Palace Collapses Into the Blizzard",
+     "chapterCount": 1
+    },
+    "10283": {
+     "id": 10283,
+     "type": "wq",
+     "chapterNum": "",
+     "chapterTitle": "Mean Streets of the Despicable",
+     "chapterIcon": "UI_ChapterIcon_Snezhnaya",
+     "chapterImageTitle": "",
+     "route": "Mean Streets of the Despicable",
+     "chapterCount": 2
+    },
+    "77163": {
+     "id": 77163,
+     "type": "wq",
+     "chapterNum": null,
+     "chapterTitle": "The Tides Echo Themselves",
+     "chapterIcon": null,
+     "chapterImageTitle": null,
+     "route": "The Tides Echo Themselves",
+     "chapterCount": 1
+    },
+    "77125": {
+     "id": 77125,
+     "type": "wq",
+     "chapterNum": null,
+     "chapterTitle": "Small Jack Frost, Big Problems",
+     "chapterIcon": null,
+     "chapterImageTitle": null,
+     "route": "Small Jack Frost, Big Problems",
+     "chapterCount": 1
+    },
+    "77677": {
+     "id": 77677,
+     "type": "wq",
+     "chapterNum": null,
+     "chapterTitle": "A Lovely Oasis Holiday",
+     "chapterIcon": null,
+     "chapterImageTitle": null,
+     "route": "A Lovely Oasis Holiday",
+     "chapterCount": 1
+    },
+    "77227": {
+     "id": 77227,
+     "type": "wq",
+     "chapterNum": null,
+     "chapterTitle": "Dark Clouds in a Wine Bottle",
+     "chapterIcon": null,
+     "chapterImageTitle": null,
+     "route": "Dark Clouds in a Wine Bottle",
+     "chapterCount": 1
+    },
+    "77137": {
+     "id": 77137,
+     "type": "wq",
+     "chapterNum": null,
+     "chapterTitle": "Like a Land Where the Tide’s Song Whispers",
+     "chapterIcon": null,
+     "chapterImageTitle": null,
+     "route": "Like a Land Where the Tide’s Song Whispers",
+     "chapterCount": 1
+    },
+    "77187": {
+     "id": 77187,
+     "type": "wq",
+     "chapterNum": null,
+     "chapterTitle": "Like a Land Where the Tide's Song Surrounds",
+     "chapterIcon": null,
+     "chapterImageTitle": null,
+     "route": "Like a Land Where the Tide's Song Surrounds",
+     "chapterCount": 1
+    },
+    "1600": {
+     "id": 1600,
+     "type": "aq",
+     "chapterNum": "Song of the Welkin Moon: Act I",
+     "chapterTitle": "A Dance of Snowy Tides and Hoarfrost Groves",
+     "chapterIcon": "UI_ChapterIcon_NodKrai",
+     "chapterImageTitle": "Nod-Krai",
+     "route": "A Dance of Snowy Tides and Hoarfrost Groves",
+     "chapterCount": 3
+    },
+    "10260": {
+     "id": 10260,
+     "type": "wq",
+     "chapterNum": "",
+     "chapterTitle": "Colors of Emptiness",
+     "chapterIcon": "UI_ChapterIcon_NodKrai",
+     "chapterImageTitle": "",
+     "route": "Colors of Emptiness",
+     "chapterCount": 3
+    },
+    "77278": {
+     "id": 77278,
+     "type": "wq",
+     "chapterNum": null,
+     "chapterTitle": "Winner Takes All",
+     "chapterIcon": null,
+     "chapterImageTitle": null,
+     "route": "Winner Takes All",
+     "chapterCount": 1
+    },
+    "2044": {
+     "id": 2044,
+     "type": "lq",
+     "chapterNum": "Rosa Multiflora Chapter: Act I",
+     "chapterTitle": "Braving the Tides Together",
+     "chapterIcon": "UI_ChapterIcon_Navia",
+     "chapterImageTitle": "Navia",
+     "route": "Braving the Tides Together",
+     "chapterCount": 3
+    }
+   }
+  }
+ },
+ "achievements": {
+  "response": 200,
+  "data": {
+   "0": {
+    "id": 0,
+    "name": "Wonders of the World",
+    "order": 1,
+    "icon": "UI_AchievementIcon_O001",
+    "achievementList": {
+     "81716": {
+      "id": 81716,
+      "order": 1716,
+      "version": "7.0",
+      "details": [
+       {
+        "id": 81716,
+        "title": "Above the High Table",
+        "description": "But who still remembers that the \"High Table\" was built by the Domovoy...?",
+        "progress": 1
+       }
+      ],
+      "tasks": [
+       {
+        "type": "finishMainQuest",
+        "questList": [
+         {
+          "id": 77143,
+          "chapterId": 10283,
+          "chapterTitle": "Mean Streets of the Despicable"
+         }
+        ]
+       }
+      ]
+     },
+     "81744": {
+      "id": 81744,
+      "order": 1744,
+      "version": "7.2",
+      "details": [
+       {
+        "id": 81744,
+        "title": "No Secrets Left in Shadow",
+        "description": "Discover and illuminate every secret message left behind by the ancient fae.",
+        "progress": 1
+       }
+      ],
+      "tasks": null
+     },
+     "86115": {
+      "id": 86115,
+      "order": 9112,
+      "version": "7.2",
+      "details": [
+       {
+        "id": 86115,
+        "title": "The Pied Piper",
+        "description": "Ya-ho. Ya-ho. Ya-ho. Ya-ho...",
+        "progress": 1
+       }
+      ],
+      "tasks": null
+     },
+     "86117": {
+      "id": 86117,
+      "order": 9114,
+      "version": "7.2",
+      "details": [
+       {
+        "id": 86117,
+        "title": "The King of Roshambo",
+        "description": "Claim the final victory in a game of rock-paper-scissors.",
+        "progress": 1
+       }
+      ],
+      "tasks": [
+       {
+        "type": "finishSubQuest",
+        "questList": [
+         {
+          "id": 77278,
+          "questTitle": "Winner Takes All"
+         }
+        ]
+       }
+      ]
+     },
+     "86118": {
+      "id": 86118,
+      "order": 9115,
+      "version": "7.2",
+      "details": [
+       {
+        "id": 86118,
+        "title": "What Was Found, Returned",
+        "description": "Return to each person what rightfully belongs to them.",
+        "progress": 1
+       }
+      ],
+      "tasks": null
+     }
+    }
+   },
+   "69": {
+    "id": 69,
+    "name": "Snezhnaya: Sacred city of ice and pale star (I)",
+    "order": 72,
+    "icon": "UI_AchievementIcon_A026",
+    "achievementList": {
+     "80518": {
+      "id": 80518,
+      "order": 477,
+      "version": "7.0",
+      "details": [
+       {
+        "id": 80518,
+        "title": "Ladder of Love",
+        "description": "Complete \"Hesperides of Love and Hate.\"",
+        "progress": 1
+       }
+      ],
+      "tasks": [
+       {
+        "type": "finishMainQuest",
+        "questList": [
+         {
+          "id": 77107,
+          "chapterId": 10187,
+          "chapterTitle": "Hesperides of Love and Hate"
+         }
+        ]
+       }
+      ]
+     },
+     "80519": {
+      "id": 80519,
+      "order": 478,
+      "version": "7.0",
+      "details": [
+       {
+        "id": 80519,
+        "title": "Gather for Everlasting Happiness",
+        "description": "Complete \"In the Dwelling of Life.\"",
+        "progress": 1
+       }
+      ],
+      "tasks": [
+       {
+        "type": "finishMainQuest",
+        "questList": [
+         {
+          "id": 77112,
+          "chapterId": 10255,
+          "chapterTitle": "In the Dwelling of Life"
+         }
+        ]
+       }
+      ]
+     },
+     "80520": {
+      "id": 80520,
+      "order": 479,
+      "version": "7.0",
+      "details": [
+       {
+        "id": 80520,
+        "title": "A Thousand Affections Caught in a Sigh",
+        "description": "Stop the \"Primordial Human\" from turning the world into a courtyard untouched by love or sorrow.",
+        "progress": 1
+       }
+      ],
+      "tasks": [
+       {
+        "type": "finishMainQuest",
+        "questList": [
+         {
+          "id": 77160,
+          "chapterId": 10188,
+          "chapterTitle": "Her Palace Collapses Into the Blizzard"
+         }
+        ]
+       }
+      ]
+     }
+    }
+   },
+   "70": {
+    "id": 70,
+    "name": "Land of Surging Shadows (I)",
+    "order": 74,
+    "icon": "UI_AchievementIcon_A027",
+    "achievementList": {
+     "86066": {
+      "id": 86066,
+      "order": 9063,
+      "version": "7.0",
+      "details": [
+       {
+        "id": 86066,
+        "title": "Ace of Survival",
+        "description": "Obtain {param0} Edge of Survival Medal(s).",
+        "progress": 9
+       }
+      ],
+      "tasks": null
+     }
+    }
+   },
+   "900": {
+    "id": 900,
+    "name": "Old Times",
+    "order": 1,
+    "icon": "x",
+    "achievementList": {
+     "1": {
+      "id": 1,
+      "order": 1,
+      "version": "1.0",
+      "details": [
+       {
+        "id": 1,
+        "title": "The Pied Piper",
+        "description": "An older one.",
+        "progress": 1
+       }
+      ],
+      "tasks": null
+     }
+    }
+   }
+  }
+ },
+ "details": [
+  {
+   "response": 200,
+   "data": {
+    "info": {
+     "id": 10255,
+     "type": "wq",
+     "chapterNum": "",
+     "chapterTitle": "In the Dwelling of Life",
+     "chapterIcon": "UI_ChapterIcon_Snezhnaya",
+     "chapterImageTitle": "Snezhnaya",
+     "route": "In the Dwelling of Life",
+     "chapterCount": 7
+    },
+    "storyList": {
+     "0": {
+      "id": 77102,
+      "info": {
+       "title": "Forbidding Doors of Melancholy"
+      }
+     },
+     "1": {
+      "id": 77103,
+      "info": {
+       "title": "Down in the Dumps"
+      }
+     },
+     "2": {
+      "id": 77110,
+      "info": {
+       "title": "Back on One's Feet"
+      }
+     },
+     "3": {
+      "id": 77111,
+      "info": {
+       "title": "To Rest in a Forgotten Field"
+      }
+     },
+     "4": {
+      "id": 77112,
+      "info": {
+       "title": "Chorus of Solace"
+      }
+     },
+     "5": {
+      "id": 77115,
+      "info": {
+       "title": "A Sprout Without a Gardener"
+      }
+     },
+     "6": {
+      "id": 77116,
+      "info": {
+       "title": "Transplanted From \"Yesterday\" to \"Tomorrow\""
+      }
+     }
+    }
+   }
+  },
+  {
+   "response": 200,
+   "data": {
+    "info": {
+     "id": 10187,
+     "type": "wq",
+     "chapterNum": "",
+     "chapterTitle": "Hesperides of Love and Hate",
+     "chapterIcon": "UI_ChapterIcon_Snezhnaya",
+     "chapterImageTitle": "",
+     "route": "Hesperides of Love and Hate",
+     "chapterCount": 5
+    },
+    "storyList": {
+     "0": {
+      "id": 77104,
+      "info": {
+       "title": "Through the Gates of Ivory"
+      }
+     },
+     "1": {
+      "id": 77105,
+      "info": {
+       "title": "The Sun's Gilded Apple"
+      }
+     },
+     "2": {
+      "id": 77107,
+      "info": {
+       "title": "Bell Ringing at Dusk"
+      }
+     },
+     "3": {
+      "id": 77128,
+      "info": {
+       "title": "Procrustes' Iron Bed"
+      }
+     },
+     "4": {
+      "id": 77131,
+      "info": {
+       "title": "House of the Soulless"
+      }
+     }
+    }
+   }
+  }
+ ]
+}

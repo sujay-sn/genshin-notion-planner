@@ -69,6 +69,16 @@ services:
       META_LLM_MAX_TOKENS: ${META_LLM_MAX_TOKENS:-}
       META_CHAR_BATCH_SIZE: ${META_CHAR_BATCH_SIZE:-20}
       META_LLM_API_KEY: ${META_LLM_API_KEY:-}
+      # Exploration guides matching (workflows/guides-match.json)
+      GUIDES_API_URL: ${GUIDES_API_URL:-http://host.docker.internal:8787}
+      GUIDES_SYNC_TOKEN: ${GUIDES_SYNC_TOKEN:-}
+      GUIDES_OUTPUT_PATH: ${GUIDES_OUTPUT_PATH:-/data/meta/guides.json}
+      GUIDES_MIN_VERSION: ${GUIDES_MIN_VERSION:-7.0}
+      GUIDES_LLM_MODEL: ${GUIDES_LLM_MODEL:-}
+      GUIDES_AMBR_BASE_URL: ${GUIDES_AMBR_BASE_URL:-https://gi.yatta.moe/api/v2/en}
+    extra_hosts:
+      # Lets the workflow reach `wrangler dev` on the host (Docker Desktop has this already).
+      - "host.docker.internal:host-gateway"
     volumes:
       - n8n_data:/home/node/.n8n
       - ./output:/data/meta
