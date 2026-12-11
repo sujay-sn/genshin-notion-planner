@@ -57,6 +57,8 @@ html:has(.explore) {
   max-inline-size: none;
   object-fit: cover;
   object-position: 60% 40%;
+  /* In-game captures run hazy; a little more colour and contrast gives them back their depth. */
+  filter: saturate(1.18) contrast(1.08);
 }
 
 .stage-art[data-state="ok"] {
@@ -85,9 +87,10 @@ html:has(.explore) {
   position: absolute;
   inset: 0;
   background:
-    linear-gradient(90deg, rgb(8 12 26 / 0.8) 0%, rgb(8 12 26 / 0.45) 34%, transparent 62%),
-    linear-gradient(180deg, rgb(8 12 26 / 0.55) 0%, transparent 22%),
-    linear-gradient(0deg, var(--ink-0) 0%, rgb(11 16 32 / 0.6) 20%, transparent 50%);
+    radial-gradient(85% 75% at 8% 100%, rgb(8 12 26 / 0.82) 0%, rgb(8 12 26 / 0.45) 42%, transparent 72%),
+    linear-gradient(90deg, rgb(8 12 26 / 0.5) 0%, rgb(8 12 26 / 0.2) 30%, transparent 48%),
+    linear-gradient(180deg, rgb(8 12 26 / 0.4) 0%, transparent 14%),
+    linear-gradient(0deg, var(--ink-0) 0%, rgb(11 16 32 / 0.35) 12%, transparent 30%);
 }
 
 .stage-copy {
@@ -107,6 +110,7 @@ html:has(.explore) {
 
 .stage-story {
   max-inline-size: 42ch;
+  font-weight: 500;
   font-size: var(--step-1);
   line-height: 1.5;
   color: color-mix(in oklab, var(--text-2) 40%, var(--text));

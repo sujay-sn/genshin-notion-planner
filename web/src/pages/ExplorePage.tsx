@@ -13,6 +13,7 @@ import { Icon } from "../components/Icon.tsx";
 import {
   areaArt,
   regionArt,
+  regionStageSet,
   regionTint,
   useRegionArtManifest,
   type RegionArtManifest,
@@ -418,6 +419,7 @@ export function ExplorePage() {
     allGroups.find((g) => g.region.name === nextRegion && !groupFinished(g)) ?? railGroups[0] ?? allGroups[0] ?? null;
   const selected = allGroups.find((g) => g.region.id === picked) ?? fallback;
   const art = selected ? regionArt(selected.region, manifest) : null;
+  const stageSet = selected ? regionStageSet(selected.region.name, manifest) : null;
   useSceneArt(art);
   if (!snapshot) return null;
   const tz = snapshot.local_tz;
@@ -457,7 +459,16 @@ export function ExplorePage() {
       <section className="stage" aria-labelledby="page-title">
         <div className="stage-art-frame">
           {art ? (
-            <Img key={art} src={art} alt="" className="stage-art" eager fallback={<span className="stage-art is-blank" />} />
+            <Img
+              key={art}
+              src={stageSet?.src ?? art}
+              srcSet={stageSet?.srcSet}
+              sizes="100vw"
+              alt=""
+              className="stage-art"
+              eager
+              fallback={<span className="stage-art is-blank" />}
+            />
           ) : (
             <span className="stage-art is-blank" />
           )}

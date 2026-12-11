@@ -11,6 +11,8 @@ export function Img({
   style,
   fallback = null,
   eager = false,
+  srcSet,
+  sizes,
 }: {
   src: string | null | undefined;
   alt: string;
@@ -18,6 +20,9 @@ export function Img({
   style?: CSSProperties;
   fallback?: ReactNode;
   eager?: boolean;
+  /** Only paths on this site; anything else is dropped. */
+  srcSet?: string;
+  sizes?: string;
 }) {
   const safe = sanitizeImageSrc(src ?? null);
   const [state, setState] = useState<"loading" | "ok" | "broken">("loading");
@@ -30,6 +35,8 @@ export function Img({
   return (
     <img
       src={safe}
+      srcSet={srcSet && /^[\w\-./ ,]+$/.test(srcSet) && srcSet.startsWith("/") ? srcSet : undefined}
+      sizes={srcSet ? sizes : undefined}
       alt={alt}
       className={className}
       style={style}

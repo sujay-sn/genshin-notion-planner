@@ -77,44 +77,85 @@ async function main() {
   mkdirSync(OUT, { recursive: true });
   const manifestPath = join(OUT, "manifest.json");
   const manifest = existsSync(manifestPath) && !force ? JSON.parse(readFileSync(manifestPath, "utf-8")) : {};
+  const hitFor = (name) => candidates(name).map((t) => info.get(t)).find(Boolean) ?? null;
 
   const missing = [];
+  const sources = new Map();
+  const fetchSource = async (name, hit) => {
+    if (sources.has(name)) return sources.get(name);
+    const res = await fetch(hit.url, { headers: { "User-Agent": UA } });
+    if (!res.ok) throw new Error(`download ${res.status}`);
+    const raw = Buffer.from(await res.arrayBuffer());
+    const { width, height } = await sharp(raw).metadata();
+    // Captures carry the game's logo in the bottom-right corner. Large ones lose a band
+    // at the foot, which keeps their full width; small ones also lose a strip on the
+    // right, where the logo sits higher.
+    const big = width >= 1900;
+    const box = {
+      left: 0,
+      top: 0,
+      width: big ? width : Math.round(width * 0.88),
+      height: Math.round(height * (big ? 0.87 : 0.84)),
+    };
+    const buf = await sharp(raw).extract(box).toBuffer();
+    const out = { buf, width: box.width };
+    sources.set(name, out);
+    return out;
+  };
+
+  // Every region and area gets a card; regions also get a stage image, from their own
+  // capture or, when that's under 4K, from the largest capture among their areas.
   for (const [name, { kind }] of wanted) {
-    const hit = candidates(name).map((t) => info.get(t)).find(Boolean);
+    const hit = hitFor(name);
     if (!hit) {
       missing.push(name);
       continue;
     }
     const base = slug(name);
     const card = `${base}-720.webp`;
-    const hero = kind === "region" ? `${base}-2560.webp` : null;
-    const done = existsSync(join(OUT, card)) && (!hero || existsSync(join(OUT, hero)));
-    if (!done || force) {
-      const res = await fetch(hit.url, { headers: { "User-Agent": UA } });
-      if (!res.ok) {
-        missing.push(`${name} (download ${res.status})`);
-        continue;
+    let entry = { card: `/art/regions/${card}`, width: hit.width, height: hit.height, source: hit.page };
+    try {
+      if (force || !existsSync(join(OUT, card))) {
+        const src = await fetchSource(name, hit);
+        await sharp(src.buf).resize({ width: 720 }).webp({ quality: 82 }).toFile(join(OUT, card));
       }
-      const raw = Buffer.from(await res.arrayBuffer());
-      // Captures carry the game's logo in the bottom-right corner; trim the bottom band
-      // and a strip on the right so it's gone whatever its size.
-      const { width, height } = await sharp(raw).metadata();
-      const buf = await sharp(raw)
-        .extract({ left: 0, top: 0, width: Math.round(width * 0.88), height: Math.round(height * 0.84) })
-        .toBuffer();
-      await sharp(buf).resize({ width: 720, withoutEnlargement: true }).webp({ quality: 80 }).toFile(join(OUT, card));
-      if (hero) {
-        await sharp(buf).resize({ width: 2560, withoutEnlargement: true }).webp({ quality: 84 }).toFile(join(OUT, hero));
+      if (kind === "region") {
+        const region = regions.find((r) => r.name === name);
+        let heroName = name;
+        let heroHit = hit;
+        if (hit.width < 3200) {
+          for (const area of region?.areas ?? []) {
+            const ah = hitFor(area.name);
+            if (ah && ah.width > heroHit.width) {
+              heroName = area.name;
+              heroHit = ah;
+            }
+          }
+        }
+        const large = `${base}-hero-3840.webp`;
+        const small = `${base}-hero-1920.webp`;
+        let heroWidth = manifest[name]?.heroWidth;
+        if (force || !existsSync(join(OUT, large)) || !existsSync(join(OUT, small)) || !heroWidth) {
+          const src = await fetchSource(heroName, heroHit);
+          heroWidth = Math.min(3840, src.width);
+          await sharp(src.buf).resize({ width: heroWidth }).webp({ quality: 88 }).toFile(join(OUT, large));
+          await sharp(src.buf).resize({ width: Math.min(1920, src.width) }).webp({ quality: 86 }).toFile(join(OUT, small));
+        }
+        entry = {
+          ...entry,
+          hero: `/art/regions/${large}`,
+          heroSmall: `/art/regions/${small}`,
+          heroWidth,
+          ...(heroName !== name ? { heroFrom: heroName } : {}),
+          heroSource: heroHit.page,
+        };
+        console.log(`  ${name}: stage ${heroWidth}px${heroName !== name ? ` (from ${heroName})` : ""}`);
       }
-      console.log(`  ${name}: ${hit.width}x${hit.height}`);
+    } catch (err) {
+      missing.push(`${name} (${err instanceof Error ? err.message : err})`);
+      continue;
     }
-    manifest[name] = {
-      card: `/art/regions/${card}`,
-      ...(hero ? { hero: `/art/regions/${hero}` } : {}),
-      width: hit.width,
-      height: hit.height,
-      source: hit.page,
-    };
+    manifest[name] = entry;
   }
 
   writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);

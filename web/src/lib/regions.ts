@@ -5,7 +5,19 @@ import type { RegionExplorationSnapshot } from "../types/snapshot.ts";
  * HD art for regions and areas, keyed by name: WebP copies that scripts/region-art.mjs
  * writes to public/art/regions/ (kept out of git). Empty when the script hasn't run.
  */
-export type RegionArtManifest = Record<string, { card: string; hero?: string; source?: string }>;
+export type RegionArtManifest = Record<
+  string,
+  {
+    card: string;
+    /** The stage image, up to 3840px wide, with a 1920px copy for smaller screens. */
+    hero?: string;
+    heroSmall?: string;
+    heroWidth?: number;
+    /** The area whose capture stands in when the region's own is under 4K. */
+    heroFrom?: string;
+    source?: string;
+  }
+>;
 
 let manifestLoad: Promise<RegionArtManifest> | null = null;
 
@@ -44,12 +56,29 @@ export function regionArt(
 ): string | null {
   if (manifest === null) return null;
   const hd = manifest[region.name];
-  if (hd) return size === "hero" ? (hd.hero ?? hd.card) : hd.card;
+  if (hd) return size === "hero" ? (hd.heroSmall ?? hd.hero ?? hd.card) : hd.card;
   if (region.background) return region.background;
   if (region.icon && region.icon.includes("UI_ChapterIcon_")) {
     return region.icon.replace("UI_ChapterIcon_", "UI_ChapterBackground_");
   }
   return null;
+}
+
+/**
+ * The stage image as a responsive set, so a 4K screen gets the 3840px copy and a laptop
+ * the 1920px one. Null when the manifest has no stage image for the region.
+ */
+export function regionStageSet(
+  name: string,
+  manifest: RegionArtManifest | null,
+): { src: string; srcSet: string } | null {
+  const hd = manifest?.[name];
+  if (!hd?.hero || !hd.heroSmall) return null;
+  const width = hd.heroWidth ?? 3840;
+  return {
+    src: hd.heroSmall,
+    srcSet: width > 1920 ? `${hd.heroSmall} 1920w, ${hd.hero} ${width}w` : `${hd.heroSmall} ${width}w`,
+  };
 }
 
 /** An area's HD art, when the manifest has it. */
