@@ -15,6 +15,7 @@ from datetime import datetime
 from typing import Any
 
 from gplanner.clock import Clock
+from gplanner.guides import GuidesData, guides_to_dict
 from gplanner.meta.schema import MetaData
 from gplanner.models import (
     CharacterSnapshot,
@@ -639,6 +640,7 @@ def build_snapshot(
     respawn_hours: int | None = None,
     exploration: ExplorationStats | None = None,
     exploration_changes: ExplorationChanges | None = None,
+    guides: GuidesData | None = None,
 ) -> dict[str, Any]:
     """Build the JSON-serializable daily snapshot payload for M11a / ``snapshot.json``."""
     now_utc = clock.now_utc(now)
@@ -670,6 +672,7 @@ def build_snapshot(
         ),
         "materials": _serialize_materials(materials),
         "exploration": _serialize_exploration(now_utc, exploration, exploration_changes),
+        "guides": guides_to_dict(guides) if guides is not None else None,
         "warnings": [str(w) for w in warnings],
     }
 

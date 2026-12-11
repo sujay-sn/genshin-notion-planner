@@ -1,5 +1,8 @@
 import type {
   GuideChapter,
+  GuideMatch,
+  GuideMatchKind,
+  GuidesMatchSnapshot,
   GuidePlaylist,
   GuideProgress,
   GuidesStateResponse,
@@ -9,18 +12,10 @@ import type {
 } from "../types/snapshot.ts";
 
 /**
- * What kind of guide a video is, from its title alone. A display hint until the n8n
- * matching step names quests properly; nothing here decides what's done.
+ * What kind of guide a video is. The n8n matching step decides this; without its
+ * guides.json the title alone gives a display hint. Nothing here decides what's done.
  */
-export type GuideKind =
-  | "oculus_route"
-  | "chest_route"
-  | "achievement"
-  | "local_legend"
-  | "collectible"
-  | "unlock"
-  | "world_quest"
-  | "other";
+export type GuideKind = GuideMatchKind;
 
 export const KIND_LABELS: Record<GuideKind, string> = {
   oculus_route: "Oculi",
@@ -28,6 +23,8 @@ export const KIND_LABELS: Record<GuideKind, string> = {
   achievement: "Achievement",
   local_legend: "Local legends",
   collectible: "Collectibles",
+  shrine: "Shrines",
+  puzzle: "Puzzles",
   unlock: "Unlock",
   world_quest: "Quest",
   other: "Guide",
@@ -38,7 +35,8 @@ export function videoKind(title: string): GuideKind {
   if (/^ALL Chest Locations\b/i.test(title)) return "chest_route";
   if (/\bLocal Legends?\b/i.test(title)) return "local_legend";
   if (/\bAchievement\b/.test(title)) return "achievement";
-  if (/Shadow Wingdrop|Firearms|Treasure Vaults?|Hidden Trove|Shrine Of Depths|Secret Notes/i.test(title)) {
+  if (/Shrine Of Depths/i.test(title)) return "shrine";
+  if (/Shadow Wingdrop|Firearms|Treasure Vaults?|Hidden Trove|Secret Notes/i.test(title)) {
     return "collectible";
   }
   if (/Statue of (the )?Seven|\bHow to unlock\b/i.test(title)) return "unlock";
@@ -108,12 +106,58 @@ export function chapterReached(end_s: number | null, start_s: number, watch: Gui
   return watch.furthest_s >= (end_s ?? start_s + 60);
 }
 
+export interface VideoView {
+  video: GuideVideo;
+  state: VideoState;
+  watch: GuideWatch | undefined;
+  kind: GuideKind;
+  /** What n8n matched it to, when guides.json has it and it isn't "none". */
+  match: GuideMatch | null;
+}
+
+/** A quest series in playlist order, or a single video outside any series (series null). */
+export interface VideoGroup {
+  series: string | null;
+  items: VideoView[];
+}
+
 export interface PlaylistView {
   playlist: GuidePlaylist;
-  videos: { video: GuideVideo; state: VideoState; watch: GuideWatch | undefined; kind: GuideKind }[];
+  /** Every listed video in playlist order: Archon quests left out, unsorted ones kept. */
+  videos: VideoView[];
+  groups: VideoGroup[];
+  /** Videos n8n couldn't place. Empty until guides.json exists. */
+  unsorted: VideoView[];
+  /** Archon quests left off the list; the game tracks those. */
+  dropped: number;
   done: number;
   /** Skipped videos don't count toward the total. */
   total: number;
+}
+
+/**
+ * Gathers a series' videos at the place of its first one, so "In the Dwelling of
+ * Life" reads as one block even if the playlist puts something between its acts.
+ */
+export function groupBySeries(items: readonly VideoView[]): VideoGroup[] {
+  const groups: VideoGroup[] = [];
+  const bySeries = new Map<string, VideoGroup>();
+  for (const item of items) {
+    const series = item.match?.series ?? null;
+    if (series === null) {
+      groups.push({ series: null, items: [item] });
+      continue;
+    }
+    const existing = bySeries.get(series);
+    if (existing) {
+      existing.items.push(item);
+    } else {
+      const group = { series, items: [item] };
+      bySeries.set(series, group);
+      groups.push(group);
+    }
+  }
+  return groups;
 }
 
 export function progressKey(videoId: string, chapter: number): string {
@@ -124,28 +168,53 @@ export function ownStatuses(progress: readonly GuideProgress[]): Map<string, Gui
   return new Map(progress.map((p) => [progressKey(p.video_id, p.chapter), p.status]));
 }
 
-/** Tracked playlists, newest version first, each with its videos in playlist order. */
-export function playlistViews(state: GuidesStateResponse, own: Map<string, GuideStatus>): PlaylistView[] {
+/**
+ * Tracked playlists, newest version first, each with its videos in playlist order.
+ * With matches from guides.json, kinds come from the match, videos group by quest
+ * series, Archon quests drop out, and anything n8n couldn't place is "unsorted".
+ */
+export function playlistViews(
+  state: GuidesStateResponse,
+  own: Map<string, GuideStatus>,
+  matches: GuidesMatchSnapshot | null = null,
+): PlaylistView[] {
   const watch = new Map(state.watch.map((w) => [w.video_id, w]));
+  const matchById = new Map((matches?.videos ?? []).map((m) => [m.video_id, m]));
   return state.playlists
     .filter((p) => p.tracked)
     .map((playlist) => {
-      const videos = state.videos
+      let dropped = 0;
+      const videos: VideoView[] = [];
+      const unsorted: VideoView[] = [];
+      const inOrder = state.videos
         .filter((v) => v.playlist_id === playlist.playlist_id)
-        .sort((a, b) => a.position - b.position)
-        .map((video) => {
-          const w = watch.get(video.video_id);
-          return {
-            video,
-            watch: w,
-            kind: videoKind(video.title),
-            state: videoState(video, own.get(progressKey(video.video_id, 0)), w),
-          };
-        });
+        .sort((a, b) => a.position - b.position);
+      for (const video of inOrder) {
+        const found = matchById.get(video.video_id);
+        if (found?.dropped_reason) {
+          dropped += 1;
+          continue;
+        }
+        const match = found && found.matched_by !== "none" ? found : null;
+        const w = watch.get(video.video_id);
+        const view: VideoView = {
+          video,
+          watch: w,
+          match,
+          kind: match ? match.kind : videoKind(video.title),
+          state: videoState(video, own.get(progressKey(video.video_id, 0)), w),
+        };
+        videos.push(view);
+        if (matches && !match) unsorted.push(view);
+      }
+      const sorted = videos.filter((v) => !unsorted.includes(v));
       const counted = videos.filter((v) => v.state !== "skipped");
       return {
         playlist,
         videos,
+        groups: groupBySeries(sorted),
+        unsorted,
+        dropped,
         done: counted.filter((v) => v.state === "done").length,
         total: counted.length,
       };
@@ -155,5 +224,5 @@ export function playlistViews(state: GuidesStateResponse, own: Map<string, Guide
 /** True when the extension hasn't seen the whole playlist yet. */
 export function missingVideos(view: PlaylistView): boolean {
   const count = view.playlist.video_count;
-  return !view.playlist.complete || (count !== null && count > view.videos.length);
+  return !view.playlist.complete || (count !== null && count > view.videos.length + view.dropped);
 }

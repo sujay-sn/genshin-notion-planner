@@ -166,6 +166,8 @@ Each video's status is worked out every run, in this order:
 
 **Status, 10 Dec 2026:** stages 1 to 3 are done and checked live. Stage 1 runs against the real account. In a signed-in Chrome, both Snezhnaya playlists synced in full (45 and 29 videos), YouTube's watched bar came through for 24 of the 7.0 videos, and watch pages saved descriptions, lengths and a furthest point that kept moving while a video played. Oculus chapters were checked by running the same reader and the Worker's validator on the live 7.0 Cryoculus page: all seven chapters pass, and they reach D1 the first time that video is opened. `GET /api/guides/videos?since=` waits for stage 4, which is the only thing that needs it.
 
+**Status, 11 Dec 2026:** stage 4 is built on `feat/exploration-matching` (stages 1 to 3 merged earlier). Run on the real 74 videos and Amber's live lists outside n8n, the workflow's own Code nodes place 73 plainly; the one left, "Edge of Survival", goes to the LLM with a single Amber candidate (the "Ace of Survival" achievement). Every ID checks out against Amber, the seven quest series group as expected, and none of the 74 is an Archon quest. The run inside n8n, with the real LLM, still needs `GUIDES_SYNC_TOKEN` in `meta-n8n/.env`.
+
 All five stages go on one branch, `feat/exploration`, with a commit or two per stage. If it's worth merging part of it early, stage 1 can be raised as its own PR from that branch, and the rest continue on it.
 
 | Stage | Delivers | Done when |

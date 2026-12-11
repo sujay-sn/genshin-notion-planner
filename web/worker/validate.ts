@@ -11,6 +11,9 @@ import type {
   ExplorationChangesSnapshot,
   ExplorationSnapshot,
   FilteredWeaponSnapshot,
+  GuideMatch,
+  GuideMatchKind,
+  GuidesMatchSnapshot,
   MaterialPurposeSnapshot,
   MaterialReasonSnapshot,
   MaterialSnapshot,
@@ -1051,6 +1054,103 @@ function validateExploration(raw: unknown): ExplorationSnapshot | null {
   };
 }
 
+const GUIDE_MATCH_KINDS = new Set<GuideMatchKind>([
+  "world_quest",
+  "puzzle",
+  "achievement",
+  "chest_route",
+  "oculus_route",
+  "shrine",
+  "collectible",
+  "local_legend",
+  "unlock",
+  "other",
+]);
+const GUIDE_VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
+const MAX_GUIDE_MATCHES = 2000;
+
+function asGuideVideoId(value: unknown, path: string): string {
+  const id = asString(value, path);
+  if (!GUIDE_VIDEO_ID_RE.test(id)) fail400(`${path}: must be an 11-character video ID`);
+  return id;
+}
+
+function asCappedArray(value: unknown, path: string, max: number): unknown[] {
+  const arr = asArray(value, path);
+  if (arr.length > max) fail400(`${path}: at most ${max} items`);
+  return arr;
+}
+
+function validateGuideMatch(raw: unknown, path: string): GuideMatch {
+  const m = asRecord(raw, path);
+  const kind = asString(m.kind, `${path}.kind`) as GuideMatchKind;
+  if (!GUIDE_MATCH_KINDS.has(kind)) fail400(`${path}.kind: unknown kind`);
+  const matchedBy = asString(m.matched_by, `${path}.matched_by`);
+  if (matchedBy !== "plain" && matchedBy !== "llm" && matchedBy !== "none") {
+    fail400(`${path}.matched_by: must be plain, llm or none`);
+  }
+  if (m.dropped_reason !== null && m.dropped_reason !== "archon") {
+    fail400(`${path}.dropped_reason: must be "archon" or null`);
+  }
+  let oculus: GuideMatch["oculus"] = null;
+  if (m.oculus !== null && m.oculus !== undefined) {
+    const o = asRecord(m.oculus, `${path}.oculus`);
+    oculus = {
+      element: asOculusKind(o.element, `${path}.oculus.element`),
+      count: asInteger(o.count, `${path}.oculus.count`, 1),
+    };
+  }
+  const series = asNullableString(m.series, `${path}.series`);
+  if (series !== null && (!series.trim() || series.length > 300)) {
+    fail400(`${path}.series: must be 1 to 300 characters`);
+  }
+  return {
+    video_id: asGuideVideoId(m.video_id, `${path}.video_id`),
+    kind,
+    series,
+    quests: asCappedArray(m.quests, `${path}.quests`, 20).map((q, i) => {
+      const qPath = `${path}.quests[${i}]`;
+      const rec = asRecord(q, qPath);
+      return {
+        chapter_id: asInteger(rec.chapter_id, `${qPath}.chapter_id`, 1),
+        story_id: asNullableInteger(rec.story_id, `${qPath}.story_id`, 1),
+      };
+    }),
+    achievement_ids: asCappedArray(m.achievement_ids, `${path}.achievement_ids`, 50).map((a, i) =>
+      asInteger(a, `${path}.achievement_ids[${i}]`, 1),
+    ),
+    sub_areas: asCappedArray(m.sub_areas, `${path}.sub_areas`, 12).map((s, i) => {
+      const name = asString(s, `${path}.sub_areas[${i}]`).trim();
+      if (name.length > 80) fail400(`${path}.sub_areas[${i}]: at most 80 characters`);
+      return name;
+    }),
+    oculus,
+    prereq_video_ids: asCappedArray(m.prereq_video_ids, `${path}.prereq_video_ids`, 30).map((p, i) =>
+      asGuideVideoId(p, `${path}.prereq_video_ids[${i}]`),
+    ),
+    dropped_reason: m.dropped_reason === "archon" ? "archon" : null,
+    matched_by: matchedBy,
+  };
+}
+
+function validateGuidesMatch(raw: unknown): GuidesMatchSnapshot | null {
+  if (raw === null || raw === undefined) return null;
+  const obj = asRecord(raw, "guides");
+  const amberVersion = asString(obj.amber_version, "guides.amber_version");
+  if (!/^[0-9a-f]{12}$/.test(amberVersion)) fail400("guides.amber_version: must be 12 hex characters");
+  const videos = asCappedArray(obj.videos, "guides.videos", MAX_GUIDE_MATCHES).map((v, i) =>
+    validateGuideMatch(v, `guides.videos[${i}]`),
+  );
+  if (new Set(videos.map((v) => v.video_id)).size !== videos.length) {
+    fail400("guides.videos: lists a video twice");
+  }
+  return {
+    generated_at: asIsoDate(obj.generated_at, "guides.generated_at"),
+    amber_version: amberVersion,
+    videos,
+  };
+}
+
 export function validateSnapshotV1(raw: unknown): SnapshotV1 {
   const obj = asRecord(raw, "<root>");
   if (obj.schema_version !== 1) {
@@ -1082,6 +1182,7 @@ export function validateSnapshotV1(raw: unknown): SnapshotV1 {
     characters: charactersRaw.map((c, idx) => validateCharacterEntry(c, idx)),
     materials: materialsRaw.map((m, idx) => validateMaterial(m, idx)),
     exploration: validateExploration(obj.exploration),
+    guides: validateGuidesMatch(obj.guides),
     warnings: asStringArray(obj.warnings, "warnings"),
   };
 }

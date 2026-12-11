@@ -20,6 +20,7 @@ from gplanner.ambr import client as ambr_client
 from gplanner.ambr.client import AmbrApi, AmbrError, AmbrResult, load_ambr
 from gplanner.clock import Clock, day_title
 from gplanner.config import ConfigError, Settings, project_root, save_env_values
+from gplanner.guides import GuidesData, GuidesError, default_guides_path, load_guides
 from gplanner.hoyolab import cost_cache
 from gplanner.hoyolab import map as hoyomap
 from gplanner.hoyolab.client import HoyolabAuthError, HoyolabClient, HoyolabError
@@ -723,6 +724,22 @@ async def _publish(
             result.warnings.extend(f"Web ingest: {item}" for item in ingest.warnings)
 
 
+def _read_guides(settings: Settings) -> tuple[GuidesData | None, str | None]:
+    """guides.json from GUIDES_FILE, or the workflow's output folder if it's there.
+
+    A missing default file is normal (the workflow hasn't run yet) and says
+    nothing. A file that was named, or one that's there but broken, is a warning:
+    the Explore page then falls back to plain titles.
+    """
+    path = Path(settings.guides_file) if settings.guides_file else default_guides_path()
+    if settings.guides_file is None and not path.is_file():
+        return None, None
+    try:
+        return load_guides(path), None
+    except GuidesError as exc:
+        return None, f"Guides not read: {exc}"
+
+
 async def _run(
     settings: Settings,
     *,
@@ -940,6 +957,9 @@ async def _run(
             page_warnings.append(str(exc))
         except HoyolabError as exc:
             page_warnings.append(f"Exploration not read: {exc}")
+    guides_data, guides_warning = _read_guides(settings)
+    if guides_warning:
+        page_warnings.append(guides_warning)
     if exploration is not None:
         last = exploration_cache.read_last(exploration_cache.default_cache_dir())
         explored_changes = exploration_changes(
@@ -984,6 +1004,7 @@ async def _run(
             respawn_hours=settings.specialty_respawn_hours,
             exploration=exploration,
             exploration_changes=explored_changes,
+            guides=guides_data,
         )
         await _publish(settings, result, payload, dry_run=dry_run, no_ingest=no_ingest)
     if exploration is not None and not dry_run:

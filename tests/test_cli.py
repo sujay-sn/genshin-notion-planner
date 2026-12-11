@@ -577,6 +577,43 @@ def test_run_exploration_failure_is_only_a_warning(
     assert "Exploration not read: Exploration: data is not public" in snap["warnings"]
 
 
+GUIDES_FIXTURE = Path(__file__).parent / "fixtures" / "guides" / "guides_valid.json"
+
+
+def test_run_adds_matched_guides_from_the_workflow_output(
+    run_workspace: dict[str, Any], tmp_path: Path
+) -> None:
+    # Nothing there yet: no guides and no warning.
+    assert cli.main(["run", "--no-log"]) == cli.EXIT_OK
+    snap = _snapshot(run_workspace)
+    assert snap["guides"] is None
+    assert not any("Guides" in w for w in snap["warnings"])
+
+    out = tmp_path / "meta-n8n" / "output"
+    out.mkdir(parents=True)
+    (out / "guides.json").write_text(GUIDES_FIXTURE.read_text(encoding="utf-8"), encoding="utf-8")
+    assert cli.main(["run", "--no-log"]) == cli.EXIT_OK
+    guides = _snapshot(run_workspace)["guides"]
+    assert len(guides["videos"]) == 17
+    assert guides["videos"][3]["series"] == "In the Dwelling of Life"
+
+
+def test_run_named_guides_file_that_fails_is_a_warning(
+    run_workspace: dict[str, Any], tmp_path: Path
+) -> None:
+    run_workspace["env"]["GUIDES_FILE"] = str(tmp_path / "nowhere" / "guides.json")
+    assert cli.main(["run", "--no-log"]) == cli.EXIT_OK
+    snap = _snapshot(run_workspace)
+    assert snap["guides"] is None
+    assert any(w.startswith("Guides not read: guides.json not found") for w in snap["warnings"])
+
+    broken = tmp_path / "broken.json"
+    broken.write_text(json.dumps({"schema_version": 1}), encoding="utf-8")
+    run_workspace["env"]["GUIDES_FILE"] = str(broken)
+    assert cli.main(["run", "--no-log"]) == cli.EXIT_OK
+    assert any("Guides not read" in w for w in _snapshot(run_workspace)["warnings"])
+
+
 def test_run_dry_run_keeps_the_exploration_history(
     run_workspace: dict[str, Any], tmp_path: Path
 ) -> None:

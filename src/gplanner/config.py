@@ -76,6 +76,10 @@ class Settings:
     meta_token: str | None = field(default=None, repr=False)
     meta_file: str | None = None
 
+    # Exploration guides matched by the guides-match workflow. Unset means
+    # meta-n8n/output/guides.json, used only if it's there.
+    guides_file: str | None = None
+
     # Snapshot export (M10: DESIGN.md section 10)
     snapshot_file: str | None = None
 
@@ -161,6 +165,7 @@ class Settings:
             meta_url=text("META_URL"),
             meta_token=text("META_TOKEN"),
             meta_file=text("META_FILE"),
+            guides_file=text("GUIDES_FILE"),
             snapshot_file=text("SNAPSHOT_FILE"),
             web_ingest_url=text("WEB_INGEST_URL"),
             web_ingest_token=text("WEB_INGEST_TOKEN"),

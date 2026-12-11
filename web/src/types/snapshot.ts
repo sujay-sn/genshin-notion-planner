@@ -379,7 +379,45 @@ export interface SnapshotV1 {
   materials: MaterialSnapshot[];
   /** The account's exploration numbers. Absent from older snapshots, null when not read. */
   exploration?: ExplorationSnapshot | null;
+  /** What each guide video covers, from guides.json. Null until the workflow has run. */
+  guides?: GuidesMatchSnapshot | null;
   warnings: string[];
+}
+
+// Guide matches from the guides-match workflow (src/gplanner/guides.py)
+
+export type GuideMatchKind =
+  | "world_quest"
+  | "puzzle"
+  | "achievement"
+  | "chest_route"
+  | "oculus_route"
+  | "shrine"
+  | "collectible"
+  | "local_legend"
+  | "unlock"
+  | "other";
+
+export interface GuideMatch {
+  video_id: string;
+  kind: GuideMatchKind;
+  /** The quest series a sub-quest belongs to, used to group videos. */
+  series: string | null;
+  /** Amber quest chapters, and the sub-quest inside one when it's a series. */
+  quests: { chapter_id: number; story_id: number | null }[];
+  achievement_ids: number[];
+  sub_areas: string[];
+  oculus: { element: OculusKind; count: number } | null;
+  prereq_video_ids: string[];
+  /** "archon": an Archon quest, which the game tracks, so it's left off the list. */
+  dropped_reason: "archon" | null;
+  matched_by: "plain" | "llm" | "none";
+}
+
+export interface GuidesMatchSnapshot {
+  generated_at: string;
+  amber_version: string;
+  videos: GuideMatch[];
 }
 
 // meta.json v1 schema (src/gplanner/meta/schema.py)

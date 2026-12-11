@@ -17,6 +17,7 @@ from typing import Any
 
 import pytest
 
+from gplanner.guides import parse_guides
 from test_meta_workflow import _validate_against_schema
 
 ROOT = Path(__file__).parent.parent
@@ -377,6 +378,8 @@ def test_output_matches_the_schema_and_ids_check_out(run_node, amber, videos) ->
 
     schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
     _validate_against_schema(guides, schema, schema)
+    # And gplanner takes it as it is.
+    assert len(parse_guides(guides).videos) == 17
 
     chapters = {int(k) for k in amber["quests"]["data"]["items"]}
     stories = {int(s["id"]) for d in amber["details"] for s in d["data"]["storyList"].values()}

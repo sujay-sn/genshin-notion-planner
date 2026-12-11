@@ -636,6 +636,54 @@ describe("Worker API, D1 & R2 integration", () => {
     }
   });
 
+  describe("guide matches in the snapshot", () => {
+    const match = {
+      video_id: "aaaaaaaaaa1",
+      kind: "world_quest",
+      series: "Fixture Saga",
+      quests: [{ chapter_id: 10001, story_id: 77001 }],
+      achievement_ids: [80001],
+      sub_areas: [],
+      oculus: null,
+      prereq_video_ids: ["aaaaaaaaaa2"],
+      dropped_reason: null,
+      matched_by: "plain",
+    };
+    const guides = { generated_at: "2026-12-10T05:17:00+00:00", amber_version: "0123456789ab", videos: [match] };
+
+    async function ingest(block: unknown) {
+      return SELF.fetch("http://localhost/api/ingest", {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify(makeSnapshot({ guides: block } as unknown as Partial<SnapshotV1>)),
+      });
+    }
+
+    it("keeps the block through ingest and reads older snapshots as null", async () => {
+      expect((await ingest(guides)).status).toBe(201);
+      const { snapshot } = (await (await SELF.fetch("http://localhost/api/dashboard")).json()) as DashboardResponse;
+      expect(snapshot.guides).toEqual(guides);
+      expect(validateSnapshotV1({ ...makeSnapshot(), guides: undefined }).guides).toBeNull();
+    });
+
+    it("rejects malformed matches", async () => {
+      const bad = [
+        { ...guides, amber_version: "v1" },
+        { ...guides, videos: [{ ...match, kind: "boss" }] },
+        { ...guides, videos: [{ ...match, video_id: "short" }] },
+        { ...guides, videos: [{ ...match, matched_by: "guess" }] },
+        { ...guides, videos: [{ ...match, dropped_reason: "boring" }] },
+        { ...guides, videos: [{ ...match, oculus: { element: "fireculus", count: 1 } }] },
+        { ...guides, videos: [{ ...match, quests: [{ chapter_id: 0, story_id: null }] }] },
+        { ...guides, videos: [{ ...match, prereq_video_ids: ["nope"] }] },
+        { ...guides, videos: [match, match] },
+      ];
+      for (const block of bad) {
+        expect((await ingest(block)).status).toBe(400);
+      }
+    });
+  });
+
   it("rejects a snapshot whose needs are malformed", async () => {
     const [first, ...rest] = DEMO_SNAPSHOT.characters;
     const res = await SELF.fetch("http://localhost/api/ingest", {
