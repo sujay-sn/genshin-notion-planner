@@ -8,6 +8,7 @@ import {
 import { beforeEach, describe, expect, it } from "vitest";
 import type {
   DashboardResponse,
+  GuideMatchVideosResponse,
   GuidesStateResponse,
   HealthResponse,
   IngestResponse,
@@ -1531,6 +1532,91 @@ describe("Worker API, D1 & R2 integration", () => {
         body: JSON.stringify(playlistSync([{ id: "aaaaaaaaaa1", title: "One" }])),
       });
       expect(write.status).toBe(403);
+    });
+
+    describe("videos for the matching workflow", () => {
+      const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+      async function videos(since?: string, token = SYNC_TOKEN, host = "localhost") {
+        const query = since === undefined ? "" : `?since=${encodeURIComponent(since)}`;
+        return SELF.fetch(`http://${host}/api/guides/videos${query}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+      }
+
+      async function videoIds(since?: string): Promise<string[]> {
+        const body = (await (await videos(since)).json()) as GuideMatchVideosResponse;
+        return body.videos.map((v) => v.video_id);
+      }
+
+      it("lists tracked videos with their playlist, region and version", async () => {
+        await sync(playlistSync([{ id: "aaaaaaaaaa1", title: "Fixture Quest | World Quests & Puzzles" }]));
+        const res = await videos();
+        expect(res.status).toBe(200);
+        const body = (await res.json()) as GuideMatchVideosResponse;
+        expect(body.since).toBeNull();
+        expect(body.videos).toMatchObject([
+          {
+            video_id: "aaaaaaaaaa1",
+            playlist_id: PLAYLIST,
+            playlist_title: "Genshin Impact - Fixture Land 7.2",
+            region: "Fixture Land",
+            version: "7.2",
+            title: "Fixture Quest | World Quests & Puzzles",
+            chapters: [],
+          },
+        ]);
+        expect(body.videos[0]).not.toHaveProperty("watched_pct");
+      });
+
+      it("returns only videos whose title, description or chapters changed since a time", async () => {
+        await sync(playlistSync([{ id: "aaaaaaaaaa1", title: "One" }, { id: "aaaaaaaaaa2", title: "Two" }]));
+        const first = (await (await videos()).json()) as GuideMatchVideosResponse;
+        expect(first.videos).toHaveLength(2);
+        const cursor = first.generated_at;
+        await tick();
+
+        // A rescan with the same text, or a new watched bar, isn't a change.
+        await sync(playlistSync([{ id: "aaaaaaaaaa1", title: "One", watched: 50 }, { id: "aaaaaaaaaa2", title: "Two" }]));
+        await sync({ kind: "video", video_id: "aaaaaaaaaa1", duration_s: 60, description: null, chapters: [], furthest_s: 30 });
+        expect(await videoIds(cursor)).toEqual([]);
+
+        await sync(playlistSync([{ id: "aaaaaaaaaa1", title: "One" }, { id: "aaaaaaaaaa2", title: "Two (fixed)" }]));
+        expect(await videoIds(cursor)).toEqual(["aaaaaaaaaa2"]);
+
+        const second = (await (await videos(cursor)).json()) as GuideMatchVideosResponse;
+        await tick();
+        await sync({ kind: "video", video_id: "aaaaaaaaaa1", duration_s: 60, description: "Pre-Requirements: none", chapters: [], furthest_s: null });
+        expect(await videoIds(second.generated_at)).toEqual(["aaaaaaaaaa1"]);
+
+        const third = (await (await videos()).json()) as GuideMatchVideosResponse;
+        await tick();
+        await sync({ kind: "video", video_id: "aaaaaaaaaa1", duration_s: 60, description: "Pre-Requirements: none", chapters: [], furthest_s: null });
+        expect(await videoIds(third.generated_at)).toEqual([]);
+      });
+
+      it("leaves out untracked playlists and removed videos", async () => {
+        await sync(playlistSync([{ id: "aaaaaaaaaa1", title: "One" }, { id: "aaaaaaaaaa2", title: "Two" }]));
+        await sync(playlistSync([{ id: "aaaaaaaaaa1", title: "One" }]));
+        expect(await videoIds()).toEqual(["aaaaaaaaaa1"]);
+        await SELF.fetch(`http://localhost/api/guides/playlists/${PLAYLIST}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ tracked: false }),
+        });
+        expect(await videoIds()).toEqual([]);
+      });
+
+      it("needs the guides token, checks since, and shows nothing on the demo host", async () => {
+        await sync(playlistSync([{ id: "aaaaaaaaaa1", title: "One" }]));
+        expect((await SELF.fetch("http://localhost/api/guides/videos")).status).toBe(401);
+        expect((await videos(undefined, VALID_TOKEN)).status).toBe(401);
+        for (const bad of ["yesterday", "2026-12-01", "2026-13-01T00:00:00Z"]) {
+          expect((await videos(bad)).status).toBe(400);
+        }
+        const demo = (await (await videos(undefined, SYNC_TOKEN, "demo.example.com")).json()) as GuideMatchVideosResponse;
+        expect(demo.videos).toEqual([]);
+      });
     });
 
     it("needs its own token, and rejects malformed syncs and progress", async () => {

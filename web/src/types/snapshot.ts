@@ -693,6 +693,27 @@ export interface GuideVideo {
   last_seen: string;
 }
 
+/** One video as the matching pipeline sees it: no watch state, but where it came from. */
+export interface GuideMatchVideo {
+  video_id: string;
+  playlist_id: string;
+  playlist_title: string;
+  region: string | null;
+  version: string | null;
+  position: number;
+  title: string;
+  duration_s: number | null;
+  description: string | null;
+  chapters: GuideChapter[];
+  changed_at: string;
+}
+
+export interface GuideMatchVideosResponse {
+  generated_at: string;
+  since: string | null;
+  videos: GuideMatchVideo[];
+}
+
 export interface GuideWatch {
   video_id: string;
   watched_pct: number | null;

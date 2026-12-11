@@ -27,8 +27,10 @@ import {
   EMPTY_GUIDES,
   MAX_GUIDE_PROGRESS_BYTES,
   MAX_GUIDE_SYNC_BYTES,
+  parseSince,
   playlistId,
   readGuides,
+  readMatchVideos,
   validateGuideProgress,
   validateGuideSync,
   validatePlaylistTracking,
@@ -633,6 +635,16 @@ app.post("/api/guides/sync", requireGuidesSyncAuth, async (c) => {
     sync.kind === "playlist" ? await writePlaylistSync(c.env.DB, sync, now) : await writeVideoSync(c.env.DB, sync, now);
   const body: GuideSyncResponse = { ok: true, kind: sync.kind, count };
   return c.json(body, 200);
+});
+
+// For the n8n matching workflow: video text that changed since its last run.
+app.get("/api/guides/videos", requireGuidesSyncAuth, async (c) => {
+  const since = parseSince(c.req.query("since"));
+  const now = new Date().toISOString();
+  if (isDemoHost(c)) {
+    return c.json({ generated_at: now, since, videos: [] }, 200);
+  }
+  return c.json(await readMatchVideos(c.env.DB, since, now), 200);
 });
 
 app.put("/api/guides/progress/:videoId", async (c) => {
