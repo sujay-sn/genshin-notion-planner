@@ -955,6 +955,14 @@
             {
               "name": "Content-Type",
               "value": "application/json"
+            },
+            {
+              "name": "CF-Access-Client-Id",
+              "value": "={{ $env.CF_ACCESS_CLIENT_ID || '' }}"
+            },
+            {
+              "name": "CF-Access-Client-Secret",
+              "value": "={{ $env.CF_ACCESS_CLIENT_SECRET || '' }}"
             }
           ]
         },
@@ -963,7 +971,12 @@
         "rawContentType": "application/json",
         "body": "={{ $json.metaJson }}",
         "options": {
-          "timeout": 30000
+          "timeout": 30000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
         }
       },
       "id": "a1000001-0000-4000-8000-000000000017",

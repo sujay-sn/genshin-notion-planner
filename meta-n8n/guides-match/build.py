@@ -40,18 +40,39 @@ def _code(name: str, n: int, source: str, position: list[int]) -> dict[str, Any]
 
 
 def _get(
-    name: str, n: int, url: str, position: list[int], *, auth: str | None = None
+    name: str,
+    n: int,
+    url: str,
+    position: list[int],
+    *,
+    auth: str | None = None,
+    access: bool = False,
 ) -> dict[str, Any]:
     headers = [{"name": "User-Agent", "value": USER_AGENT}]
     if auth:
         headers.append({"name": "Authorization", "value": auth})
+    options: dict[str, Any] = {
+        "response": {"response": {"responseFormat": "json"}},
+        "timeout": 30000,
+    }
+    if access:
+        # The deployed app sits behind Cloudflare Access: send the service token, and
+        # don't follow a redirect, which only leads to Access's login page.
+        headers += [
+            {"name": "CF-Access-Client-Id", "value": "={{ $env.CF_ACCESS_CLIENT_ID || '' }}"},
+            {
+                "name": "CF-Access-Client-Secret",
+                "value": "={{ $env.CF_ACCESS_CLIENT_SECRET || '' }}",
+            },
+        ]
+        options["redirect"] = {"redirect": {"followRedirects": False}}
     return {
         "parameters": {
             "method": "GET",
             "url": url,
             "sendHeaders": True,
             "headerParameters": {"parameters": headers},
-            "options": {"response": {"response": {"responseFormat": "json"}}, "timeout": 30000},
+            "options": options,
         },
         "id": _id(n),
         "name": name,
@@ -117,6 +138,7 @@ def build() -> dict[str, Any]:
             "={{ $json.apiUrl + '/api/guides/videos' }}",
             [640, 220],
             auth="={{ 'Bearer ' + $env.GUIDES_SYNC_TOKEN }}",
+            access=True,
         ),
         _get("Fetch Amber Quests", 5, "={{ $json.ambrBaseUrl + '/quest' }}", [640, 420]),
         _get(
