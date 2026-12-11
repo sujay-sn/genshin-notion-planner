@@ -1,9 +1,11 @@
 # CLAUDE.md
 
 Leyline: a Python planning engine (`src/gplanner/`, CLI `gplanner`), a React app on
-Cloudflare Workers (`web/`), a weekly n8n meta pipeline (`meta-n8n/`) and a Chrome
-extension that reads KyoStinV's YouTube playlists for exploration tracking
-(`extension/`, plan in docs/exploration-plan.md).
+Cloudflare Workers (`web/`), two n8n pipelines (`meta-n8n/`: the weekly meta and
+guide matching, whose Code nodes live in `meta-n8n/guides-match/` and are built
+into the workflow JSON by its `build.py`) and a Chrome extension that reads
+KyoStinV's YouTube playlists for exploration tracking (`extension/`, plan in
+docs/exploration-plan.md).
 
 ## Source of truth
 docs/DESIGN.md is the design. Read it before starting any task. If the code needs to
