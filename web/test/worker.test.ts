@@ -1912,10 +1912,11 @@ describe("Worker API, D1 & R2 integration", () => {
       });
       expect(write.status).toBe(403);
 
-      const privateHost = (await (
-        await SELF.fetch("http://genshin.projects.sujasn.dev/api/dashboard")
-      ).json()) as DashboardResponse;
-      expect(privateHost.mode).toBe("live");
+      // The private name next to it is not the demo: with no Access settings here it
+      // fails closed instead of serving anything.
+      const privateHost = await SELF.fetch("http://genshin.projects.sujasn.dev/api/dashboard");
+      expect(privateHost.status).toBe(503);
+      expect(await privateHost.text()).not.toContain(DEMO_SNAPSHOT.title);
     });
   });
 });

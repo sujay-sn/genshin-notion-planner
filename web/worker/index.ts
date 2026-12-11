@@ -47,6 +47,7 @@ import {
   persistSnapshotToD1,
   type SnapshotRow,
 } from "./db.ts";
+import { requireAccess } from "./access.ts";
 import { DEMO_SNAPSHOT, isDemoHostname } from "./demo.ts";
 import {
   buildSnapshotR2Key,
@@ -173,6 +174,9 @@ app.use("/api/*", async (c, next) => {
   }
   await next();
 });
+
+// Every other host needs a valid Access JWT, and machines only reach their own routes.
+app.use("/api/*", requireAccess);
 
 app.get("/api/health", async (c) => {
   if (isDemoHost(c)) {

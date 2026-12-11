@@ -11,6 +11,14 @@ export type WorkerEnv = Env & {
   readonly DEMO_ONLY?: string;
   /** Comma-separated hostnames that serve the demo, besides any `demo.` hostname. */
   readonly DEMO_HOSTS?: string;
+  /** Access team, `https://<team>.cloudflareaccess.com` (or just the host). */
+  readonly ACCESS_TEAM_DOMAIN?: string;
+  /** The Access application's AUD tag. */
+  readonly ACCESS_AUD?: string;
+  /** JSON: service-token client ID -> route groups it may use, e.g. {"id.access": ["pc"]}. */
+  readonly ACCESS_SERVICE_TOKENS?: string;
+  /** "1" skips the Access check on loopback hostnames. Local `.dev.vars` only. */
+  readonly ACCESS_DISABLED?: string;
 };
 
 export async function verifyBearerToken(
