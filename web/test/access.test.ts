@@ -103,6 +103,8 @@ describe("Access JWT check", () => {
     const res = await call("/api/dashboard");
     expect(res.status).toBe(403);
     expect(await res.json()).toEqual({ error: "Forbidden" });
+    // The app reads this to show its sign-in banner rather than a plain error.
+    expect(res.headers.get("X-Leyline-Access")).toBe("denied");
     const write = await call("/api/ticks", { method: "PUT", body: { day: "2026-12-06", key: "x", done: true } });
     expect(write.status).toBe(403);
   });

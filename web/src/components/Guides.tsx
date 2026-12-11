@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
 import type { GuidePlaylist, GuidesMatchSnapshot, GuidesStateResponse, GuideStatus } from "../types/snapshot.ts";
+import { apiFetch } from "../lib/api.ts";
 import {
   chapterReached,
   cleanTitle,
@@ -51,7 +52,7 @@ export function useGuides() {
     let alive = true;
     (async () => {
       try {
-        const res = await fetch("/api/guides/state", { headers: { Accept: "application/json" } });
+        const res = await apiFetch("/api/guides/state", { headers: { Accept: "application/json" } });
         if (!res.ok) throw new Error(`The API answered ${res.status}.`);
         const data = (await res.json()) as GuidesStateResponse;
         if (!alive) return;
@@ -78,7 +79,7 @@ export function useGuides() {
     });
     setSaveError(null);
     try {
-      const res = await fetch(`/api/guides/progress/${encodeURIComponent(videoId)}`, {
+      const res = await apiFetch(`/api/guides/progress/${encodeURIComponent(videoId)}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ status, chapter }),

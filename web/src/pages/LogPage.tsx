@@ -4,6 +4,7 @@ import { usePlanner, useNow } from "../app/PlannerData.tsx";
 import { useScene } from "../app/Shell.tsx";
 import { Img } from "../components/Art.tsx";
 import { Icon } from "../components/Icon.tsx";
+import { apiFetch } from "../lib/api.ts";
 import { focusCharacter, liveServerDay, serverWeekday } from "../lib/derive.ts";
 import { sanitizeHttpUrl } from "../lib/elements.ts";
 import { itemKeyOf } from "../lib/materialKey.ts";
@@ -132,7 +133,7 @@ function SyncHistory() {
     setBusy(true);
     setError(null);
     try {
-      const response = await fetch("/api/sync-logs?limit=20", { headers: { Accept: "application/json" } });
+      const response = await apiFetch("/api/sync-logs?limit=20", { headers: { Accept: "application/json" } });
       if (!response.ok) throw new Error(`The API answered ${response.status}.`);
       const body = (await response.json()) as SyncLogsResponse;
       setSyncLogs(Array.isArray(body.logs) ? body.logs : []);

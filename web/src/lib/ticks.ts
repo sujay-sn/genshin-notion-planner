@@ -1,4 +1,5 @@
 import type { TicksResponse } from "../types/snapshot.ts";
+import { apiFetch } from "./api.ts";
 
 /** Ticked task keys for one server day. */
 export type TickSet = Readonly<Record<string, true>>;
@@ -38,7 +39,7 @@ export function withTick(ticks: TickSet, key: string, done: boolean): TickSet {
 
 export async function fetchTicks(day: string, signal?: AbortSignal): Promise<TickSet | null> {
   try {
-    const response = await fetch(`/api/ticks?day=${encodeURIComponent(day)}`, {
+    const response = await apiFetch(`/api/ticks?day=${encodeURIComponent(day)}`, {
       headers: { Accept: "application/json" },
       signal,
     });
@@ -54,7 +55,7 @@ export async function fetchTicks(day: string, signal?: AbortSignal): Promise<Tic
 
 export async function saveTick(day: string, key: string, done: boolean): Promise<boolean> {
   try {
-    const response = await fetch("/api/ticks", {
+    const response = await apiFetch("/api/ticks", {
       method: "PUT",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify({ day, key, done }),

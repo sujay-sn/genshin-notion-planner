@@ -13,6 +13,7 @@ export default defineConfig({
       "test/reasons.test.ts",
       "test/guides.test.ts",
       "test/wrangler-config.test.ts",
+      "test/api.test.ts",
     ],
   },
 });

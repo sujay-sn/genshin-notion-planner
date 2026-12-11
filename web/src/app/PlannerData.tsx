@@ -8,6 +8,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { apiFetch } from "../lib/api.ts";
 import type {
   ApiErrorResponse,
   CharacterEntrySnapshot,
@@ -86,7 +87,7 @@ export function PlannerDataProvider({ children }: { children: ReactNode }) {
   const load = useCallback(async () => {
     setError(null);
     try {
-      const response = await fetch("/api/dashboard?mode=auto", {
+      const response = await apiFetch("/api/dashboard?mode=auto", {
         headers: { Accept: "application/json" },
       });
       if (!response.ok) {

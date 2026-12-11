@@ -9,6 +9,7 @@ import {
 } from "react";
 import { NavLink, Outlet, ScrollRestoration, useLocation } from "react-router";
 import type { CharacterEntrySnapshot } from "../types/snapshot.ts";
+import { useSignedOut } from "../lib/api.ts";
 import { characterArt, focusCharacter } from "../lib/derive.ts";
 import { computeResinTracker, computeServerResetCountdown } from "../lib/time.ts";
 import { Img, elementVar } from "../components/Art.tsx";
@@ -157,6 +158,20 @@ function RouteFocus() {
   return null;
 }
 
+/** Shown once the Access session has run out. Reloading goes through Access's login and back. */
+function SignedOutBanner() {
+  const signedOut = useSignedOut();
+  if (!signedOut) return null;
+  return (
+    <div className="banner banner-warn signed-out" role="alert">
+      <p>Your sign-in expired. Sign in again to keep your plan up to date.</p>
+      <button type="button" className="button" onClick={() => window.location.reload()}>
+        Sign in
+      </button>
+    </div>
+  );
+}
+
 export function Shell({ children }: { children?: ReactNode }) {
   const { characters, isDemo } = usePlanner();
   const [scene, setScene] = useState<CharacterEntrySnapshot | null>(null);
@@ -176,7 +191,10 @@ export function Shell({ children }: { children?: ReactNode }) {
           You're looking at demo data. The live planner is private.
         </p>
       ) : null}
-      <main className="page">{children ?? <Outlet />}</main>
+      <main className="page">
+        <SignedOutBanner />
+        {children ?? <Outlet />}
+      </main>
       <TabBar />
       <RouteFocus />
       <ScrollRestoration />

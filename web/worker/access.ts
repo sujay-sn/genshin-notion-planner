@@ -162,8 +162,14 @@ export function identityFrom(
   return email ? { kind: "browser", email } : null;
 }
 
+/**
+ * The app reads this header to tell an Access refusal (an expired login) from an
+ * ordinary error.
+ */
+export const ACCESS_DENIED_HEADER = "X-Leyline-Access";
+
 function forbidden(): Response {
-  return Response.json({ error: "Forbidden" }, { status: 403 });
+  return Response.json({ error: "Forbidden" }, { status: 403, headers: { [ACCESS_DENIED_HEADER]: "denied" } });
 }
 
 export const requireAccess = createMiddleware<{ Bindings: WorkerEnv }>(async (c, next) => {

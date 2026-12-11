@@ -7,6 +7,7 @@ import {
   type RouteObject,
 } from "react-router";
 import { PlannerDataProvider, usePlanner } from "./app/PlannerData.tsx";
+import { useSignedOut } from "./lib/api.ts";
 import { Shell } from "./app/Shell.tsx";
 import { TodayPage } from "./pages/TodayPage.tsx";
 import { RosterPage } from "./pages/RosterPage.tsx";
@@ -17,6 +18,9 @@ import { ExplorePage } from "./pages/ExplorePage.tsx";
 
 function Gate({ children }: { children: ReactNode }) {
   const { status, error, refresh } = usePlanner();
+  const signedOut = useSignedOut();
+  // The sign-in banner above says what happened and how to fix it.
+  if (status === "error" && signedOut) return null;
   if (status === "loading") {
     return (
       <section className="page-state" aria-busy="true">
