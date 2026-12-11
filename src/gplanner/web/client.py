@@ -13,6 +13,7 @@ from urllib.parse import urlsplit, urlunsplit
 import aiohttp
 
 from gplanner.config import Settings
+from gplanner.web.access import ACCESS_REFUSED, access_headers, is_access_refusal, redact
 
 HEADERS = {
     "User-Agent": "gplanner/0.1",
@@ -107,8 +108,11 @@ class WebIngestApi:
         timeout_seconds: float = 15.0,
         max_retries: int = 2,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        access: Mapping[str, str] | None = None,
     ) -> None:
         self._url = resolve_ingest_url(url)
+        # Cloudflare Access service-token headers, when the app is deployed.
+        self._access = dict(access or {})
         if not isinstance(token, str) or not token.strip():
             raise WebIngestError("WEB_INGEST_TOKEN is required and must not be blank.")
         if max_retries < 0:
@@ -125,9 +129,7 @@ class WebIngestApi:
         return f"WebIngestApi(url={self._url!r})"
 
     def _redact(self, text: str) -> str:
-        if self._token and self._token in text:
-            return text.replace(self._token, "<redacted>")
-        return text
+        return redact(text, self._token, *self._access.values())
 
     def _format_http_detail(self, raw_body: str) -> str:
         detail = raw_body
@@ -148,7 +150,7 @@ class WebIngestApi:
         return cleaned
 
     async def __aenter__(self) -> WebIngestApi:
-        headers = {**HEADERS, "Authorization": f"Bearer {self._token}"}
+        headers = {**HEADERS, **self._access, "Authorization": f"Bearer {self._token}"}
         self._session = aiohttp.ClientSession(timeout=self._timeout, headers=headers)
         return self
 
@@ -171,8 +173,13 @@ class WebIngestApi:
 
         for attempt in range(self._max_retries + 1):
             try:
-                async with self._session.post(self._url, data=body_json) as response:
+                # Never follow a redirect: from Access it leads to a login page.
+                async with self._session.post(
+                    self._url, data=body_json, allow_redirects=False
+                ) as response:
                     status = response.status
+                    if is_access_refusal(status):
+                        raise WebIngestError(f"web ingest: {ACCESS_REFUSED} (HTTP {status})")
                     if status in (200, 201):
                         raw_text = await response.text(errors="replace")
                         try:
@@ -251,5 +258,6 @@ async def push_snapshot(
         token=settings.web_ingest_token,
         timeout_seconds=timeout_seconds,
         max_retries=max_retries,
+        access=access_headers(settings),
     ) as api:
         return await api.ingest_snapshot(payload)
