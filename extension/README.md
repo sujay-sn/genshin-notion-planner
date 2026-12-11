@@ -39,6 +39,6 @@ npm run build
 
 The tests read synthetic page data in `test/fixtures/`, shaped like the real pages but with made-up IDs and titles.
 
-## Still to confirm
+## Watched bars
 
-The field that holds the watched bar on a signed-in playlist page. Pages loaded signed out don't have one, so the reader looks for both `percentDurationWatched` (older layout) and `startPercent` (newer one). The first sync while signed in shows which one YouTube uses.
+YouTube only shows the red watched bar to a signed-in viewer with watch history on. The reader looks for both `percentDurationWatched` (older layout) and `startPercent` (newer one). Checked in a signed-in Chrome on 10 Dec 2026: the bars come through.

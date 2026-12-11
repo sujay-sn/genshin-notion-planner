@@ -155,7 +155,7 @@ Each video's status is worked out every run, in this order:
 
 ## 9. Stages
 
-**Status, 9 Dec 2026:** stages 1 to 3 are built. Stage 1 is checked against the live account. Stages 2 and 3 pass their offline tests, and the extension reads both live Snezhnaya playlists in full (29 and 45 videos, with lengths and owner) when loaded signed out. What's left before calling them done is one session in a signed-in Chrome, to confirm the watched bar field and the furthest point updating while a video plays. `GET /api/guides/videos?since=` waits for stage 4, which is the only thing that needs it.
+**Status, 10 Dec 2026:** stages 1 to 3 are done and checked live. Stage 1 runs against the real account. In a signed-in Chrome, both Snezhnaya playlists synced in full (45 and 29 videos), YouTube's watched bar came through for 24 of the 7.0 videos, and watch pages saved descriptions, lengths and a furthest point that kept moving while a video played. Oculus chapters were checked by running the same reader and the Worker's validator on the live 7.0 Cryoculus page: all seven chapters pass, and they reach D1 the first time that video is opened. `GET /api/guides/videos?since=` waits for stage 4, which is the only thing that needs it.
 
 All five stages go on one branch, `feat/exploration`, with a commit or two per stage. If it's worth merging part of it early, stage 1 can be raised as its own PR from that branch, and the rest continue on it.
 
@@ -185,7 +185,7 @@ Stage 1 is useful on its own, and stage 2 works without n8n. The checklist is th
 
 ## 12. To confirm while building
 
-- The field that holds the watched bar in a signed-in playlist page's data. The pages checked so far were loaded signed out, where it doesn't appear. (Stage 2)
+- ~~The watched bar on a signed-in playlist page.~~ Checked 10 Dec 2026: it comes through (24 of 45 videos in the 7.0 playlist had one). The reader accepts both `percentDurationWatched` and `startPercent`. (Stage 2)
 - ~~That HoYoLAB's Snezhnaya sub-area names match KyoStinV's.~~ Checked on the live account, 9 Dec 2026: HoYoLAB lists seven Snezhnaya sub-areas (Volkodlak Tundra, Everfrozen Earth, Fellfrost Peak, Flamefeather Valley, White Birch Snowgrave, Novokitezhgrad, Wingspan Peak), and the four named in chest-route titles match exactly. Novokitezhgrad and Wingspan Peak are the 7.2 chest routes; which of the other five each 7.0 route covers still comes from the descriptions. (Stage 1)
 - HoYoLAB also lists child regions with their own `parent_id` (Chenyu Vale's parts, for example), and the parent then reports 0% of its own. The Explore page puts child regions inside their parent's card.
 - Whether the 7.0 full chest route's description names its sub-areas. Its title doesn't. (Stage 3)
