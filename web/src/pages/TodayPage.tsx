@@ -10,6 +10,7 @@ import type {
 import { usePlanner, useNow } from "../app/PlannerData.tsx";
 import { useScene } from "../app/Shell.tsx";
 import { Avatar, AvatarStack, elementVar, Img } from "../components/Art.tsx";
+import { NextExploration } from "../components/Guides.tsx";
 import { Icon } from "../components/Icon.tsx";
 import { LiquidGlass } from "../components/LiquidGlass.tsx";
 import {
@@ -194,6 +195,7 @@ function TodayHero({
             ) : null}
           </div>
         ) : null}
+        <NextExploration matches={snapshot.guides ?? null} />
       </div>
 
       {focus && art.cutout ? (

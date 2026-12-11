@@ -13,6 +13,7 @@ import type {
   FilteredWeaponSnapshot,
   GuideMatch,
   GuideMatchKind,
+  GuideOculusProgress,
   GuidesMatchSnapshot,
   MaterialPurposeSnapshot,
   MaterialReasonSnapshot,
@@ -1130,7 +1131,51 @@ function validateGuideMatch(raw: unknown, path: string): GuideMatch {
     ),
     dropped_reason: m.dropped_reason === "archon" ? "archon" : null,
     matched_by: matchedBy,
+    auto_done: asShortNullableText(m.auto_done, `${path}.auto_done`, 200),
   };
+}
+
+function asShortNullableText(value: unknown, path: string, max: number): string | null {
+  const text = asNullableString(value, path);
+  if (text !== null && (!text.trim() || text.length > max)) {
+    fail400(`${path}: must be 1 to ${max} characters`);
+  }
+  return text;
+}
+
+function asShortText(value: unknown, path: string, max: number): string {
+  const text = asString(value, path);
+  if (text.length > max) fail400(`${path}: at most ${max} characters`);
+  return text;
+}
+
+function validateGuideOculi(raw: unknown): GuideOculusProgress[] {
+  if (raw === null || raw === undefined) return [];
+  return asCappedArray(raw, "guides.oculi", 8).map((o, i) => {
+    const path = `guides.oculi[${i}]`;
+    const rec = asRecord(o, path);
+    return {
+      element: asOculusKind(rec.element, `${path}.element`),
+      collected: asInteger(rec.collected, `${path}.collected`, 0),
+      tracked_total: asInteger(rec.tracked_total, `${path}.tracked_total`, 1),
+      routes: asInteger(rec.routes, `${path}.routes`, 1),
+    };
+  });
+}
+
+function validatePlaylistAreas(raw: unknown): Record<string, string[]> {
+  if (raw === null || raw === undefined) return {};
+  const obj = asRecord(raw, "guides.playlist_areas");
+  const entries = Object.entries(obj);
+  if (entries.length > 200) fail400("guides.playlist_areas: at most 200 playlists");
+  const out: Record<string, string[]> = {};
+  for (const [id, names] of entries) {
+    if (!/^[A-Za-z0-9_-]{10,64}$/.test(id)) fail400("guides.playlist_areas: keys must be playlist IDs");
+    out[id] = asCappedArray(names, `guides.playlist_areas.${id}`, 64).map(
+      (n, i) => asShortText(n, `guides.playlist_areas.${id}[${i}]`, 80),
+    );
+  }
+  return out;
 }
 
 function validateGuidesMatch(raw: unknown): GuidesMatchSnapshot | null {
@@ -1148,6 +1193,11 @@ function validateGuidesMatch(raw: unknown): GuidesMatchSnapshot | null {
     generated_at: asIsoDate(obj.generated_at, "guides.generated_at"),
     amber_version: amberVersion,
     videos,
+    oculi: validateGuideOculi(obj.oculi),
+    playlist_areas: validatePlaylistAreas(obj.playlist_areas),
+    unmatched_areas: asCappedArray(obj.unmatched_areas ?? [], "guides.unmatched_areas", 50).map(
+      (n, i) => asShortText(n, `guides.unmatched_areas[${i}]`, 200),
+    ),
   };
 }
 

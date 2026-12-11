@@ -412,12 +412,27 @@ export interface GuideMatch {
   /** "archon": an Archon quest, which the game tracks, so it's left off the list. */
   dropped_reason: "archon" | null;
   matched_by: "plain" | "llm" | "none";
+  /** Why the account's own numbers prove this video done, or null. Your ticks still win. */
+  auto_done?: string | null;
+}
+
+export interface GuideOculusProgress {
+  element: OculusKind;
+  collected: number;
+  /** What all tracked routes for this element add up to. */
+  tracked_total: number;
+  routes: number;
 }
 
 export interface GuidesMatchSnapshot {
   generated_at: string;
   amber_version: string;
   videos: GuideMatch[];
+  oculi?: GuideOculusProgress[];
+  /** The map areas each playlist covers, by playlist ID. */
+  playlist_areas?: Record<string, string[]>;
+  /** "Region: Area" names from titles that HoYoLAB doesn't list, so they can't count. */
+  unmatched_areas?: string[];
 }
 
 // meta.json v1 schema (src/gplanner/meta/schema.py)
