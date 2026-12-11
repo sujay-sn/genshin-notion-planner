@@ -759,6 +759,61 @@ describe("Explore", () => {
     expect(video).not.toBeChecked();
   });
 
+  it("groups matched videos by series, lists the unplaced ones and leaves Archon quests off", async () => {
+    const extra = (video_id: string, position: number, title: string) => ({
+      ...GUIDES.videos[1],
+      video_id,
+      position,
+      title,
+    });
+    const state: GuidesStateResponse = {
+      ...GUIDES,
+      playlists: [{ ...GUIDES.playlists[0], complete: true, video_count: 5 }],
+      videos: [
+        GUIDES.videos[0],
+        extra("aaaaaaaaaa3", 1, "Act One - Fixture Saga | World Quests & Puzzles"),
+        extra("aaaaaaaaaa4", 2, "Act Two - Fixture Saga | World Quests & Puzzles"),
+        extra("aaaaaaaaaa5", 3, "A Fixture Archon Quest"),
+        extra("aaaaaaaaaa6", 4, "Edge of Fixtures | Challenge"),
+      ],
+      watch: [],
+    };
+    const base = {
+      kind: "world_quest" as const,
+      series: "Fixture Saga",
+      quests: [{ chapter_id: 10001, story_id: 77001 }],
+      achievement_ids: [],
+      sub_areas: [],
+      oculus: null,
+      prereq_video_ids: [],
+      dropped_reason: null,
+      matched_by: "plain" as const,
+    };
+    const guides = {
+      generated_at: "2026-12-10T05:17:00Z",
+      amber_version: "0123456789ab",
+      videos: [
+        { ...base, video_id: "aaaaaaaaaa1", kind: "oculus_route" as const, series: null, quests: [], oculus: { element: "cryoculus" as const, count: 90 } },
+        { ...base, video_id: "aaaaaaaaaa3" },
+        { ...base, video_id: "aaaaaaaaaa4", quests: [{ chapter_id: 10001, story_id: 77002 }] },
+        { ...base, video_id: "aaaaaaaaaa5", series: null, dropped_reason: "archon" as const },
+        { ...base, video_id: "aaaaaaaaaa6", kind: "other" as const, series: null, quests: [], matched_by: "none" as const },
+      ],
+    };
+    installApi({ guides: state, dashboard: dashboard({ snapshot: { ...DEMO, guides } }) });
+    renderAt("/explore");
+    expect(await screen.findByRole("heading", { level: 4, name: "Fixture Saga" })).toBeInTheDocument();
+    const series = screen.getByRole("heading", { level: 4, name: "Fixture Saga" }).closest("li");
+    expect(series).not.toBeNull();
+    expect(within(series as HTMLElement).getAllByRole("checkbox", { name: /^Done: Act/ })).toHaveLength(2);
+
+    const unsorted = screen.getByRole("region", { name: /^Unsorted in/ });
+    expect(within(unsorted).getByRole("checkbox", { name: /^Done: Edge of Fixtures/ })).toBeInTheDocument();
+    expect(screen.queryByText(/A Fixture Archon Quest/)).not.toBeInTheDocument();
+    expect(screen.getByText(/0 of 4 done · 1 Archon quest left off/)).toBeInTheDocument();
+    expect(screen.queryByText(/videos are in so far/)).not.toBeInTheDocument();
+  });
+
   it("says how to bring playlists in when there are none", async () => {
     installApi();
     renderAt("/explore");

@@ -7,5 +7,7 @@ USER node
 
 COPY --chown=node:node workflows/weekly-meta.json /data/workflows/weekly-meta.json
 COPY --chown=node:node schema/meta.schema.json /data/schema/meta.schema.json
+COPY --chown=node:node workflows/guides-match.json /data/workflows/guides-match.json
+COPY --chown=node:node schema/guides.schema.json /data/schema/guides.schema.json
 
 EXPOSE 5678

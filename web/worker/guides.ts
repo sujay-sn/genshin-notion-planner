@@ -1,5 +1,7 @@
 import type {
   GuideChapter,
+  GuideMatchVideo,
+  GuideMatchVideosResponse,
   GuidePlaylist,
   GuidePlaylistSync,
   GuideProgress,
@@ -187,9 +189,11 @@ export async function writePlaylistSync(db: D1Database, sync: GuidePlaylistSync,
     statements.push(
       db
         .prepare(
-          `INSERT INTO guide_videos (video_id, playlist_id, position, title, duration_s, last_seen, removed)
-           VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0)
+          `INSERT INTO guide_videos (video_id, playlist_id, position, title, duration_s, last_seen, changed_at, removed)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, 0)
            ON CONFLICT (playlist_id, video_id) DO UPDATE SET
+             changed_at = CASE WHEN guide_videos.title IS NOT excluded.title OR guide_videos.removed = 1
+               THEN excluded.last_seen ELSE guide_videos.changed_at END,
              position = excluded.position, title = excluded.title,
              duration_s = COALESCE(excluded.duration_s, guide_videos.duration_s),
              last_seen = excluded.last_seen, removed = 0`,
@@ -230,6 +234,10 @@ export async function writeVideoSync(db: D1Database, sync: GuideVideoSync, now: 
   const result = await db
     .prepare(
       `UPDATE guide_videos SET
+         changed_at = CASE
+           WHEN ?3 IS NOT NULL AND description IS NOT ?3 THEN ?5
+           WHEN ?4 <> '[]' AND chapters_json IS NOT ?4 THEN ?5
+           ELSE changed_at END,
          duration_s = COALESCE(?2, duration_s),
          description = COALESCE(?3, description),
          chapters_json = CASE WHEN ?4 = '[]' THEN chapters_json ELSE ?4 END,
@@ -338,5 +346,39 @@ export async function readGuides(db: D1Database): Promise<Omit<GuidesStateRespon
     ),
     watch: watch.results as unknown as GuideWatch[],
     progress: progress.results as unknown as GuideProgress[],
+  };
+}
+
+/** `since` must be a full UTC timestamp, the same shape the Worker writes. */
+const SINCE_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/;
+
+export function parseSince(raw: string | undefined): string | null {
+  if (raw === undefined || raw === "") return null;
+  if (!SINCE_RE.test(raw) || Number.isNaN(Date.parse(raw))) {
+    fail("since must be a UTC timestamp like 2026-12-01T00:00:00Z");
+  }
+  return new Date(raw).toISOString();
+}
+
+interface MatchVideoRow extends Omit<GuideMatchVideo, "chapters"> {
+  chapters_json: string | null;
+}
+
+/** Videos in tracked playlists whose text changed after `since` (all of them when null). */
+export async function readMatchVideos(db: D1Database, since: string | null, now: string): Promise<GuideMatchVideosResponse> {
+  const rows = await db
+    .prepare(
+      `SELECT v.video_id, v.playlist_id, p.title AS playlist_title, p.region, p.version, v.position, v.title,
+              v.duration_s, v.description, v.chapters_json, COALESCE(v.changed_at, v.last_seen) AS changed_at
+       FROM guide_videos v JOIN guide_playlists p ON p.playlist_id = v.playlist_id
+       WHERE v.removed = 0 AND p.tracked = 1 AND (?1 IS NULL OR COALESCE(v.changed_at, v.last_seen) > ?1)
+       ORDER BY p.version, v.playlist_id, v.position`,
+    )
+    .bind(since)
+    .all<MatchVideoRow>();
+  return {
+    generated_at: now,
+    since,
+    videos: rows.results.map(({ chapters_json, ...v }) => ({ ...v, chapters: parseChapters(chapters_json) })),
   };
 }

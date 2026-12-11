@@ -98,16 +98,25 @@ How it works inside:
 ### `guides.json` (from n8n)
 
 ```
-schema_version, generated_at, amber_version
-videos[]: video_id,
+schema_version, generated_at, amber_version, min_version,
+stats { videos, plain, llm, none, dropped }
+videos[]: video_id, playlist_id, version, region, title, changed_at,
           kind (world_quest | puzzle | achievement | chest_route | oculus_route |
                 shrine | collectible | local_legend | unlock | other),
-          amber_quest_id?, series?, achievement_ids[],
-          sub_areas[], oculus { element, count }?, chest_count?,
-          prereq_video_ids[], dropped_reason? ("archon"), matched_by ("plain" | "llm" | "none")
+          quests[] { chapter_id, story_id | null }, series | null, achievement_ids[],
+          sub_areas[], oculus { element, count } | null,
+          prereq_video_ids[], prereq_from ("description" | "llm" | null),
+          dropped_reason ("archon" | null), matched_by ("plain" | "llm" | "none")
 ```
 
-It has a JSON Schema in `meta-n8n/schema/`, like `meta.json`.
+It has a JSON Schema in `meta-n8n/schema/guides.schema.json`, like `meta.json`.
+
+Changes from the first draft, made while building stage 4:
+
+- `quests[]` replaces `amber_quest_id`, because one video can cover two quests ("A Lovely Oasis Holiday + Dark Clouds in a Wine Bottle"). `chapter_id` is Amber's quest chapter; `story_id` is the sub-quest inside a series, or `null` when the video covers the whole chapter.
+- `chest_count` is gone. No title gives a chest count for its own route ("345 in Achievements" is the region's achievement total), and stage 5 works from sub-area percentages instead.
+- `amber_version` is a short hash of the Amber lists the run used. Amber's API has no version field, and the hash still tells the next run when to ask the LLM again.
+- `changed_at` comes from a new D1 column that only moves when a video's title, description or chapters change. Watch updates and rescans don't count, so the LLM isn't asked again for a video it already answered.
 
 ### Snapshot additions
 
@@ -116,13 +125,13 @@ It has a JSON Schema in `meta-n8n/schema/`, like `meta.json`.
 
 ## 6. Matching in n8n (`meta-n8n/workflows/guides-match.json`)
 
-Runs by hand and weekly, alongside the meta workflow.
+Runs by hand, or daily at 05:17 UTC once it's switched on in n8n. Most runs ask the LLM nothing, so a daily run costs little and picks up new videos soon after the extension sees them. Its Code node scripts live in `meta-n8n/guides-match/` and `build.py` there writes the workflow JSON.
 
-1. **Fetch** new or changed videos from the Worker, and Amber's quest and achievement lists (cached per Amber version). Quest detail (`quest/<id>`) is fetched only for chapters from 7.0 onward, so sub-quest names (the "Act" videos) can match.
-2. **Plain match** in a Code node. The quest name is the title before ` | `, split on ` - `. It's matched against Amber chapter titles, series names and sub-quest titles, and the achievement title for videos ending in "Achievement". Pattern rules sort the non-quest videos (oculus and chest routes, Shrines, Shadow Wingdrops, Statue unlocks, local legends, firearms parts). Chapters are parsed from descriptions with a regex. In the test on the current playlists this placed 48 of 74 videos and sorted most of the rest by pattern.
+1. **Fetch** the tracked videos from the Worker, and Amber's quest and achievement lists. Quest detail (`quest/<id>`) is fetched only for world quest series from regions with achievements from 7.0 onward, so sub-quest names (the "Act" videos) can match. Amber's quest list has no version, so the chapter's region icon stands in: an achievement from 7.0 or later that finishes a quest marks that quest's region icon as current. For Snezhnaya that's ten series. All videos are fetched each run (about a hundred, so it's cheap), and `changed_at` decides which ones need the LLM again.
+2. **Plain match** in a Code node. The quest name is the title before ` | `, split on ` - `. It's matched against Amber chapter titles, series names and sub-quest titles, and the achievement title for videos ending in "Achievement". Pattern rules sort the non-quest videos (oculus and chest routes, Shrines, Shadow Wingdrops, Statue unlocks, local legends, firearms parts). Chapters are parsed from descriptions with a regex. In the test on the current playlists this placed 48 of 74 videos and sorted most of the rest by pattern. The built version places 73 of 74: it also strips the `(Check Pinned Comment)` prefix, allows a two-letter typo when nothing else is as close ("Temselves", "Forbidden" for Amber's "Forbidding"), splits "A + B" into two quests, takes the part after the dash when that part is a one-quest chapter, and matches sub-quest names that only an achievement's task mentions ("Winner Takes All"). Prerequisites come from the links inside a description's Pre-Requirements block only, so a series list further down isn't mistaken for them.
 3. **LLM for the leftovers.** For each one, the model gets the title, the description and up to 15 Amber candidates from the same versions with the closest titles. It returns candidate IDs or `none`. It never names a quest or achievement on its own. The same step reads each description's Pre-Requirements list into video IDs and pulls out sub-area names for chest routes.
 4. **Validate.** Every ID must exist in Amber, `kind` must be in the enum, prerequisite IDs must be tracked videos, and Archon quests are marked dropped. A failure becomes `matched_by: "none"` instead of a guess.
-5. **Write** `output/guides.json`. Python tests check the workflow and the output against the schema, the same way `tests/test_meta_workflow.py` does for meta.
+5. **Write** `output/guides.json`. `tests/test_guides_workflow.py` runs each Code node under node against a fixture cut from Amber's lists, checks the output against the schema, and fails if the workflow JSON is out of date with its sources.
 
 ## 7. Done, hints and what's next (`planner/exploration.py`, pure)
 
@@ -157,6 +166,8 @@ Each video's status is worked out every run, in this order:
 
 **Status, 10 Dec 2026:** stages 1 to 3 are done and checked live. Stage 1 runs against the real account. In a signed-in Chrome, both Snezhnaya playlists synced in full (45 and 29 videos), YouTube's watched bar came through for 24 of the 7.0 videos, and watch pages saved descriptions, lengths and a furthest point that kept moving while a video played. Oculus chapters were checked by running the same reader and the Worker's validator on the live 7.0 Cryoculus page: all seven chapters pass, and they reach D1 the first time that video is opened. `GET /api/guides/videos?since=` waits for stage 4, which is the only thing that needs it.
 
+**Status, 10 Dec 2026 (stage 4):** built on `feat/exploration-matching` (stages 1 to 3 merged earlier) and run live in n8n against the real playlists and Amber's live lists. 73 of 74 videos match plainly; the LLM placed the last one, "Edge of Survival", as the "Ace of Survival" achievement, the only candidate it was offered. Nothing ended up `none`, every ID checks out against Amber, the seven quest series group as expected, and none of the 74 is an Archon quest. No prerequisites yet: only two videos have descriptions in D1 so far, and neither has a Pre-Requirements block. They fill in as watch pages are opened. Getting the workflow to reach the local Worker took two dev-server settings: Vite now binds to `127.0.0.1` (Docker Desktop can't reach `::1`) and allows the `host.docker.internal` host name.
+
 All five stages go on one branch, `feat/exploration`, with a commit or two per stage. If it's worth merging part of it early, stage 1 can be raised as its own PR from that branch, and the rest continue on it.
 
 | Stage | Delivers | Done when |
@@ -189,4 +200,4 @@ Stage 1 is useful on its own, and stage 2 works without n8n. The checklist is th
 - ~~That HoYoLAB's Snezhnaya sub-area names match KyoStinV's.~~ Checked on the live account, 9 Dec 2026: HoYoLAB lists seven Snezhnaya sub-areas (Volkodlak Tundra, Everfrozen Earth, Fellfrost Peak, Flamefeather Valley, White Birch Snowgrave, Novokitezhgrad, Wingspan Peak), and the four named in chest-route titles match exactly. Novokitezhgrad and Wingspan Peak are the 7.2 chest routes; which of the other five each 7.0 route covers still comes from the descriptions. (Stage 1)
 - HoYoLAB also lists child regions with their own `parent_id` (Chenyu Vale's parts, for example), and the parent then reports 0% of its own. The Explore page puts child regions inside their parent's card.
 - Whether the 7.0 full chest route's description names its sub-areas. Its title doesn't. (Stage 3)
-- How the "Act" videos in 7.2 type in Amber: world quest series or Archon. (Stage 4)
+- ~~How the "Act" videos in 7.2 type in Amber: world quest series or Archon.~~ Checked 10 Dec 2026: they're world quest series (`wq`), "An Ancient Song of Flowing Crystal and Stone Chests" chapters I to III and Finale, so they're kept. None of the 74 current videos is an Archon quest. (Stage 4)

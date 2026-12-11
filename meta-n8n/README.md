@@ -15,10 +15,13 @@ meta-n8n/
 ├── docker-compose.yml        # Local-first n8n + Postgres 16 stack
 ├── output/
 │   └── .gitkeep              # Local write target (/data/meta/meta.json -> meta-n8n/output/meta.json)
+├── guides-match/             # Code node sources for guides-match.json, plus build.py
 ├── schema/
-│   └── meta.schema.json      # Strict JSON Schema (Draft 2020-12) shared with gplanner.meta.schema
+│   ├── meta.schema.json      # Strict JSON Schema (Draft 2020-12) shared with gplanner.meta.schema
+│   └── guides.schema.json    # Schema for guides.json (exploration guide matching)
 └── workflows/
-    └── weekly-meta.json      # Exportable n8n 1.80.3 workflow JSON (active: false)
+    ├── weekly-meta.json      # Exportable n8n 1.80.3 workflow JSON (active: false)
+    └── guides-match.json     # Built from guides-match/; don't edit by hand
 ```
 
 ---
@@ -67,6 +70,32 @@ meta-n8n/
    ```
    Or set `META_FILE=meta-n8n/output/meta.json` in the repo `.env` and run `gplanner sync-meta`.
 5. Once satisfied, toggle the workflow **Active** to enable the weekly Sunday `06:00 UTC` schedule trigger.
+
+---
+
+## 2b. Exploration Guides Matching (`guides-match.json`)
+
+This workflow works out what each tracked KyoStinV guide video covers, so the Explore page can group videos by quest series, drop Archon quests and order videos by their prerequisites. It writes `guides.json` next to `meta.json`.
+
+1. In `meta-n8n/.env`, set `GUIDES_SYNC_TOKEN` to the same value as `GUIDES_SYNC_TOKEN` in `web/.dev.vars`. Leave `GUIDES_API_URL` at `http://host.docker.internal:5173` to reach the Worker that `npm run dev` serves on this PC, or point it at the deployed Worker.
+2. Start the Worker (`npm run dev` from `web/`) and open the playlists in Chrome with the Leyline extension, so the videos are in D1.
+3. Import `meta-n8n/workflows/guides-match.json` the same way as the weekly workflow and run it with **Test workflow**.
+
+What it does:
+
+- **Fetch Guide Videos** calls `GET /api/guides/videos` with the guides token. **Fetch Amber Quests** and **Fetch Amber Achievements** read Project Amber's lists. A failed video fetch stops the run, so an old `guides.json` is never replaced by an empty one.
+- **Pick Quest Details** finds the world quest series from regions that have achievements in `GUIDES_MIN_VERSION` or later (Amber's quest list carries no version, so the chapter's region icon stands in for it), and **Fetch Quest Detail** reads their sub-quest titles.
+- **Plain Match** matches titles against chapter titles, sub-quests and achievements, with a small edit-distance fallback for typos, and sorts oculus routes, chest routes, Shrines, collectibles, local legends and unlocks by pattern. Prerequisites come from links in a description's Pre-Requirements block.
+- **LLM: Match Leftovers** runs only when something is left: unmatched titles, and Pre-Requirements written as names instead of links. Each video gets up to `GUIDES_MAX_CANDIDATES` Amber candidates and the model may only pick from them. A video whose title, description and Amber data haven't changed keeps last run's answer.
+- **Assemble guides.json** drops any answer that names something it wasn't offered, checks every ID against Amber, and marks Archon quests `dropped_reason: "archon"`. **Write guides.json** replaces the file in one step.
+
+The Code node scripts live in `meta-n8n/guides-match/` as plain `.js` files. After changing one, rebuild the workflow from the repo root:
+
+```powershell
+.venv\Scripts\python.exe meta-n8n/guides-match/build.py
+```
+
+`tests/test_guides_workflow.py` runs each Code node under node against a fixture and fails if the checked-in workflow is out of date.
 
 ---
 

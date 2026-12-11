@@ -260,7 +260,7 @@ export function ExplorePage() {
           <RegionSections exploration={exploration} showFinished={showFinished} onToggle={setShowFinished} />
         </>
       )}
-      <Guides />
+      <Guides matches={snapshot.guides ?? null} />
       {exploration ? <Collected exploration={exploration} /> : null}
     </div>
   );

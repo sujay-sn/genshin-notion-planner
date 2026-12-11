@@ -1,0 +1,534 @@
+{
+  "name": "Exploration Guides Matching",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "UTC"
+  },
+  "meta": {
+    "instanceId": "genshin-notion-planner-guides-match"
+  },
+  "tags": [],
+  "pinData": {},
+  "versionId": "1",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "triggerAtHour": 5,
+              "triggerAtMinute": 17
+            }
+          ]
+        }
+      },
+      "id": "b2000001-0000-4000-8000-000000000001",
+      "name": "Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        140,
+        300
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "b2000001-0000-4000-8000-000000000002",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        140,
+        520
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Shared helpers. The build script puts this file in front of every Code node,\n// because n8n Code nodes can't import each other.\n\nconst GUIDE_KINDS = [\n  'world_quest', 'puzzle', 'achievement', 'chest_route', 'oculus_route',\n  'shrine', 'collectible', 'local_legend', 'unlock', 'other',\n];\nconst OCULUS_KINDS = [\n  'anemoculus', 'geoculus', 'electroculus', 'dendroculus',\n  'hydroculus', 'pyroculus', 'lunoculus', 'cryoculus',\n];\nconst VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;\n\n/** Lowercase, straight quotes, no punctuation: what two spellings of a quest name share. */\nfunction norm(value) {\n  return String(value ?? '')\n    .normalize('NFKC')\n    .toLowerCase()\n    .replace(/[‘’‚‛`´']/g, '')\n    .replace(/[“”„\"«»「」『』]/g, '')\n    .replace(/&/g, ' and ')\n    .replace(/[^\\p{L}\\p{N}]+/gu, ' ')\n    .trim();\n}\n\n/** The title without the channel's 【Genshin Impact】 tag or a leading \"(Check Pinned Comment)\". */\nfunction cleanTitle(title) {\n  return String(title ?? '')\n    .replace(/【[^】]*】/g, ' ')\n    .replace(/^\\s*\\([^)]*\\)\\s*/, '')\n    .replace(/\\s+/g, ' ')\n    .trim();\n}\n\nfunction versionAtLeast(version, min) {\n  const [a, b] = String(version ?? '0.0').split('.').map((n) => Number.parseInt(n, 10) || 0);\n  const [c, d] = String(min ?? '0.0').split('.').map((n) => Number.parseInt(n, 10) || 0);\n  return a > c || (a === c && b >= d);\n}\n\nfunction levenshtein(a, b) {\n  if (a === b) return 0;\n  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);\n  for (let i = 1; i <= a.length; i += 1) {\n    const cur = [i];\n    for (let j = 1; j <= b.length; j += 1) {\n      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));\n    }\n    prev = cur;\n  }\n  return prev[b.length];\n}\n\n/** Every 11-character video ID linked in a block of text. */\nfunction linkedVideoIds(text) {\n  const ids = [];\n  const re = /(?:youtu\\.be\\/|youtube\\.com\\/(?:watch\\?(?:[^\\s]*&)?v=|shorts\\/|live\\/))([A-Za-z0-9_-]{11})/g;\n  for (const m of String(text ?? '').matchAll(re)) {\n    if (!ids.includes(m[1])) ids.push(m[1]);\n  }\n  return ids;\n}\n\n/**\n * The Pre-Requirements part of a description: from a line that mentions it to the\n * first blank line. Series lists (\"Act 1 ...: link\") elsewhere aren't prerequisites.\n */\nfunction prereqBlock(description) {\n  const lines = String(description ?? '').split(/\\r?\\n/);\n  const start = lines.findIndex((l) => /pre[\\s-]?req/i.test(l));\n  if (start < 0) return '';\n  const out = [lines[start]];\n  for (const line of lines.slice(start + 1)) {\n    if (!line.trim()) break;\n    out.push(line);\n  }\n  return out.join('\\n');\n}\n\nfunction amberItems(body, label) {\n  const items = body && body.data && (body.data.items ?? body.data);\n  if (!items || typeof items !== 'object') {\n    throw new Error(`${label}: no data in the Amber response`);\n  }\n  return items;\n}\n\n/** Flat list of achievements from Amber's achievement groups. */\nfunction flattenAchievements(groups) {\n  const out = [];\n  for (const group of Object.values(groups)) {\n    for (const a of Object.values(group.achievementList ?? {})) {\n      const title = a.details && a.details[0] ? a.details[0].title : '';\n      out.push({ id: a.id, title, version: a.version ?? null, group: group.name, tasks: a.tasks ?? [] });\n    }\n  }\n  return out;\n}\n\n// Settings from the environment, plus last run's guides.json so unchanged videos\n// keep their LLM answers instead of being asked again.\nconst fs = require('fs');\n\nconst env = (name, fallback = '') => String($env[name] ?? fallback).trim() || fallback;\nconst int = (name, fallback, min, max) => {\n  const n = Number.parseInt(env(name, ''), 10);\n  return Number.isFinite(n) ? Math.min(Math.max(n, min), max) : fallback;\n};\n\nconst outputPath = env('GUIDES_OUTPUT_PATH', '/data/meta/guides.json');\nconst minVersion = env('GUIDES_MIN_VERSION', '7.0');\nif (!/^\\d+\\.\\d+$/.test(minVersion)) throw new Error(`GUIDES_MIN_VERSION must look like 7.0, not ${minVersion}`);\n\nconst maxTokens = Number.parseInt(env('META_LLM_MAX_TOKENS', ''), 10);\n\nlet previous = null;\ntry {\n  const old = JSON.parse(fs.readFileSync(outputPath, 'utf8'));\n  if (old && old.schema_version === 1 && Array.isArray(old.videos)) {\n    previous = {\n      amber_version: old.amber_version,\n      videos: Object.fromEntries(old.videos.map((v) => [v.video_id, v])),\n    };\n  }\n} catch {\n  // First run, or an unreadable file: match everything again.\n}\n\nreturn [{\n  json: {\n    apiUrl: env('GUIDES_API_URL', 'http://host.docker.internal:5173').replace(/\\/+$/, ''),\n    ambrBaseUrl: env('GUIDES_AMBR_BASE_URL', 'https://gi.yatta.moe/api/v2/en').replace(/\\/+$/, ''),\n    outputPath,\n    minVersion,\n    maxCandidates: int('GUIDES_MAX_CANDIDATES', 15, 3, 30),\n    maxDescriptionChars: int('GUIDES_MAX_DESCRIPTION_CHARS', 3000, 500, 10000),\n    llmBaseUrl: env('META_LLM_BASE_URL', 'https://api.openai.com/v1').replace(/\\/+$/, ''),\n    llmModel: env('GUIDES_LLM_MODEL', '') || env('META_LLM_MODEL', 'gpt-4o-mini'),\n    llmMaxTokens: Number.isFinite(maxTokens) && maxTokens >= 1024 ? maxTokens : null,\n    previous,\n  },\n}];\n"
+      },
+      "id": "b2000001-0000-4000-8000-000000000003",
+      "name": "Config",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        380,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.apiUrl + '/api/guides/videos' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "Leyline guides-match (n8n)"
+            },
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + $env.GUIDES_SYNC_TOKEN }}"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          },
+          "timeout": 30000
+        }
+      },
+      "id": "b2000001-0000-4000-8000-000000000004",
+      "name": "Fetch Guide Videos",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        640,
+        220
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.ambrBaseUrl + '/quest' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "Leyline guides-match (n8n)"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          },
+          "timeout": 30000
+        }
+      },
+      "id": "b2000001-0000-4000-8000-000000000005",
+      "name": "Fetch Amber Quests",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        640,
+        420
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.ambrBaseUrl + '/achievement' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "Leyline guides-match (n8n)"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          },
+          "timeout": 30000
+        }
+      },
+      "id": "b2000001-0000-4000-8000-000000000006",
+      "name": "Fetch Amber Achievements",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        640,
+        620
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "mode": "append"
+      },
+      "id": "b2000001-0000-4000-8000-000000000007",
+      "name": "Merge Fetches A",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        900,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "append"
+      },
+      "id": "b2000001-0000-4000-8000-000000000008",
+      "name": "Merge Fetches",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        1100,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Shared helpers. The build script puts this file in front of every Code node,\n// because n8n Code nodes can't import each other.\n\nconst GUIDE_KINDS = [\n  'world_quest', 'puzzle', 'achievement', 'chest_route', 'oculus_route',\n  'shrine', 'collectible', 'local_legend', 'unlock', 'other',\n];\nconst OCULUS_KINDS = [\n  'anemoculus', 'geoculus', 'electroculus', 'dendroculus',\n  'hydroculus', 'pyroculus', 'lunoculus', 'cryoculus',\n];\nconst VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;\n\n/** Lowercase, straight quotes, no punctuation: what two spellings of a quest name share. */\nfunction norm(value) {\n  return String(value ?? '')\n    .normalize('NFKC')\n    .toLowerCase()\n    .replace(/[‘’‚‛`´']/g, '')\n    .replace(/[“”„\"«»「」『』]/g, '')\n    .replace(/&/g, ' and ')\n    .replace(/[^\\p{L}\\p{N}]+/gu, ' ')\n    .trim();\n}\n\n/** The title without the channel's 【Genshin Impact】 tag or a leading \"(Check Pinned Comment)\". */\nfunction cleanTitle(title) {\n  return String(title ?? '')\n    .replace(/【[^】]*】/g, ' ')\n    .replace(/^\\s*\\([^)]*\\)\\s*/, '')\n    .replace(/\\s+/g, ' ')\n    .trim();\n}\n\nfunction versionAtLeast(version, min) {\n  const [a, b] = String(version ?? '0.0').split('.').map((n) => Number.parseInt(n, 10) || 0);\n  const [c, d] = String(min ?? '0.0').split('.').map((n) => Number.parseInt(n, 10) || 0);\n  return a > c || (a === c && b >= d);\n}\n\nfunction levenshtein(a, b) {\n  if (a === b) return 0;\n  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);\n  for (let i = 1; i <= a.length; i += 1) {\n    const cur = [i];\n    for (let j = 1; j <= b.length; j += 1) {\n      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));\n    }\n    prev = cur;\n  }\n  return prev[b.length];\n}\n\n/** Every 11-character video ID linked in a block of text. */\nfunction linkedVideoIds(text) {\n  const ids = [];\n  const re = /(?:youtu\\.be\\/|youtube\\.com\\/(?:watch\\?(?:[^\\s]*&)?v=|shorts\\/|live\\/))([A-Za-z0-9_-]{11})/g;\n  for (const m of String(text ?? '').matchAll(re)) {\n    if (!ids.includes(m[1])) ids.push(m[1]);\n  }\n  return ids;\n}\n\n/**\n * The Pre-Requirements part of a description: from a line that mentions it to the\n * first blank line. Series lists (\"Act 1 ...: link\") elsewhere aren't prerequisites.\n */\nfunction prereqBlock(description) {\n  const lines = String(description ?? '').split(/\\r?\\n/);\n  const start = lines.findIndex((l) => /pre[\\s-]?req/i.test(l));\n  if (start < 0) return '';\n  const out = [lines[start]];\n  for (const line of lines.slice(start + 1)) {\n    if (!line.trim()) break;\n    out.push(line);\n  }\n  return out.join('\\n');\n}\n\nfunction amberItems(body, label) {\n  const items = body && body.data && (body.data.items ?? body.data);\n  if (!items || typeof items !== 'object') {\n    throw new Error(`${label}: no data in the Amber response`);\n  }\n  return items;\n}\n\n/** Flat list of achievements from Amber's achievement groups. */\nfunction flattenAchievements(groups) {\n  const out = [];\n  for (const group of Object.values(groups)) {\n    for (const a of Object.values(group.achievementList ?? {})) {\n      const title = a.details && a.details[0] ? a.details[0].title : '';\n      out.push({ id: a.id, title, version: a.version ?? null, group: group.name, tasks: a.tasks ?? [] });\n    }\n  }\n  return out;\n}\n\n// Picks the quest chapters whose sub-quest titles are worth fetching: world quest\n// series from the regions that have achievements in tracked versions. Amber's quest\n// list has no version, so a chapter's region icon stands in for it.\nconst cfg = $('Config').first().json;\nconst quests = Object.values(amberItems($('Fetch Amber Quests').first().json, 'Amber quests'));\nconst achievements = flattenAchievements(amberItems($('Fetch Amber Achievements').first().json, 'Amber achievements'));\nconst byId = new Map(quests.map((q) => [Number(q.id), q]));\n\nconst recentIcons = new Set();\nfor (const a of achievements) {\n  if (!versionAtLeast(a.version, cfg.minVersion)) continue;\n  for (const task of a.tasks) {\n    for (const ref of task.questList ?? []) {\n      const chapter = byId.get(Number(ref.chapterId));\n      if (chapter && chapter.chapterIcon) recentIcons.add(chapter.chapterIcon);\n    }\n  }\n}\n\nconst ids = quests\n  .filter((q) => q.type === 'wq' && (q.chapterCount ?? 1) > 1 && recentIcons.has(q.chapterIcon))\n  .map((q) => Number(q.id))\n  .sort((a, b) => a - b);\n\nif (ids.length === 0) {\n  // Keep the run going: the plain match still has chapter titles.\n  return [{ json: { id: null, recentIcons: [...recentIcons] } }];\n}\nreturn ids.map((id) => ({ json: { id, recentIcons: [...recentIcons] } }));\n"
+      },
+      "id": "b2000001-0000-4000-8000-000000000009",
+      "name": "Pick Quest Details",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Config').first().json.ambrBaseUrl + '/quest/' + $json.id }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "Leyline guides-match (n8n)"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          },
+          "timeout": 30000,
+          "batching": {
+            "batch": {
+              "batchSize": 4,
+              "batchInterval": 300
+            }
+          }
+        }
+      },
+      "id": "b2000001-0000-4000-8000-000000000011",
+      "name": "Fetch Quest Detail",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1560,
+        420
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Shared helpers. The build script puts this file in front of every Code node,\n// because n8n Code nodes can't import each other.\n\nconst GUIDE_KINDS = [\n  'world_quest', 'puzzle', 'achievement', 'chest_route', 'oculus_route',\n  'shrine', 'collectible', 'local_legend', 'unlock', 'other',\n];\nconst OCULUS_KINDS = [\n  'anemoculus', 'geoculus', 'electroculus', 'dendroculus',\n  'hydroculus', 'pyroculus', 'lunoculus', 'cryoculus',\n];\nconst VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;\n\n/** Lowercase, straight quotes, no punctuation: what two spellings of a quest name share. */\nfunction norm(value) {\n  return String(value ?? '')\n    .normalize('NFKC')\n    .toLowerCase()\n    .replace(/[‘’‚‛`´']/g, '')\n    .replace(/[“”„\"«»「」『』]/g, '')\n    .replace(/&/g, ' and ')\n    .replace(/[^\\p{L}\\p{N}]+/gu, ' ')\n    .trim();\n}\n\n/** The title without the channel's 【Genshin Impact】 tag or a leading \"(Check Pinned Comment)\". */\nfunction cleanTitle(title) {\n  return String(title ?? '')\n    .replace(/【[^】]*】/g, ' ')\n    .replace(/^\\s*\\([^)]*\\)\\s*/, '')\n    .replace(/\\s+/g, ' ')\n    .trim();\n}\n\nfunction versionAtLeast(version, min) {\n  const [a, b] = String(version ?? '0.0').split('.').map((n) => Number.parseInt(n, 10) || 0);\n  const [c, d] = String(min ?? '0.0').split('.').map((n) => Number.parseInt(n, 10) || 0);\n  return a > c || (a === c && b >= d);\n}\n\nfunction levenshtein(a, b) {\n  if (a === b) return 0;\n  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);\n  for (let i = 1; i <= a.length; i += 1) {\n    const cur = [i];\n    for (let j = 1; j <= b.length; j += 1) {\n      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));\n    }\n    prev = cur;\n  }\n  return prev[b.length];\n}\n\n/** Every 11-character video ID linked in a block of text. */\nfunction linkedVideoIds(text) {\n  const ids = [];\n  const re = /(?:youtu\\.be\\/|youtube\\.com\\/(?:watch\\?(?:[^\\s]*&)?v=|shorts\\/|live\\/))([A-Za-z0-9_-]{11})/g;\n  for (const m of String(text ?? '').matchAll(re)) {\n    if (!ids.includes(m[1])) ids.push(m[1]);\n  }\n  return ids;\n}\n\n/**\n * The Pre-Requirements part of a description: from a line that mentions it to the\n * first blank line. Series lists (\"Act 1 ...: link\") elsewhere aren't prerequisites.\n */\nfunction prereqBlock(description) {\n  const lines = String(description ?? '').split(/\\r?\\n/);\n  const start = lines.findIndex((l) => /pre[\\s-]?req/i.test(l));\n  if (start < 0) return '';\n  const out = [lines[start]];\n  for (const line of lines.slice(start + 1)) {\n    if (!line.trim()) break;\n    out.push(line);\n  }\n  return out.join('\\n');\n}\n\nfunction amberItems(body, label) {\n  const items = body && body.data && (body.data.items ?? body.data);\n  if (!items || typeof items !== 'object') {\n    throw new Error(`${label}: no data in the Amber response`);\n  }\n  return items;\n}\n\n/** Flat list of achievements from Amber's achievement groups. */\nfunction flattenAchievements(groups) {\n  const out = [];\n  for (const group of Object.values(groups)) {\n    for (const a of Object.values(group.achievementList ?? {})) {\n      const title = a.details && a.details[0] ? a.details[0].title : '';\n      out.push({ id: a.id, title, version: a.version ?? null, group: group.name, tasks: a.tasks ?? [] });\n    }\n  }\n  return out;\n}\n\n// Plain match: titles against Amber quest chapters, sub-quests and achievements,\n// plus pattern rules for videos that aren't quests. Whatever is left goes to the\n// LLM with a short list of Amber candidates to pick from.\nconst crypto = require('crypto');\n\nconst cfg = $('Config').first().json;\nconst fetched = $('Fetch Guide Videos').first().json;\nif (!fetched || !Array.isArray(fetched.videos)) {\n  throw new Error('Guide videos: no list from the Worker (check GUIDES_API_URL and GUIDES_SYNC_TOKEN)');\n}\nconst videos = fetched.videos;\nconst questItems = amberItems($('Fetch Amber Quests').first().json, 'Amber quests');\nconst achievements = flattenAchievements(amberItems($('Fetch Amber Achievements').first().json, 'Amber achievements'));\nconst details = $input.all().map((i) => i.json).filter((d) => d && d.data && d.data.info);\nconst recentIcons = new Set($('Pick Quest Details').first().json.recentIcons ?? []);\n\n/* ---------- Amber indexes ---------- */\n\nconst chapters = Object.values(questItems).map((q) => ({\n  id: Number(q.id),\n  type: q.type ?? null,\n  title: q.chapterTitle ?? '',\n  series: String(q.chapterNum ?? '').replace(/:\\s*(Chapter|Act|Part)\\s+[IVX\\d]+$|:\\s*Finale$/i, '').trim() || null,\n  icon: q.chapterIcon ?? null,\n  count: q.chapterCount ?? 1,\n}));\nconst chapterById = new Map(chapters.map((c) => [c.id, c]));\nconst stories = [];\nfor (const d of details) {\n  const chapter = chapterById.get(Number(d.data.info.id));\n  if (!chapter) continue;\n  for (const s of Object.values(d.data.storyList ?? {})) {\n    if (s && s.info && s.info.title) stories.push({ id: Number(s.id), chapter, title: s.info.title });\n  }\n}\nconst recentAchievements = achievements.filter((a) => versionAtLeast(a.version, cfg.minVersion));\n\nfunction indexBy(list, key) {\n  const map = new Map();\n  for (const item of list) {\n    const k = norm(key(item));\n    if (!k) continue;\n    if (!map.has(k)) map.set(k, []);\n    map.get(k).push(item);\n  }\n  return map;\n}\nconst chapterIndex = indexBy(chapters, (c) => c.title);\nconst storyIndex = indexBy(stories, (s) => s.title);\nconst achievementIndex = indexBy(achievements, (a) => a.title);\n// \"Winner Takes All\" is a sub-quest only an achievement's task names.\nconst subQuestIndex = new Map();\nfor (const a of achievements) {\n  for (const task of a.tasks) {\n    for (const ref of task.questList ?? []) {\n      const k = norm(ref.questTitle);\n      if (!k) continue;\n      if (!subQuestIndex.has(k)) subQuestIndex.set(k, []);\n      subQuestIndex.get(k).push(a);\n    }\n  }\n}\n\n/** Single quests have no icon in Amber, so they always stay in reach. */\nfunction inScope(c) {\n  return !c.icon || recentIcons.size === 0 || recentIcons.has(c.icon);\n}\n\nfunction rankChapter(c) {\n  return (recentIcons.has(c.icon) ? 4 : 0) + (c.type === 'wq' ? 2 : 0) + c.id / 1e6;\n}\nfunction best(list, chapterOf) {\n  return [...list].sort((a, b) => rankChapter(chapterOf(b)) - rankChapter(chapterOf(a)))[0];\n}\nfunction newestAchievement(list) {\n  const recent = list.filter((a) => versionAtLeast(a.version, cfg.minVersion));\n  return [...(recent.length ? recent : list)].sort((a, b) => b.id - a.id)[0];\n}\n\n/** A quest name to a chapter, or to a sub-quest inside one. */\nfunction matchQuest(name) {\n  const n = norm(String(name).replace(/^act\\s+\\d+\\s*:?\\s*/i, ''));\n  if (!n) return null;\n  if (storyIndex.has(n)) {\n    const s = best(storyIndex.get(n), (x) => x.chapter);\n    return { chapter: s.chapter, story: s.chapter.count > 1 ? s : null };\n  }\n  if (chapterIndex.has(n)) return { chapter: best(chapterIndex.get(n), (c) => c), story: null };\n  if (n.length < 12) return null;\n  // A typo or one changed word: close enough, and nothing else is as close.\n  const limit = Math.min(2, Math.floor(n.length * 0.15));\n  const near = [];\n  for (const s of stories) near.push({ d: levenshtein(n, norm(s.title)), chapter: s.chapter, story: s });\n  for (const c of chapters) {\n    if (!inScope(c)) continue;\n    near.push({ d: levenshtein(n, norm(c.title)), chapter: c, story: null });\n  }\n  const hits = near.filter((h) => h.d <= limit).sort((a, b) => a.d - b.d);\n  if (hits.length === 0 || (hits.length > 1 && hits[1].d === hits[0].d && hits[1].chapter !== hits[0].chapter)) {\n    return null;\n  }\n  const hit = hits[0];\n  return { chapter: hit.chapter, story: hit.story && hit.chapter.count > 1 ? hit.story : null };\n}\n\nfunction matchAchievement(name) {\n  const n = norm(name);\n  if (achievementIndex.has(n)) return newestAchievement(achievementIndex.get(n));\n  if (subQuestIndex.has(n)) return newestAchievement(subQuestIndex.get(n));\n  return null;\n}\n\n/** Achievements whose tasks finish this quest. */\nfunction achievementsFor(match) {\n  const ids = [];\n  for (const a of achievements) {\n    for (const task of a.tasks) {\n      for (const ref of task.questList ?? []) {\n        const hit = match.story\n          ? Number(ref.id) === match.story.id\n          : Number(ref.chapterId) === match.chapter.id;\n        if (hit && !ids.includes(a.id)) ids.push(a.id);\n      }\n    }\n  }\n  return ids;\n}\n\n/* ---------- pattern rules ---------- */\n\nconst PATTERNS = [\n  ['shrine', /shrine of depths/i],\n  ['local_legend', /\\blocal legends?\\b/i],\n  ['unlock', /statue of (the )?seven|^how to unlock\\b/i],\n  ['collectible', /shadow wingdrop|firearms accessor|treasure vaults?\\b|secret notes?\\b/i],\n  ['puzzle', /^all \\d+ shadow realms?\\b/i],\n];\n\nfunction classify(clean, tail) {\n  const oculus = clean.match(/\\ball\\s+(\\d+)\\s+([a-z]+culus)\\s+locations?\\b/i);\n  if (oculus && OCULUS_KINDS.includes(oculus[2].toLowerCase())) {\n    return { kind: 'oculus_route', oculus: { element: oculus[2].toLowerCase(), count: Number(oculus[1]) } };\n  }\n  if (/\\bchest locations?\\b/i.test(clean)) {\n    const areas = tail && !/follow along|in depth/i.test(tail)\n      ? tail.split(/\\s*\\+\\s*/).map((s) => s.trim()).filter(Boolean)\n      : [];\n    return { kind: 'chest_route', sub_areas: areas };\n  }\n  for (const [kind, re] of PATTERNS) {\n    if (re.test(clean)) return { kind };\n  }\n  return null;\n}\n\n/* ---------- per video ---------- */\n\nconst trackedIds = new Set(videos.map((v) => v.video_id));\n\nfunction emptyEntry(v, clean) {\n  return {\n    video_id: v.video_id,\n    playlist_id: v.playlist_id,\n    version: v.version ?? null,\n    region: v.region ?? null,\n    title: clean,\n    changed_at: v.changed_at,\n    kind: 'other',\n    quests: [],\n    series: null,\n    achievement_ids: [],\n    sub_areas: [],\n    oculus: null,\n    prereq_video_ids: [],\n    prereq_from: null,\n    dropped_reason: null,\n    matched_by: 'none',\n  };\n}\n\nfunction plainMatch(v) {\n  const clean = cleanTitle(v.title);\n  const [head, ...rest] = clean.split(' | ');\n  const tail = rest.join(' | ');\n  const entry = emptyEntry(v, clean);\n  const block = prereqBlock(v.description);\n  entry.prereq_video_ids = linkedVideoIds(block).filter((id) => id !== v.video_id && trackedIds.has(id));\n  if (entry.prereq_video_ids.length) entry.prereq_from = 'description';\n  const prereqText = block && entry.prereq_video_ids.length === 0 ? block : '';\n\n  const parts = head.replace(/\\s+meeting point( quest)?$/i, '').split(/\\s+-\\s+/);\n  const attachAchievements = () => {\n    for (const part of parts) {\n      const a = matchAchievement(part.replace(/\\s+achievement$/i, ''));\n      if (a && !entry.achievement_ids.includes(a.id)) entry.achievement_ids.push(a.id);\n    }\n  };\n\n  const pattern = classify(clean, tail);\n  if (pattern) {\n    Object.assign(entry, pattern, { matched_by: 'plain' });\n    attachAchievements();\n    return { entry, prereqText };\n  }\n\n  const names = parts[0].split(/\\s+\\+\\s+/);\n  const matches = names.map(matchQuest);\n  if (!matches.some(Boolean)) {\n    // \"An Ark That Used to Be a Soul - Her Palace Collapses Into the Blizzard\": the\n    // part after the dash is a one-quest chapter, so the video is that quest.\n    const single = parts.slice(1).map(matchQuest).find((m) => m && m.chapter.count === 1);\n    if (single) matches[0] = single;\n  }\n  if (matches.some(Boolean)) {\n    for (const m of matches.filter(Boolean)) {\n      if (m.chapter.type === 'aq') entry.dropped_reason = 'archon';\n      entry.quests.push({ chapter_id: m.chapter.id, story_id: m.story ? m.story.id : null });\n      for (const id of achievementsFor(m)) {\n        if (!entry.achievement_ids.includes(id)) entry.achievement_ids.push(id);\n      }\n    }\n    const first = matches.find(Boolean);\n    entry.series = first.story ? first.chapter.title : first.chapter.series;\n    entry.kind = 'world_quest';\n    entry.matched_by = 'plain';\n    attachAchievements();\n    if (matches.every(Boolean)) return { entry, prereqText };\n    return { entry, prereqText, partial: names.filter((_, i) => !matches[i]) };\n  }\n\n  attachAchievements();\n  if (entry.achievement_ids.length) {\n    entry.kind = 'achievement';\n    entry.matched_by = 'plain';\n    return { entry, prereqText };\n  }\n  return { entry, prereqText, leftover: true };\n}\n\n/* ---------- candidates for the LLM ---------- */\n\nfunction tokens(text) {\n  return new Set(norm(text).split(' ').filter((t) => t.length > 2));\n}\nfunction overlap(a, b) {\n  let shared = 0;\n  for (const t of a) if (b.has(t)) shared += 1;\n  return shared / Math.max(1, Math.min(a.size, b.size));\n}\n\nconst candidatePool = [\n  ...chapters\n    .filter(inScope)\n    .map((c) => ({ key: `c:${c.id}`, label: `${c.type} chapter: ${c.title}${c.series ? ` (${c.series})` : ''}`, text: `${c.title} ${c.series ?? ''}` })),\n  ...stories.map((s) => ({ key: `s:${s.id}`, label: `${s.chapter.type} sub-quest: ${s.title} (in ${s.chapter.title})`, text: `${s.title} ${s.chapter.title}` })),\n  ...recentAchievements.map((a) => ({ key: `a:${a.id}`, label: `achievement ${a.version}: ${a.title} (${a.group})`, text: a.title })),\n].map((c) => ({ ...c, tokens: tokens(c.text) }));\n\nfunction candidatesFor(clean) {\n  const want = tokens(clean.split(' | ')[0]);\n  return candidatePool\n    .map((c) => ({ c, score: overlap(want, c.tokens) }))\n    .filter((x) => x.score > 0)\n    .sort((a, b) => b.score - a.score)\n    .slice(0, cfg.maxCandidates)\n    .map(({ c }) => ({ key: c.key, label: c.label }));\n}\n\n/* ---------- run ---------- */\n\nconst amberVersion = crypto\n  .createHash('sha256')\n  .update(JSON.stringify([chapters.map((c) => [c.id, c.title, c.type]), achievements.map((a) => [a.id, a.title]), stories.map((s) => [s.id, s.title])]))\n  .digest('hex')\n  .slice(0, 12);\nconst previous = cfg.previous && cfg.previous.amber_version === amberVersion ? cfg.previous.videos : {};\n\nconst entries = [];\nconst toAsk = [];\nfor (const v of videos) {\n  const result = plainMatch(v);\n  const { entry } = result;\n  const askQuest = Boolean(result.leftover || result.partial);\n  const askPrereq = Boolean(result.prereqText);\n  if (askQuest || askPrereq) {\n    const before = previous[v.video_id];\n    const llmBefore = before && (before.matched_by === 'llm' || before.prereq_from === 'llm');\n    if (llmBefore && before.changed_at === v.changed_at) {\n      // Same text, same Amber data: last run's answer still holds.\n      entries.push({ ...before, region: entry.region, version: entry.version });\n      continue;\n    }\n    toAsk.push({\n      video_id: v.video_id,\n      title: entry.title,\n      region: entry.region,\n      version: entry.version,\n      description: String(v.description ?? '').slice(0, cfg.maxDescriptionChars),\n      ask_quest: askQuest,\n      ask_prereq: askPrereq,\n      candidates: askQuest ? candidatesFor(entry.title) : [],\n    });\n  }\n  entries.push(entry);\n}\n\nconst trackedList = videos.map((v) => ({ video_id: v.video_id, title: cleanTitle(v.title) }));\nlet llmRequestBody = null;\nif (toAsk.length > 0) {\n  const system = [\n    'You sort Genshin Impact exploration guide videos by KyoStinV.',\n    'For each video you get its title, description and a numbered list of Amber candidates (quests, sub-quests, achievements).',\n    'Answer only from the candidates given for that video. Never name a quest or achievement that is not in its list.',\n    `kind is one of: ${GUIDE_KINDS.join(', ')}.`,\n    'picks: the candidate keys the video completes; [] when none fit.',\n    'prereq_video_ids: only when ask_prereq is true, the video IDs from the tracked list that the description names as Pre-Requirements; [] otherwise.',\n    'sub_areas: for chest routes only, the map sub-areas the title or description names; [] otherwise.',\n    'Reply with one JSON object: {\"results\":[{\"video_id\":\"...\",\"kind\":\"...\",\"picks\":[],\"prereq_video_ids\":[],\"sub_areas\":[]}]} and nothing else.',\n  ].join('\\n');\n  const user = JSON.stringify({ videos: toAsk, tracked_videos: trackedList });\n  llmRequestBody = {\n    model: cfg.llmModel,\n    temperature: 0,\n    response_format: { type: 'json_object' },\n    messages: [\n      { role: 'system', content: system },\n      { role: 'user', content: user },\n    ],\n  };\n  if (cfg.llmMaxTokens) llmRequestBody.max_tokens = cfg.llmMaxTokens;\n}\n\nreturn [{\n  json: {\n    needsLlm: toAsk.length > 0,\n    amberVersion,\n    entries,\n    asked: toAsk.map((a) => ({ video_id: a.video_id, ask_quest: a.ask_quest, ask_prereq: a.ask_prereq, candidates: a.candidates.map((c) => c.key) })),\n    trackedIds: [...trackedIds],\n    aqChapterIds: chapters.filter((c) => c.type === 'aq').map((c) => c.id),\n    knownChapterIds: chapters.map((c) => c.id),\n    knownStoryIds: stories.map((s) => s.id),\n    knownAchievementIds: achievements.map((a) => a.id),\n    storyChapters: Object.fromEntries(stories.map((s) => [s.id, s.chapter.id])),\n    llmRequestBody,\n    stats: {\n      videos: videos.length,\n      plain: entries.filter((e) => e.matched_by === 'plain').length,\n      asked: toAsk.length,\n      reused: entries.filter((e) => e.matched_by === 'llm').length,\n    },\n  },\n}];\n"
+      },
+      "id": "b2000001-0000-4000-8000-000000000012",
+      "name": "Plain Match",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1800,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-needs-llm",
+              "leftValue": "={{ $json.needsLlm }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b2000001-0000-4000-8000-000000000013",
+      "name": "If Needs LLM",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2040,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Config').first().json.llmBaseUrl + '/chat/completions' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + $env.META_LLM_API_KEY }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.llmRequestBody) }}",
+        "options": {
+          "timeout": 180000
+        }
+      },
+      "id": "b2000001-0000-4000-8000-000000000014",
+      "name": "LLM: Match Leftovers",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2280,
+        320
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Shared helpers. The build script puts this file in front of every Code node,\n// because n8n Code nodes can't import each other.\n\nconst GUIDE_KINDS = [\n  'world_quest', 'puzzle', 'achievement', 'chest_route', 'oculus_route',\n  'shrine', 'collectible', 'local_legend', 'unlock', 'other',\n];\nconst OCULUS_KINDS = [\n  'anemoculus', 'geoculus', 'electroculus', 'dendroculus',\n  'hydroculus', 'pyroculus', 'lunoculus', 'cryoculus',\n];\nconst VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;\n\n/** Lowercase, straight quotes, no punctuation: what two spellings of a quest name share. */\nfunction norm(value) {\n  return String(value ?? '')\n    .normalize('NFKC')\n    .toLowerCase()\n    .replace(/[‘’‚‛`´']/g, '')\n    .replace(/[“”„\"«»「」『』]/g, '')\n    .replace(/&/g, ' and ')\n    .replace(/[^\\p{L}\\p{N}]+/gu, ' ')\n    .trim();\n}\n\n/** The title without the channel's 【Genshin Impact】 tag or a leading \"(Check Pinned Comment)\". */\nfunction cleanTitle(title) {\n  return String(title ?? '')\n    .replace(/【[^】]*】/g, ' ')\n    .replace(/^\\s*\\([^)]*\\)\\s*/, '')\n    .replace(/\\s+/g, ' ')\n    .trim();\n}\n\nfunction versionAtLeast(version, min) {\n  const [a, b] = String(version ?? '0.0').split('.').map((n) => Number.parseInt(n, 10) || 0);\n  const [c, d] = String(min ?? '0.0').split('.').map((n) => Number.parseInt(n, 10) || 0);\n  return a > c || (a === c && b >= d);\n}\n\nfunction levenshtein(a, b) {\n  if (a === b) return 0;\n  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);\n  for (let i = 1; i <= a.length; i += 1) {\n    const cur = [i];\n    for (let j = 1; j <= b.length; j += 1) {\n      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));\n    }\n    prev = cur;\n  }\n  return prev[b.length];\n}\n\n/** Every 11-character video ID linked in a block of text. */\nfunction linkedVideoIds(text) {\n  const ids = [];\n  const re = /(?:youtu\\.be\\/|youtube\\.com\\/(?:watch\\?(?:[^\\s]*&)?v=|shorts\\/|live\\/))([A-Za-z0-9_-]{11})/g;\n  for (const m of String(text ?? '').matchAll(re)) {\n    if (!ids.includes(m[1])) ids.push(m[1]);\n  }\n  return ids;\n}\n\n/**\n * The Pre-Requirements part of a description: from a line that mentions it to the\n * first blank line. Series lists (\"Act 1 ...: link\") elsewhere aren't prerequisites.\n */\nfunction prereqBlock(description) {\n  const lines = String(description ?? '').split(/\\r?\\n/);\n  const start = lines.findIndex((l) => /pre[\\s-]?req/i.test(l));\n  if (start < 0) return '';\n  const out = [lines[start]];\n  for (const line of lines.slice(start + 1)) {\n    if (!line.trim()) break;\n    out.push(line);\n  }\n  return out.join('\\n');\n}\n\nfunction amberItems(body, label) {\n  const items = body && body.data && (body.data.items ?? body.data);\n  if (!items || typeof items !== 'object') {\n    throw new Error(`${label}: no data in the Amber response`);\n  }\n  return items;\n}\n\n/** Flat list of achievements from Amber's achievement groups. */\nfunction flattenAchievements(groups) {\n  const out = [];\n  for (const group of Object.values(groups)) {\n    for (const a of Object.values(group.achievementList ?? {})) {\n      const title = a.details && a.details[0] ? a.details[0].title : '';\n      out.push({ id: a.id, title, version: a.version ?? null, group: group.name, tasks: a.tasks ?? [] });\n    }\n  }\n  return out;\n}\n\n// Checks the LLM's answer against what it was offered and builds guides.json.\n// An answer that names anything it wasn't given is dropped, and that video stays\n// \"none\" instead of carrying a guess.\nconst cfg = $('Config').first().json;\nconst plain = $('Plain Match').first().json;\nconst input = $input.first().json;\n\nconst entries = plain.entries.map((e) => ({ ...e }));\nconst byId = new Map(entries.map((e) => [e.video_id, e]));\nconst asked = new Map(plain.asked.map((a) => [a.video_id, a]));\nconst tracked = new Set(plain.trackedIds);\nconst known = {\n  c: new Set(plain.knownChapterIds),\n  s: new Set(plain.knownStoryIds),\n  a: new Set(plain.knownAchievementIds),\n};\nconst aq = new Set(plain.aqChapterIds);\nconst rejected = [];\n\nfunction reject(videoId, reason) {\n  rejected.push({ video_id: videoId, reason });\n}\n\nfunction strings(value, max, maxLen) {\n  if (!Array.isArray(value)) return null;\n  if (value.length > max) return null;\n  if (!value.every((s) => typeof s === 'string' && s.trim() && s.length <= maxLen)) return null;\n  return [...new Set(value.map((s) => s.trim()))];\n}\n\nfunction applyQuestAnswer(entry, ask, r) {\n  if (!GUIDE_KINDS.includes(r.kind)) return `kind ${JSON.stringify(r.kind)} is not allowed`;\n  const picks = strings(r.picks ?? [], 10, 24);\n  if (!picks) return 'picks is not a list of keys';\n  const offered = new Set(ask.candidates);\n  const quests = [];\n  const achievementIds = [];\n  let archon = false;\n  for (const key of picks) {\n    const m = key.match(/^([csa]):(\\d+)$/);\n    if (!m || !offered.has(key) || !known[m[1]].has(Number(m[2]))) return `${key} was not one of its candidates`;\n    const id = Number(m[2]);\n    if (m[1] === 'a') achievementIds.push(id);\n    else if (m[1] === 's') quests.push({ chapter_id: Number(plain.storyChapters[id]), story_id: id });\n    else quests.push({ chapter_id: id, story_id: null });\n    if (m[1] !== 'a' && aq.has(quests[quests.length - 1].chapter_id)) archon = true;\n  }\n  if (r.kind === 'world_quest' && quests.length === 0) return 'world_quest without a quest pick';\n  if (r.kind === 'achievement' && achievementIds.length === 0) return 'achievement without an achievement pick';\n  let subAreas = [];\n  if (r.kind === 'chest_route') {\n    subAreas = strings(r.sub_areas ?? [], 12, 80);\n    if (!subAreas) return 'sub_areas is not a list of names';\n  }\n  // Keep what the plain pass already found for a video named \"A + B\".\n  for (const q of quests) {\n    if (!entry.quests.some((x) => x.chapter_id === q.chapter_id && x.story_id === q.story_id)) entry.quests.push(q);\n  }\n  for (const id of achievementIds) if (!entry.achievement_ids.includes(id)) entry.achievement_ids.push(id);\n  entry.kind = r.kind;\n  if (r.kind === 'chest_route') entry.sub_areas = subAreas;\n  if (archon) entry.dropped_reason = 'archon';\n  entry.matched_by = 'llm';\n  return null;\n}\n\nfunction applyPrereqAnswer(entry, r) {\n  const ids = strings(r.prereq_video_ids ?? [], 30, 11);\n  if (!ids) return 'prereq_video_ids is not a list of IDs';\n  const bad = ids.filter((id) => !VIDEO_ID_RE.test(id) || !tracked.has(id) || id === entry.video_id);\n  if (bad.length) return `prerequisites ${bad.join(', ')} are not tracked videos`;\n  entry.prereq_video_ids = ids;\n  entry.prereq_from = 'llm';\n  return null;\n}\n\nif (plain.needsLlm) {\n  const choice = input && Array.isArray(input.choices) ? input.choices[0] : null;\n  if (!choice) throw new Error('LLM: no completion in the response');\n  if (['length', 'MAX_TOKENS'].includes(choice.finish_reason)) {\n    throw new Error('LLM: the answer was cut off (raise META_LLM_MAX_TOKENS or leave it blank)');\n  }\n  const content = String((choice.message && choice.message.content) ?? '')\n    .trim()\n    .replace(/^```(?:json)?\\s*/i, '')\n    .replace(/\\s*```$/, '');\n  let parsed;\n  try {\n    parsed = JSON.parse(content);\n  } catch (err) {\n    throw new Error(`LLM: the answer is not JSON (${err.message})`);\n  }\n  const results = parsed && Array.isArray(parsed.results) ? parsed.results : [];\n  const answered = new Set();\n  for (const r of results) {\n    const id = r && r.video_id;\n    const ask = asked.get(id);\n    if (!ask || answered.has(id)) {\n      reject(String(id), ask ? 'answered twice' : 'not a video it was asked about');\n      continue;\n    }\n    answered.add(id);\n    const entry = byId.get(id);\n    if (ask.ask_quest) {\n      const before = JSON.stringify(entry);\n      const problem = applyQuestAnswer(entry, ask, r);\n      if (problem) {\n        Object.assign(entry, JSON.parse(before));\n        reject(id, problem);\n      }\n    }\n    if (ask.ask_prereq) {\n      const problem = applyPrereqAnswer(entry, r);\n      if (problem) reject(id, problem);\n    }\n  }\n  for (const id of asked.keys()) if (!answered.has(id)) reject(id, 'no answer');\n}\n\n// Last checks on everything, plain matches included.\nfor (const e of entries) {\n  const problems = [];\n  if (!GUIDE_KINDS.includes(e.kind)) problems.push(`kind ${e.kind}`);\n  for (const q of e.quests) if (!known.c.has(q.chapter_id) || (q.story_id !== null && !known.s.has(q.story_id))) problems.push(`quest ${q.chapter_id}/${q.story_id}`);\n  for (const id of e.achievement_ids) if (!known.a.has(id)) problems.push(`achievement ${id}`);\n  e.prereq_video_ids = e.prereq_video_ids.filter((id) => tracked.has(id) && id !== e.video_id);\n  if (e.quests.some((q) => aq.has(q.chapter_id))) e.dropped_reason = 'archon';\n  if (e.oculus && (!OCULUS_KINDS.includes(e.oculus.element) || !(e.oculus.count > 0))) problems.push('oculus');\n  if (problems.length) {\n    reject(e.video_id, `failed checks: ${problems.join('; ')}`);\n    Object.assign(e, { kind: 'other', quests: [], series: null, achievement_ids: [], oculus: null, matched_by: 'none' });\n  }\n}\n\nconst count = (fn) => entries.filter(fn).length;\nconst guides = {\n  schema_version: 1,\n  generated_at: new Date().toISOString(),\n  amber_version: plain.amberVersion,\n  min_version: cfg.minVersion,\n  stats: {\n    videos: entries.length,\n    plain: count((e) => e.matched_by === 'plain'),\n    llm: count((e) => e.matched_by === 'llm'),\n    none: count((e) => e.matched_by === 'none'),\n    dropped: count((e) => e.dropped_reason !== null),\n  },\n  videos: entries,\n};\n\nreturn [{ json: { guides, guidesJson: `${JSON.stringify(guides, null, 2)}\\n`, rejected } }];\n"
+      },
+      "id": "b2000001-0000-4000-8000-000000000015",
+      "name": "Assemble guides.json",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2520,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Shared helpers. The build script puts this file in front of every Code node,\n// because n8n Code nodes can't import each other.\n\nconst GUIDE_KINDS = [\n  'world_quest', 'puzzle', 'achievement', 'chest_route', 'oculus_route',\n  'shrine', 'collectible', 'local_legend', 'unlock', 'other',\n];\nconst OCULUS_KINDS = [\n  'anemoculus', 'geoculus', 'electroculus', 'dendroculus',\n  'hydroculus', 'pyroculus', 'lunoculus', 'cryoculus',\n];\nconst VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;\n\n/** Lowercase, straight quotes, no punctuation: what two spellings of a quest name share. */\nfunction norm(value) {\n  return String(value ?? '')\n    .normalize('NFKC')\n    .toLowerCase()\n    .replace(/[‘’‚‛`´']/g, '')\n    .replace(/[“”„\"«»「」『』]/g, '')\n    .replace(/&/g, ' and ')\n    .replace(/[^\\p{L}\\p{N}]+/gu, ' ')\n    .trim();\n}\n\n/** The title without the channel's 【Genshin Impact】 tag or a leading \"(Check Pinned Comment)\". */\nfunction cleanTitle(title) {\n  return String(title ?? '')\n    .replace(/【[^】]*】/g, ' ')\n    .replace(/^\\s*\\([^)]*\\)\\s*/, '')\n    .replace(/\\s+/g, ' ')\n    .trim();\n}\n\nfunction versionAtLeast(version, min) {\n  const [a, b] = String(version ?? '0.0').split('.').map((n) => Number.parseInt(n, 10) || 0);\n  const [c, d] = String(min ?? '0.0').split('.').map((n) => Number.parseInt(n, 10) || 0);\n  return a > c || (a === c && b >= d);\n}\n\nfunction levenshtein(a, b) {\n  if (a === b) return 0;\n  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);\n  for (let i = 1; i <= a.length; i += 1) {\n    const cur = [i];\n    for (let j = 1; j <= b.length; j += 1) {\n      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));\n    }\n    prev = cur;\n  }\n  return prev[b.length];\n}\n\n/** Every 11-character video ID linked in a block of text. */\nfunction linkedVideoIds(text) {\n  const ids = [];\n  const re = /(?:youtu\\.be\\/|youtube\\.com\\/(?:watch\\?(?:[^\\s]*&)?v=|shorts\\/|live\\/))([A-Za-z0-9_-]{11})/g;\n  for (const m of String(text ?? '').matchAll(re)) {\n    if (!ids.includes(m[1])) ids.push(m[1]);\n  }\n  return ids;\n}\n\n/**\n * The Pre-Requirements part of a description: from a line that mentions it to the\n * first blank line. Series lists (\"Act 1 ...: link\") elsewhere aren't prerequisites.\n */\nfunction prereqBlock(description) {\n  const lines = String(description ?? '').split(/\\r?\\n/);\n  const start = lines.findIndex((l) => /pre[\\s-]?req/i.test(l));\n  if (start < 0) return '';\n  const out = [lines[start]];\n  for (const line of lines.slice(start + 1)) {\n    if (!line.trim()) break;\n    out.push(line);\n  }\n  return out.join('\\n');\n}\n\nfunction amberItems(body, label) {\n  const items = body && body.data && (body.data.items ?? body.data);\n  if (!items || typeof items !== 'object') {\n    throw new Error(`${label}: no data in the Amber response`);\n  }\n  return items;\n}\n\n/** Flat list of achievements from Amber's achievement groups. */\nfunction flattenAchievements(groups) {\n  const out = [];\n  for (const group of Object.values(groups)) {\n    for (const a of Object.values(group.achievementList ?? {})) {\n      const title = a.details && a.details[0] ? a.details[0].title : '';\n      out.push({ id: a.id, title, version: a.version ?? null, group: group.name, tasks: a.tasks ?? [] });\n    }\n  }\n  return out;\n}\n\n// Writes guides.json next to meta.json: a temp file first, then a rename, so a\n// failed run never leaves half a file behind.\nconst fs = require('fs');\nconst path = require('path');\nconst crypto = require('crypto');\n\nconst cfg = $('Config').first().json;\nconst { guides, guidesJson, rejected } = $input.first().json;\n\nconst dir = path.dirname(cfg.outputPath);\nfs.mkdirSync(dir, { recursive: true });\nconst tmpPath = path.join(dir, `.guides.${crypto.randomUUID()}.tmp`);\ntry {\n  fs.writeFileSync(tmpPath, guidesJson, 'utf8');\n  fs.renameSync(tmpPath, cfg.outputPath);\n} finally {\n  if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);\n}\n\nreturn [{ json: { status: 'written', outputPath: cfg.outputPath, stats: guides.stats, rejected } }];\n"
+      },
+      "id": "b2000001-0000-4000-8000-000000000016",
+      "name": "Write guides.json",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2760,
+        420
+      ]
+    }
+  ],
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Fetch Guide Videos",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Fetch Amber Quests",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Fetch Amber Achievements",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Guide Videos": {
+      "main": [
+        [
+          {
+            "node": "Merge Fetches A",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Amber Quests": {
+      "main": [
+        [
+          {
+            "node": "Merge Fetches A",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Merge Fetches A": {
+      "main": [
+        [
+          {
+            "node": "Merge Fetches",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Amber Achievements": {
+      "main": [
+        [
+          {
+            "node": "Merge Fetches",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Merge Fetches": {
+      "main": [
+        [
+          {
+            "node": "Pick Quest Details",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick Quest Details": {
+      "main": [
+        [
+          {
+            "node": "Fetch Quest Detail",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Quest Detail": {
+      "main": [
+        [
+          {
+            "node": "Plain Match",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plain Match": {
+      "main": [
+        [
+          {
+            "node": "If Needs LLM",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If Needs LLM": {
+      "main": [
+        [
+          {
+            "node": "LLM: Match Leftovers",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Assemble guides.json",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LLM: Match Leftovers": {
+      "main": [
+        [
+          {
+            "node": "Assemble guides.json",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Assemble guides.json": {
+      "main": [
+        [
+          {
+            "node": "Write guides.json",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}

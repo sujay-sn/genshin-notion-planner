@@ -1,0 +1,409 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-11T05:17:00.000Z",
+  "amber_version": "7fbe9baee01e",
+  "min_version": "7.0",
+  "stats": {
+    "videos": 17,
+    "plain": 16,
+    "llm": 1,
+    "none": 0,
+    "dropped": 1
+  },
+  "videos": [
+    {
+      "video_id": "fxvideo0001",
+      "playlist_id": "PLfixtureGuides01",
+      "version": "7.0",
+      "region": "Snezhnaya",
+      "title": "All 140 Cryoculus Locations in Snezhnaya 7.0 | In Depth Follow Along Routes",
+      "changed_at": "2026-12-01T00:00:00.000Z",
+      "kind": "oculus_route",
+      "quests": [],
+      "series": null,
+      "achievement_ids": [],
+      "sub_areas": [],
+      "oculus": {
+        "element": "cryoculus",
+        "count": 140
+      },
+      "prereq_video_ids": [],
+      "prereq_from": null,
+      "dropped_reason": null,
+      "matched_by": "plain"
+    },
+    {
+      "video_id": "fxvideo0002",
+      "playlist_id": "PLfixtureGuides01",
+      "version": "7.0",
+      "region": "Snezhnaya",
+      "title": "A Sprout Without a Gardener - In the Dwelling of Life | World Quests & Puzzles",
+      "changed_at": "2026-12-01T00:00:00.000Z",
+      "kind": "world_quest",
+      "quests": [
+        {
+          "chapter_id": 10255,
+          "story_id": 77115
+        }
+      ],
+      "series": "In the Dwelling of Life",
+      "achievement_ids": [],
+      "sub_areas": [],
+      "oculus": null,
+      "prereq_video_ids": [],
+      "prereq_from": null,
+      "dropped_reason": null,
+      "matched_by": "plain"
+    },
+    {
+      "video_id": "fxvideo0003",
+      "playlist_id": "PLfixtureGuides01",
+      "version": "7.0",
+      "region": "Snezhnaya",
+      "title": "Forbidden Doors of Melancholy - In the Dwelling of Life | World Quests & Puzzles",
+      "changed_at": "2026-12-01T00:00:00.000Z",
+      "kind": "world_quest",
+      "quests": [
+        {
+          "chapter_id": 10255,
+          "story_id": 77102
+        }
+      ],
+      "series": "In the Dwelling of Life",
+      "achievement_ids": [],
+      "sub_areas": [],
+      "oculus": null,
+      "prereq_video_ids": [],
+      "prereq_from": null,
+      "dropped_reason": null,
+      "matched_by": "plain"
+    },
+    {
+      "video_id": "fxvideo0004",
+      "playlist_id": "PLfixtureGuides01",
+      "version": "7.0",
+      "region": "Snezhnaya",
+      "title": "Chorus of Solace - In the Dwelling of Life | World Quests & Puzzles",
+      "changed_at": "2026-12-01T00:00:00.000Z",
+      "kind": "world_quest",
+      "quests": [
+        {
+          "chapter_id": 10255,
+          "story_id": 77112
+        }
+      ],
+      "series": "In the Dwelling of Life",
+      "achievement_ids": [
+        80519
+      ],
+      "sub_areas": [],
+      "oculus": null,
+      "prereq_video_ids": [
+        "fxvideo0003"
+      ],
+      "prereq_from": "description",
+      "dropped_reason": null,
+      "matched_by": "plain"
+    },
+    {
+      "video_id": "fxvideo0005",
+      "playlist_id": "PLfixtureGuides01",
+      "version": "7.0",
+      "region": "Snezhnaya",
+      "title": "An Ark That Used to Be a Soul - Her Palace Collapses Into the Blizzard | World Quest",
+      "changed_at": "2026-12-01T00:00:00.000Z",
+      "kind": "world_quest",
+      "quests": [
+        {
+          "chapter_id": 10188,
+          "story_id": null
+        }
+      ],
+      "series": null,
+      "achievement_ids": [
+        80520
+      ],
+      "sub_areas": [],
+      "oculus": null,
+      "prereq_video_ids": [],
+      "prereq_from": null,
+      "dropped_reason": null,
+      "matched_by": "plain"
+    },
+    {
+      "video_id": "fxvideo0006",
+      "playlist_id": "PLfixtureGuides01",
+      "version": "7.0",
+      "region": "Snezhnaya",
+      "title": "The Tides Echo Temselves | World Quests & Puzzles",
+      "changed_at": "2026-12-01T00:00:00.000Z",
+      "kind": "world_quest",
+      "quests": [
+        {
+          "chapter_id": 77163,
+          "story_id": null
+        }
+      ],
+      "series": null,
+      "achievement_ids": [],
+      "sub_areas": [],
+      "oculus": null,
+      "prereq_video_ids": [],
+      "prereq_from": null,
+      "dropped_reason": null,
+      "matched_by": "plain"
+    },
+    {
+      "video_id": "fxvideo0007",
+      "playlist_id": "PLfixtureGuides01",
+      "version": "7.0",
+      "region": "Snezhnaya",
+      "title": "Mean Streets of the Despicable | World Quests & Puzzles",
+      "changed_at": "2026-12-01T00:00:00.000Z",
+      "kind": "world_quest",
+      "quests": [
+        {
+          "chapter_id": 10283,
+          "story_id": null
+        }
+      ],
+      "series": null,
+      "achievement_ids": [
+        81716
+      ],
+      "sub_areas": [],
+      "oculus": null,
+      "prereq_video_ids": [],
+      "prereq_from": null,
+      "dropped_reason": null,
+      "matched_by": "plain"
+    },
+    {
+      "video_id": "fxvideo0008",
+      "playlist_id": "PLfixtureGuides01",
+      "version": "7.0",
+      "region": "Snezhnaya",
+      "title": "A Lovely Oasis Holiday + Dark Clouds in a Wine Bottle - Teplo Oasis Meeting Point",
+      "changed_at": "2026-12-01T00:00:00.000Z",
+      "kind": "world_quest",
+      "quests": [
+        {
+          "chapter_id": 77677,
+          "story_id": null
+        },
+        {
+          "chapter_id": 77227,
+          "story_id": null
+        }
+      ],
+      "series": null,
+      "achievement_ids": [],
+      "sub_areas": [],
+      "oculus": null,
+      "prereq_video_ids": [],
+      "prereq_from": null,
+      "dropped_reason": null,
+      "matched_by": "plain"
+    },
+    {
+      "video_id": "fxvideo0009",
+      "playlist_id": "PLfixtureGuides01",
+      "version": "7.0",
+      "region": "Snezhnaya",
+      "title": "Like a Land Where the Tide's Song Whispers - Tidesong Cavern Meeting Point Quest",
+      "changed_at": "2026-12-01T00:00:00.000Z",
+      "kind": "world_quest",
+      "quests": [
+        {
+          "chapter_id": 77137,
+          "story_id": null
+        }
+      ],
+      "series": null,
+      "achievement_ids": [],
+      "sub_areas": [],
+      "oculus": null,
+      "prereq_video_ids": [],
+      "prereq_from": null,
+      "dropped_reason": null,
+      "matched_by": "plain"
+    },
+    {
+      "video_id": "fxvideo0010",
+      "playlist_id": "PLfixtureGuides01",
+      "version": "7.0",
+      "region": "Snezhnaya",
+      "title": "The Pied Piper Achievement | World Quests & Puzzles",
+      "changed_at": "2026-12-01T00:00:00.000Z",
+      "kind": "achievement",
+      "quests": [],
+      "series": null,
+      "achievement_ids": [
+        86115
+      ],
+      "sub_areas": [],
+      "oculus": null,
+      "prereq_video_ids": [],
+      "prereq_from": null,
+      "dropped_reason": null,
+      "matched_by": "plain"
+    },
+    {
+      "video_id": "fxvideo0011",
+      "playlist_id": "PLfixtureGuides01",
+      "version": "7.0",
+      "region": "Snezhnaya",
+      "title": "Winner Takes All - The King of Roshambo | World Quests & Puzzles",
+      "changed_at": "2026-12-01T00:00:00.000Z",
+      "kind": "world_quest",
+      "quests": [
+        {
+          "chapter_id": 77278,
+          "story_id": null
+        }
+      ],
+      "series": null,
+      "achievement_ids": [
+        86117
+      ],
+      "sub_areas": [],
+      "oculus": null,
+      "prereq_video_ids": [],
+      "prereq_from": null,
+      "dropped_reason": null,
+      "matched_by": "plain"
+    },
+    {
+      "video_id": "fxvideo0012",
+      "playlist_id": "PLfixtureGuides01",
+      "version": "7.0",
+      "region": "Snezhnaya",
+      "title": "6 Ancient Fae Secret Notes - No Secrets Left in Shadow | World Quests & Puzzles",
+      "changed_at": "2026-12-01T00:00:00.000Z",
+      "kind": "collectible",
+      "quests": [],
+      "series": null,
+      "achievement_ids": [
+        81744
+      ],
+      "sub_areas": [],
+      "oculus": null,
+      "prereq_video_ids": [],
+      "prereq_from": null,
+      "dropped_reason": null,
+      "matched_by": "plain"
+    },
+    {
+      "video_id": "fxvideo0013",
+      "playlist_id": "PLfixtureGuides01",
+      "version": "7.0",
+      "region": "Snezhnaya",
+      "title": "ALL Chest Locations in Snezhnaya 7.0 Part 1 | Volkodlak Tundra + Flamefeather Valley",
+      "changed_at": "2026-12-01T00:00:00.000Z",
+      "kind": "chest_route",
+      "quests": [],
+      "series": null,
+      "achievement_ids": [],
+      "sub_areas": [
+        "Volkodlak Tundra",
+        "Flamefeather Valley"
+      ],
+      "oculus": null,
+      "prereq_video_ids": [],
+      "prereq_from": null,
+      "dropped_reason": null,
+      "matched_by": "plain"
+    },
+    {
+      "video_id": "fxvideo0014",
+      "playlist_id": "PLfixtureGuides01",
+      "version": "7.0",
+      "region": "Snezhnaya",
+      "title": "A Dance of Snowy Tides and Hoarfrost Groves | Archon Quest",
+      "changed_at": "2026-12-01T00:00:00.000Z",
+      "kind": "world_quest",
+      "quests": [
+        {
+          "chapter_id": 1600,
+          "story_id": null
+        }
+      ],
+      "series": "Song of the Welkin Moon",
+      "achievement_ids": [],
+      "sub_areas": [],
+      "oculus": null,
+      "prereq_video_ids": [],
+      "prereq_from": null,
+      "dropped_reason": "archon",
+      "matched_by": "plain"
+    },
+    {
+      "video_id": "fxvideo0015",
+      "playlist_id": "PLfixtureGuides01",
+      "version": "7.0",
+      "region": "Snezhnaya",
+      "title": "Edge of Survival | Formation Breaker - Frigid Storm",
+      "changed_at": "2026-12-01T00:00:00.000Z",
+      "kind": "other",
+      "quests": [],
+      "series": null,
+      "achievement_ids": [
+        86066
+      ],
+      "sub_areas": [],
+      "oculus": null,
+      "prereq_video_ids": [],
+      "prereq_from": null,
+      "dropped_reason": null,
+      "matched_by": "llm"
+    },
+    {
+      "video_id": "fxvideo0016",
+      "playlist_id": "PLfixtureGuides01",
+      "version": "7.0",
+      "region": "Snezhnaya",
+      "title": "Through the Gates of Ivory - Hesperides of Love and Hate | World Quests & Puzzles",
+      "changed_at": "2026-12-01T00:00:00.000Z",
+      "kind": "world_quest",
+      "quests": [
+        {
+          "chapter_id": 10187,
+          "story_id": 77104
+        }
+      ],
+      "series": "Hesperides of Love and Hate",
+      "achievement_ids": [],
+      "sub_areas": [],
+      "oculus": null,
+      "prereq_video_ids": [
+        "fxvideo0002"
+      ],
+      "prereq_from": "llm",
+      "dropped_reason": null,
+      "matched_by": "plain"
+    },
+    {
+      "video_id": "fxvideo0017",
+      "playlist_id": "PLfixtureGuides01",
+      "version": "7.0",
+      "region": "Snezhnaya",
+      "title": "Braving the Tides Together | World Quests & Puzzles",
+      "changed_at": "2026-12-01T00:00:00.000Z",
+      "kind": "world_quest",
+      "quests": [
+        {
+          "chapter_id": 2044,
+          "story_id": null
+        }
+      ],
+      "series": "Rosa Multiflora Chapter",
+      "achievement_ids": [],
+      "sub_areas": [],
+      "oculus": null,
+      "prereq_video_ids": [],
+      "prereq_from": null,
+      "dropped_reason": null,
+      "matched_by": "plain"
+    }
+  ]
+}

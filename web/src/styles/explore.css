@@ -262,6 +262,40 @@
   list-style: none;
 }
 
+/* A quest series: its acts sit together under the series name. */
+.guide-series {
+  display: grid;
+  gap: 2px;
+  margin-block: var(--s-2) var(--s-1);
+}
+
+.guide-series > .guide-list {
+  padding-inline-start: var(--s-3);
+  border-inline-start: 2px solid var(--line);
+}
+
+.guide-series-title {
+  margin: 0;
+  padding-inline: var(--s-1);
+  color: var(--text-2);
+  font-size: var(--step--1);
+  font-weight: 650;
+  letter-spacing: 0.02em;
+}
+
+.guide-unsorted {
+  display: grid;
+  gap: var(--s-2);
+  margin-block-start: var(--s-3);
+  padding-block-start: var(--s-3);
+  border-block-start: 1px dashed var(--line);
+}
+
+.guide-unsorted > .muted {
+  margin: 0;
+  font-size: var(--step--1);
+}
+
 .guide-item {
   border-radius: var(--r-card);
   padding: var(--s-2) var(--s-3);
