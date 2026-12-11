@@ -29,7 +29,7 @@ try {
 
 return [{
   json: {
-    apiUrl: env('GUIDES_API_URL', 'http://host.docker.internal:8787').replace(/\/+$/, ''),
+    apiUrl: env('GUIDES_API_URL', 'http://host.docker.internal:5173').replace(/\/+$/, ''),
     ambrBaseUrl: env('GUIDES_AMBR_BASE_URL', 'https://gi.yatta.moe/api/v2/en').replace(/\/+$/, ''),
     outputPath,
     minVersion,

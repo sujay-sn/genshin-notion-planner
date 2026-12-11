@@ -77,7 +77,7 @@ meta-n8n/
 
 This workflow works out what each tracked KyoStinV guide video covers, so the Explore page can group videos by quest series, drop Archon quests and order videos by their prerequisites. It writes `guides.json` next to `meta.json`.
 
-1. In `meta-n8n/.env`, set `GUIDES_SYNC_TOKEN` to the same value as `GUIDES_SYNC_TOKEN` in `web/.dev.vars`. Leave `GUIDES_API_URL` at `http://host.docker.internal:8787` to reach `wrangler dev` on this PC, or point it at the deployed Worker.
+1. In `meta-n8n/.env`, set `GUIDES_SYNC_TOKEN` to the same value as `GUIDES_SYNC_TOKEN` in `web/.dev.vars`. Leave `GUIDES_API_URL` at `http://host.docker.internal:5173` to reach the Worker that `npm run dev` serves on this PC, or point it at the deployed Worker.
 2. Start the Worker (`npm run dev` from `web/`) and open the playlists in Chrome with the Leyline extension, so the videos are in D1.
 3. Import `meta-n8n/workflows/guides-match.json` the same way as the weekly workflow and run it with **Test workflow**.
 
