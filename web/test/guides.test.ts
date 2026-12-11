@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   chapterReached,
   cleanTitle,
+  groupByKind,
+  shortTitle,
   groupBySeries,
   minutesLeft,
   missingVideos,
@@ -52,6 +54,46 @@ describe("guide titles", () => {
     expect(cleanTitle("Curious Lights | World Quests & Puzzles?Genshin Impact?")).toBe("Curious Lights");
     expect(cleanTitle("All 90 Cryoculus Locations | In Depth Follow Along Guide")).toBe(
       "All 90 Cryoculus Locations | In Depth Follow Along Guide",
+    );
+  });
+});
+
+describe("short titles", () => {
+  const playlist = { region: "Snezhnaya", version: "7.2" };
+  it("drops what the playlist heading already says", () => {
+    expect(shortTitle("All 90 Cryoculus Locations in Snezhnaya 7.2 | In Depth Follow Along Guide", playlist)).toBe(
+      "All 90 Cryoculus Locations",
+    );
+    expect(shortTitle("All 3 Shadow Realm Treasure Vaults - Snezhnaya 7.2", playlist)).toBe(
+      "All 3 Shadow Realm Treasure Vaults",
+    );
+    expect(shortTitle("7.2 New Statue of Seven at Novokitezhgrad & Wingspan Peak | World Quests & Puzzles", playlist)).toBe(
+      "New Statue of Seven at Novokitezhgrad & Wingspan Peak",
+    );
+    expect(shortTitle("ALL Chest Locations in Snezhnaya 7.2 Part 1 | Volkodlak Tundra", playlist)).toBe(
+      "All Chest Locations in Snezhnaya 7.2 Part 1 | Volkodlak Tundra",
+    );
+  });
+
+  it("drops the series name its heading gives, keeping the act", () => {
+    expect(shortTitle("Down in the Dumps - In the Dwelling of Life", null, "In the Dwelling of Life")).toBe(
+      "Down in the Dumps",
+    );
+    expect(
+      shortTitle(
+        "To the Kristall City - Act 1: The Crystal City in the Gorge's Depths",
+        null,
+        "The Crystal City in the Gorge's Depths",
+      ),
+    ).toBe("To the Kristall City · Act 1");
+  });
+
+  it("keeps the region without a playlist, and another version's region", () => {
+    expect(shortTitle("All 140 Cryoculus Locations in Snezhnaya 7.0 | In Depth Follow Along Routes")).toBe(
+      "All 140 Cryoculus Locations in Snezhnaya 7.0",
+    );
+    expect(shortTitle("All 140 Cryoculus Locations in Snezhnaya 7.0 | In Depth Follow Along Routes", playlist)).toBe(
+      "All 140 Cryoculus Locations in Snezhnaya 7.0",
     );
   });
 });
@@ -213,6 +255,16 @@ describe("matches from guides.json", () => {
     expect([view.done, view.total]).toEqual([1, 5]);
     // The Archon quest was seen, so the list isn't short.
     expect(missingVideos(view)).toBe(false);
+  });
+
+  it("puts the placed videos under one group per kind, quests first, keeping series", () => {
+    const [view] = playlistViews(state, ownStatuses(state.progress), matches);
+    expect(
+      groupByKind(view).map((k) => [k.kind, k.groups.map((g) => g.series ?? g.items[0].video.video_id), k.done, k.total]),
+    ).toEqual([
+      ["world_quest", ["Fixture Saga"], 0, 2],
+      ["puzzle", ["aaaaaaaaaa2"], 0, 1],
+    ]);
   });
 
   it("keeps the flat list and title kinds without guides.json", () => {

@@ -1,21 +1,52 @@
+/*
+ * Explore: one glass plate for what to watch next, then flat sections.
+ * Gold marks only what to act on (Next up, the focus region, watched videos to confirm);
+ * nations tint their own meters; everything else stays neutral.
+ */
+
 .explore {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  gap: var(--s-7);
+}
+
+/* ---------- hero ---------- */
+
+.explore-hero {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--s-5);
+  align-items: center;
 }
 
-.explore .page-head {
-  margin-block-end: 0;
+.explore-hero.has-figure {
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr);
 }
 
-/* ---------- what changed since the last run ---------- */
+.explore-hero-copy {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  gap: var(--s-4);
+  justify-items: start;
+}
+
+.explore-title {
+  font-size: var(--step-5);
+  line-height: 0.95;
+  letter-spacing: -0.01em;
+  text-shadow: 0 2px 30px rgb(0 0 0 / 0.45);
+}
+
+.explore-meta {
+  color: color-mix(in oklab, var(--text-2) 70%, var(--text));
+  text-shadow: var(--text-halo);
+}
 
 .explore-changes {
-  margin: 0;
-}
-
-.explore-changes > p {
-  margin: 0 0 var(--s-2);
+  display: grid;
+  gap: var(--s-2);
 }
 
 .change-list {
@@ -28,71 +59,220 @@
 }
 
 .change-list li {
-  padding: 0.35rem 0.8rem;
+  padding: 0.3rem 0.75rem;
   border-radius: var(--r-chip);
-  background: var(--gold-wash);
-  border: 1px solid rgb(233 196 125 / 0.3);
+  background: rgb(10 15 30 / 0.6);
+  border: 1px solid color-mix(in oklab, var(--ok) 35%, transparent);
   color: var(--text);
   font-size: var(--step--1);
   font-weight: 600;
 }
 
-/* ---------- regions ---------- */
+/* Next up */
 
-.region-grid {
+.next-plate {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
   gap: var(--s-4);
+  inline-size: 100%;
+  max-inline-size: 40rem;
+  padding: clamp(1.25rem, 0.9rem + 1.2vw, 1.85rem);
 }
 
-.region-card {
-  display: grid;
-  gap: var(--s-3);
-  align-content: start;
-  padding: var(--s-4);
-  border-radius: var(--r-card);
-  background: var(--ink-2);
-  border: 1px solid var(--line);
-}
-
-.region-card.is-done {
-  opacity: 0.72;
-}
-
-.region-head {
+.next-plate-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: var(--s-3);
+  gap: var(--s-1) var(--s-3);
 }
 
-.region-head h3 {
-  margin: 0;
-  font-family: var(--font-display);
-  font-size: var(--step-2);
-  font-weight: 400;
-}
-
-.region-pct {
-  font-size: var(--step-2);
+.next-plate-head h2 {
+  font-family: var(--font-ui);
+  font-size: var(--step-0);
   font-weight: 700;
   color: var(--gold);
 }
 
-.region-card.is-done .region-pct {
-  color: var(--ok);
+.next-plate-head .muted {
+  font-size: var(--step--1);
 }
 
-.region-note {
-  margin: 0;
+.next-first {
+  display: grid;
+  gap: var(--s-1);
+}
+
+.next-kind {
+  color: var(--text-2);
   font-size: var(--step--1);
+}
+
+.next-title {
+  font-family: var(--font-display);
+  font-size: var(--step-3);
+  line-height: 1.15;
+  text-wrap: balance;
+}
+
+.next-why {
+  display: block;
+  font-size: var(--step--1);
+}
+
+.next-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  margin-block-start: var(--s-3);
+}
+
+.button-gold {
+  border-color: transparent;
+  background: var(--gold);
+  color: #20180a;
+}
+
+.button-gold:hover {
+  background: var(--focus);
+}
+
+.next-rest {
+  display: grid;
+  margin: 0;
+  padding: var(--s-2) 0 0;
+  list-style: none;
+  border-block-start: 1px solid rgb(255 255 255 / 0.1);
+}
+
+.next-rest li {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+}
+
+.next-rest-link {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  min-block-size: max(var(--target), 40px);
+  padding-block: var(--s-1);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.next-rest-title {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+
+.next-rest-link:hover .next-rest-title,
+.guide-link:hover .guide-title {
+  text-decoration: underline;
+  text-decoration-color: rgb(214 222 255 / 0.35);
+  text-underline-offset: 3px;
+}
+
+/* The region the active playlist covers, standing where Today puts its character. */
+
+.focus-region {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: var(--s-2);
+  padding-block: var(--s-5);
+  text-align: center;
+}
+
+.focus-region::before {
+  content: "";
+  position: absolute;
+  inset: 0 8%;
+  z-index: -1;
+  pointer-events: none;
+  background: radial-gradient(closest-side at 50% 38%, color-mix(in oklab, var(--el) 40%, transparent), transparent 75%);
+  filter: blur(34px);
+}
+
+.focus-region-emblem-frame {
+  display: grid;
+  place-items: center;
+  inline-size: clamp(130px, 13vw, 176px);
+  aspect-ratio: 1;
+  margin-block-end: var(--s-2);
+  border-radius: 50%;
+  border: 1px solid color-mix(in oklab, var(--el) 42%, transparent);
+  background:
+    radial-gradient(closest-side, transparent 84%, color-mix(in oklab, var(--el) 16%, transparent) 99%, transparent),
+    radial-gradient(closest-side, color-mix(in oklab, var(--el) 22%, transparent), rgb(8 12 26 / 0.55));
+  box-shadow:
+    0 0 70px -12px color-mix(in oklab, var(--el) 50%, transparent),
+    inset 0 0 50px -18px color-mix(in oklab, var(--el) 55%, transparent);
+}
+
+.focus-region-emblem {
+  inline-size: 64%;
+  block-size: 64%;
+  object-fit: contain;
+  filter: drop-shadow(0 0 16px color-mix(in oklab, var(--el) 55%, transparent));
+}
+
+.focus-region-name {
+  font-family: var(--font-display);
+  font-size: var(--step-3);
+  line-height: 1.1;
+  text-shadow: var(--text-halo);
+}
+
+.focus-region-pct {
+  font-family: var(--font-display);
+  font-size: var(--step-4);
+  line-height: 1;
+  color: var(--gold);
+  text-shadow: 0 2px 24px rgb(0 0 0 / 0.5);
+}
+
+.focus-region .meter {
+  inline-size: min(220px, 80%);
+}
+
+.focus-region .meter > span {
+  background: linear-gradient(90deg, var(--gold-deep), var(--gold));
+}
+
+.focus-region-left {
+  color: color-mix(in oklab, var(--text-2) 70%, var(--text));
+  font-size: var(--step--1);
+  text-shadow: var(--text-halo);
+}
+
+/* ---------- shared ---------- */
+
+.explore-section .section-head h2 {
+  font-size: var(--step-3);
+}
+
+.explore-section .section-head .muted {
+  text-shadow: var(--text-halo);
+}
+
+/* One quiet surface per list; rows inside it are split by hairlines, not boxed. */
+.region-list,
+.guide-playlist {
+  border-radius: var(--r-panel);
+  background: rgb(13 19 36 / 0.78);
+  border: 1px solid var(--line);
+  box-shadow: 0 18px 50px -30px rgb(0 0 0 / 0.8);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
 }
 
 .meter {
   position: relative;
   block-size: 6px;
   border-radius: 999px;
-  background: rgb(214 222 255 / 0.1);
+  background: rgb(214 222 255 / 0.09);
   overflow: hidden;
 }
 
@@ -100,16 +280,146 @@
   display: block;
   block-size: 100%;
   border-radius: inherit;
-  background: linear-gradient(90deg, var(--gold-deep), var(--gold));
+  background: color-mix(in oklab, var(--el) 72%, transparent);
 }
 
 .meter.is-done > span {
   background: var(--ok);
 }
 
+/* ---------- regions ---------- */
+
+.region-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow: hidden;
+}
+
+.region-row + .region-row {
+  border-block-start: 1px solid var(--line);
+}
+
+.region-line {
+  position: relative;
+  display: grid;
+  grid-template-columns: 34px minmax(8rem, 1fr) minmax(7.5rem, 0.7fr) minmax(5rem, 1.3fr) 4rem 28px;
+  grid-template-areas: "emblem name left meter pct toggle";
+  align-items: center;
+  gap: var(--s-4);
+  min-block-size: 62px;
+  padding: var(--s-2) var(--s-4) var(--s-2) var(--s-5);
+  transition: background var(--dur-fast) var(--ease-out);
+}
+
+.region-line:has(.region-toggle:not(.is-empty)):hover {
+  background: rgb(255 255 255 / 0.035);
+}
+
+.region-emblem {
+  grid-area: emblem;
+  inline-size: 34px;
+  block-size: 34px;
+  object-fit: contain;
+  opacity: 0.8;
+}
+
+.region-emblem.is-blank {
+  justify-self: center;
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: 50%;
+  background: var(--text-3);
+  opacity: 0.6;
+}
+
+.region-name {
+  grid-area: name;
+  min-inline-size: 0;
+  font-size: var(--step-1);
+}
+
+.region-left {
+  grid-area: left;
+  font-size: var(--step--1);
+  white-space: nowrap;
+}
+
+.region-meter {
+  grid-area: meter;
+}
+
+.region-pct {
+  grid-area: pct;
+  text-align: end;
+  font-weight: 650;
+}
+
+.region-toggle {
+  grid-area: toggle;
+  display: grid;
+  place-items: center;
+  inline-size: 28px;
+  block-size: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+/* The whole line opens the row; the button stays the one control. */
+.region-toggle:not(.is-empty)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.region-toggle svg {
+  transition: rotate var(--dur) var(--ease-out);
+}
+
+.region-row.is-open .region-toggle svg {
+  rotate: 180deg;
+}
+
+.region-toggle:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.region-row.is-focus .region-line {
+  box-shadow: inset 3px 0 0 var(--gold);
+}
+
+.region-row.is-focus .region-pct {
+  color: var(--gold);
+}
+
+.region-row.is-focus .region-meter .meter > span {
+  background: linear-gradient(90deg, var(--gold-deep), var(--gold));
+}
+
+.region-row.is-done .region-name,
+.region-row.is-done .region-left {
+  color: var(--text-3);
+}
+
+.region-row.is-done .region-pct {
+  color: var(--ok);
+}
+
+.region-detail {
+  display: grid;
+  gap: var(--s-3);
+  padding: var(--s-1) var(--s-5) var(--s-4) calc(var(--s-5) + 34px + var(--s-4));
+}
+
 .area-list {
   display: grid;
-  gap: var(--s-2);
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
+  gap: var(--s-2) var(--s-6);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -117,7 +427,7 @@
 
 .area-list li {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(60px, 34%) 3.6rem;
+  grid-template-columns: minmax(0, 1fr) 32% 3.2rem;
   align-items: center;
   gap: var(--s-3);
   font-size: var(--step--1);
@@ -139,98 +449,98 @@
   color: var(--text-3);
 }
 
-.offering-list {
-  display: flex;
-  flex-wrap: wrap;
+.region-offerings {
+  font-size: var(--step--1);
+}
+
+.region-untouched {
+  margin-block-start: var(--s-3);
+  padding-inline: var(--s-1);
+  font-size: var(--step--1);
+  text-shadow: var(--text-halo);
+}
+
+/* ---------- guides ---------- */
+
+.oculus-progress {
+  display: grid;
+  gap: var(--s-2);
+  margin-block-end: var(--s-5);
+}
+
+.oculus-progress ul {
+  display: grid;
   gap: var(--s-2);
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.offering-list li {
-  padding: 0.2rem 0.65rem;
-  border-radius: var(--r-chip);
-  background: var(--ink-1);
-  border: 1px solid var(--line);
-  color: var(--text-2);
-  font-size: var(--step--1);
-}
-
-/* ---------- collected ---------- */
-
-.tally {
+.oculus-progress li {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  grid-template-columns: 6.5rem minmax(0, 18rem) auto;
+  align-items: center;
   gap: var(--s-3);
-  margin: 0 0 var(--s-4);
-}
-
-.tally:last-child {
-  margin-block-end: 0;
-}
-
-.tally div {
-  display: grid;
-  gap: 2px;
-  padding: var(--s-3);
-  border-radius: var(--r-card);
-  background: var(--ink-2);
-  border: 1px solid var(--line);
-}
-
-.tally dt {
-  color: var(--text-2);
   font-size: var(--step--1);
+  text-shadow: var(--text-halo);
 }
 
-.tally dd {
-  margin: 0;
-  font-size: var(--step-1);
-  font-weight: 700;
+.oculus-name {
+  font-weight: 650;
 }
 
-.tally .tally-oculus {
-  border-inline-start: 3px solid var(--oc, var(--el-unknown));
+.oculus-meter {
+  display: block;
+  block-size: 6px;
+  border-radius: 999px;
+  background: rgb(214 222 255 / 0.1);
+  overflow: hidden;
 }
 
-.oc-anemoculus { --oc: var(--el-anemo); }
-.oc-geoculus { --oc: var(--el-geo); }
-.oc-electroculus { --oc: var(--el-electro); }
-.oc-dendroculus { --oc: var(--el-dendro); }
-.oc-hydroculus { --oc: var(--el-hydro); }
-.oc-pyroculus { --oc: var(--el-pyro); }
-.oc-lunoculus { --oc: #d6cff5; }
-.oc-cryoculus { --oc: var(--el-cryo); }
+.oculus-meter > span {
+  display: block;
+  block-size: 100%;
+  border-radius: inherit;
+  background: var(--oc, var(--el-unknown));
+}
 
-/* ---------- guides ---------- */
+.oculus-count {
+  color: var(--text-2);
+}
 
-.guide-grid {
+.oculus-progress > p,
+.guide-note {
+  font-size: var(--step--1);
+  text-shadow: var(--text-halo);
+}
+
+.guide-note {
+  margin-block-end: var(--s-4);
+}
+
+.guide-stack {
   display: grid;
-  gap: var(--s-5);
-}
-
-.guide-playlist {
-  display: grid;
-  gap: var(--s-3);
+  gap: var(--s-4);
 }
 
 .guide-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: var(--s-4);
+  padding: var(--s-4) var(--s-5);
+}
+
+.guide-head-copy {
+  flex: 1 1 auto;
+  min-inline-size: 0;
 }
 
 .guide-head h3 {
-  margin: 0;
-  font-family: var(--font-display);
   font-size: var(--step-2);
-  font-weight: 400;
 }
 
 .guide-head p {
-  margin: 2px 0 0;
+  margin-block-start: 2px;
   font-size: var(--step--1);
 }
 
@@ -239,75 +549,116 @@
   flex: none;
   display: grid;
   place-items: center;
-  inline-size: 56px;
-  block-size: 56px;
+  inline-size: 50px;
+  block-size: 50px;
   border-radius: 50%;
   background:
-    radial-gradient(closest-side, var(--ink-1) 76%, transparent 78% 100%),
-    conic-gradient(var(--gold) calc(var(--pct) * 1%), rgb(214 222 255 / 0.12) 0);
-  font-size: var(--step--1);
+    radial-gradient(closest-side, rgb(13 19 36) 78%, transparent 80% 100%),
+    conic-gradient(var(--text-2) calc(var(--pct) * 1%), rgb(214 222 255 / 0.12) 0);
+  font-size: 0.75rem;
   font-weight: 700;
 }
 
+.guide-playlist.is-active .guide-ring {
+  background:
+    radial-gradient(closest-side, rgb(13 19 36) 78%, transparent 80% 100%),
+    conic-gradient(var(--gold) calc(var(--pct) * 1%), rgb(214 222 255 / 0.12) 0);
+}
+
+.guide-ring.is-done {
+  background:
+    radial-gradient(closest-side, rgb(13 19 36) 78%, transparent 80% 100%),
+    conic-gradient(var(--ok) 100%, transparent 0);
+}
+
+.guide-toggle {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-1);
+  min-block-size: max(var(--target), 36px);
+  padding: 0.3rem 0.6rem 0.3rem 0.85rem;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-chip);
+  background: none;
+  color: var(--text-2);
+  font-size: var(--step--1);
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.guide-toggle:hover {
+  color: var(--text);
+  background: rgb(255 255 255 / 0.04);
+}
+
+.guide-toggle svg {
+  transition: rotate var(--dur) var(--ease-out);
+}
+
+.guide-toggle[aria-expanded="true"] svg {
+  rotate: 180deg;
+}
+
+.guide-body {
+  display: grid;
+  gap: var(--s-5);
+  padding: var(--s-4) var(--s-5) var(--s-5);
+  border-block-start: 1px solid var(--line);
+}
+
+.guide-done-toggle {
+  justify-self: start;
+  font-size: var(--step--1);
+}
+
 .guide-partial {
+  font-size: var(--step--1);
+}
+
+.guide-kind-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s-1) var(--s-3);
+  margin-block-end: var(--s-1);
+  padding-inline: var(--s-2);
+}
+
+.guide-kind-head h4 {
   margin: 0;
+  font-family: var(--font-ui);
+  font-size: var(--step-0);
+  font-weight: 700;
+}
+
+.guide-kind-head .muted {
   font-size: var(--step--1);
 }
 
 .guide-list {
   display: grid;
-  gap: 2px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-/* A quest series: its acts sit together under the series name. */
-.guide-series {
-  display: grid;
-  gap: 2px;
-  margin-block: var(--s-2) var(--s-1);
-}
-
-.guide-series > .guide-list {
-  padding-inline-start: var(--s-3);
-  border-inline-start: 2px solid var(--line);
-}
-
-.guide-series-title {
-  margin: 0;
-  padding-inline: var(--s-1);
-  color: var(--text-2);
-  font-size: var(--step--1);
-  font-weight: 650;
-  letter-spacing: 0.02em;
-}
-
-.guide-unsorted {
-  display: grid;
-  gap: var(--s-2);
-  margin-block-start: var(--s-3);
-  padding-block-start: var(--s-3);
-  border-block-start: 1px dashed var(--line);
-}
-
-.guide-unsorted > .muted {
-  margin: 0;
-  font-size: var(--step--1);
-}
-
-.guide-item {
-  border-radius: var(--r-card);
-  padding: var(--s-2) var(--s-3);
-  background: var(--ink-2);
-  border: 1px solid var(--line);
+.guide-list > li + li {
+  border-block-start: 1px solid rgb(214 222 255 / 0.05);
 }
 
 .guide-row {
   display: flex;
   align-items: center;
   gap: var(--s-3);
-  min-block-size: var(--target);
+  min-block-size: 44px;
+  padding-inline: var(--s-2);
+  border-radius: 10px;
+  transition: background var(--dur-fast) var(--ease-out);
+}
+
+.guide-row:hover {
+  background: rgb(255 255 255 / 0.035);
 }
 
 .guide-check {
@@ -323,25 +674,50 @@
   accent-color: var(--ok);
 }
 
-.guide-title {
+.guide-link {
   flex: 1 1 auto;
   min-inline-size: 0;
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--s-1) var(--s-2);
+  align-items: center;
+  gap: var(--s-2);
+  padding-block: var(--s-2);
+  color: var(--text);
+  text-decoration: none;
 }
 
-.guide-kind {
-  padding: 0.05rem 0.5rem;
+.guide-title {
+  min-inline-size: 0;
+}
+
+.guide-ext {
+  flex: none;
+  color: var(--text-3);
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+
+.guide-row:hover .guide-ext,
+.next-rest-link:hover .guide-ext,
+.guide-link:focus-visible .guide-ext,
+.next-rest-link:focus-visible .guide-ext {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .guide-ext {
+    opacity: 0.7;
+  }
+}
+
+.guide-resume {
+  flex: none;
+  padding: 0.05rem 0.55rem;
   border-radius: var(--r-chip);
-  background: var(--ink-1);
-  border: 1px solid var(--line);
-  color: var(--text-2);
-  font-size: 0.72rem;
+  border: 1px solid var(--line-strong);
+  color: var(--text);
+  font-size: var(--step--1);
   font-weight: 650;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  white-space: nowrap;
 }
 
 .guide-item.is-done .guide-title,
@@ -351,66 +727,69 @@
   text-decoration-color: rgb(214 222 255 / 0.25);
 }
 
-/* Done because the account's numbers say so, not a tick. */
-.guide-auto {
-  flex: none;
-  padding: 0.1rem 0.55rem;
-  border-radius: var(--r-chip);
-  border: 1px solid color-mix(in oklab, var(--ok) 45%, transparent);
-  color: var(--ok);
-  font-size: var(--step--1);
-  font-weight: 650;
-}
-
 .guide-item.is-auto_done .guide-title {
   color: var(--text-3);
 }
 
-.guide-confirm {
+/* Done because the account's numbers say so, not a tick. */
+.guide-auto {
   flex: none;
-}
-
-.guide-why {
-  flex-basis: 100%;
-  color: var(--text-2);
+  color: var(--ok);
   font-size: var(--step--1);
+  font-weight: 600;
 }
 
-.guide-next {
-  display: grid;
+.guide-watched {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
   gap: var(--s-2);
-  margin-block-end: var(--s-4);
-}
-
-.guide-next h3 {
-  margin: 0;
-}
-
-.guide-oculi {
-  margin: 0 0 var(--s-2);
-  font-size: var(--step--1);
 }
 
 .guide-hint {
   flex: none;
-  padding: 0.1rem 0.55rem;
-  border-radius: var(--r-chip);
-  background: var(--gold-wash);
   color: var(--gold);
   font-size: var(--step--1);
   font-weight: 650;
 }
 
-.guide-open {
+.guide-confirm {
   flex: none;
-  white-space: nowrap;
+  min-block-size: var(--target);
+  padding: 0.1rem 0.65rem;
+  border: 1px solid color-mix(in oklab, var(--gold) 45%, transparent);
+  border-radius: var(--r-chip);
+  background: none;
+  color: var(--gold);
+  font-size: var(--step--1);
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.guide-confirm:hover {
+  background: var(--gold-wash);
+}
+
+/* A quest series: its acts sit together under the series name. */
+.guide-series > .guide-list {
+  margin-inline-start: var(--s-3);
+  padding-inline-start: var(--s-2);
+  border-inline-start: 2px solid var(--line);
+}
+
+.guide-series-title {
+  margin: var(--s-3) 0 var(--s-1);
+  padding-inline: var(--s-2);
+  color: var(--text-2);
+  font-size: var(--step--1);
+  font-weight: 650;
 }
 
 .guide-chapters {
   display: grid;
   gap: 2px;
-  margin: var(--s-2) 0 var(--s-1);
-  padding: 0 0 0 calc(18px + var(--s-3));
+  margin: 0 0 var(--s-2);
+  padding: 0 0 0 calc(18px + var(--s-3) + var(--s-2));
   list-style: none;
   font-size: var(--step--1);
 }
@@ -431,20 +810,137 @@
 }
 
 .guide-time {
-  color: var(--gold);
-  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
 }
 
-@media (max-width: 560px) {
-  .guide-row {
-    flex-wrap: wrap;
+.guide-time:hover {
+  color: var(--text);
+}
+
+/* ---------- collected ---------- */
+
+.collected {
+  display: grid;
+  gap: var(--s-3);
+}
+
+.collected .section-head {
+  margin-block-end: var(--s-1);
+}
+
+.oculus-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2) var(--s-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.oculus-strip li {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+.oculus-strip .num {
+  font-size: var(--step-1);
+  font-weight: 700;
+}
+
+.oc-mark {
+  inline-size: 9px;
+  block-size: 9px;
+  border-radius: 2px;
+  rotate: 45deg;
+  background: var(--oc, var(--el-unknown));
+  box-shadow: 0 0 10px color-mix(in oklab, var(--oc, var(--el-unknown)) 60%, transparent);
+}
+
+.collected-line {
+  color: var(--text);
+}
+
+.collected-big {
+  font-weight: 700;
+}
+
+.oc-anemoculus { --oc: var(--el-anemo); }
+.oc-geoculus { --oc: var(--el-geo); }
+.oc-electroculus { --oc: var(--el-electro); }
+.oc-dendroculus { --oc: var(--el-dendro); }
+.oc-hydroculus { --oc: var(--el-hydro); }
+.oc-pyroculus { --oc: var(--el-pyro); }
+.oc-lunoculus { --oc: #d6cff5; }
+.oc-cryoculus { --oc: var(--el-cryo); }
+
+/* ---------- smaller screens ---------- */
+
+@media (max-width: 860px) {
+  .explore-hero.has-figure {
+    grid-template-columns: minmax(0, 1fr);
   }
 
-  .guide-title {
+  /* The region list opens with the same region, so phones skip the figure. */
+  .focus-region {
+    display: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .explore {
+    gap: var(--s-6);
+  }
+
+  .region-line {
+    grid-template-columns: 28px minmax(0, 1fr) auto 28px;
+    grid-template-areas:
+      "emblem name pct toggle"
+      "emblem left left toggle"
+      ". meter meter .";
+    gap: 2px var(--s-3);
+    padding: var(--s-3) var(--s-3) var(--s-3) var(--s-4);
+  }
+
+  .region-emblem {
+    inline-size: 28px;
+    block-size: 28px;
+    align-self: start;
+  }
+
+  .region-meter {
+    margin-block-start: var(--s-2);
+  }
+
+  .region-detail {
+    padding: 0 var(--s-4) var(--s-4);
+  }
+
+  .oculus-progress li {
+    grid-template-columns: 5.5rem minmax(0, 1fr) auto;
+  }
+
+  .guide-head {
+    gap: var(--s-3);
+    padding: var(--s-4);
+  }
+
+  .guide-body {
+    padding: var(--s-3) var(--s-3) var(--s-4);
+  }
+
+  .guide-row {
+    flex-wrap: wrap;
+    padding-block: var(--s-1);
+  }
+
+  .guide-link {
     flex-basis: calc(100% - 18px - var(--s-3));
   }
 
-  .guide-open {
-    margin-inline-start: auto;
+  .guide-auto,
+  .guide-watched {
+    margin-inline-start: calc(18px + var(--s-3));
+    margin-block-end: var(--s-2);
   }
 }

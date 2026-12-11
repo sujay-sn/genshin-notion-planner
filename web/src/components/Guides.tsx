@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
 import { Link } from "react-router";
-import type { GuidesMatchSnapshot, GuidesStateResponse, GuideStatus } from "../types/snapshot.ts";
+import type { GuidePlaylist, GuidesMatchSnapshot, GuidesStateResponse, GuideStatus } from "../types/snapshot.ts";
 import {
   chapterReached,
   cleanTitle,
+  groupByKind,
   isDone,
+  KIND_HEADINGS,
   KIND_LABELS,
   minutesLeft,
   missingVideos,
@@ -14,11 +16,15 @@ import {
   progressKey,
   rangeChapters,
   resumeAt,
+  shortTitle,
   youtubeLink,
   type NextUpItem,
   type PlaylistView,
+  type VideoGroup,
   type VideoView,
 } from "../lib/guides.ts";
+import { Icon } from "./Icon.tsx";
+import { LiquidGlass } from "./LiquidGlass.tsx";
 
 function clock(seconds: number): string {
   const s = Math.floor(seconds);
@@ -28,7 +34,14 @@ function clock(seconds: number): string {
   return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${rest}` : `${m}:${rest}`;
 }
 
+/** "Snezhnaya 7.2", or the playlist's own title when the extension couldn't read those. */
+export function playlistName(playlist: GuidePlaylist): string {
+  return playlist.region && playlist.version ? `${playlist.region} ${playlist.version}` : playlist.title;
+}
+
 type Load = { status: "loading" } | { status: "error"; message: string } | { status: "ready"; data: GuidesStateResponse };
+
+export type SetStatus = (videoId: string, chapter: number, status: GuideStatus | null) => void;
 
 export function useGuides() {
   const [load, setLoad] = useState<Load>({ status: "loading" });
@@ -86,23 +99,39 @@ export function useGuides() {
   return { load, own, setStatus, saveError };
 }
 
-type SetStatus = (videoId: string, chapter: number, status: GuideStatus | null) => void;
+/** Everything the Explore page needs from the guides: the views, Next up and how to tick. */
+export function useGuideViews(matches: GuidesMatchSnapshot | null) {
+  const { load, own, setStatus, saveError } = useGuides();
+  const views = useMemo(
+    () => (load.status === "ready" ? playlistViews(load.data, own, matches) : []),
+    [load, own, matches],
+  );
+  const upNext = useMemo(() => nextUp(views), [views]);
+  const readOnly = load.status === "ready" && load.data.read_only;
+  const onSet: SetStatus = useCallback((id, chapter, status) => void setStatus(id, chapter, status), [setStatus]);
+  // The playlist Next up draws from; with nothing ready, the first one.
+  const active = upNext[0]?.playlist.playlist_id ?? views[0]?.playlist.playlist_id ?? null;
+  return { load, own, views, upNext, readOnly, onSet, saveError, active };
+}
+
+export type GuideViews = ReturnType<typeof useGuideViews>;
 
 function VideoItem({
   item,
-  playlistId,
+  playlist,
   own,
   readOnly,
   onSet,
 }: {
   item: VideoView;
-  playlistId: string;
+  playlist: GuidePlaylist;
   own: Map<string, GuideStatus>;
   readOnly: boolean;
   onSet: SetStatus;
 }) {
   const { video, state, watch, kind } = item;
   const title = cleanTitle(video.title);
+  const short = shortTitle(video.title, playlist, item.match?.series ?? null);
   const resume = resumeAt(video, watch);
   const ranges = kind === "oculus_route" ? rangeChapters(video.chapters) : [];
   const done = isDone(state);
@@ -114,47 +143,43 @@ function VideoItem({
     <li className={`guide-item is-${state}`}>
       <div className="guide-row">
         <label className="guide-check">
-          <input
-            type="checkbox"
-            checked={done}
-            disabled={readOnly}
-            onChange={(e) => toggle(e.target.checked)}
-          />
+          <input type="checkbox" checked={done} disabled={readOnly} onChange={(e) => toggle(e.target.checked)} />
           <span className="visually-hidden">Done: {title}</span>
         </label>
-        <span className="guide-title">
-          <span className="guide-kind">{KIND_LABELS[kind]}</span>
-          {title}
-        </span>
+        <a
+          className="guide-link"
+          href={youtubeLink(video.video_id, playlist.playlist_id, resume)}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label={resume !== null ? `Resume ${title} at ${clock(resume)}` : `Open ${title} on YouTube`}
+        >
+          <span className="guide-title">{short}</span>
+          {resume !== null && !done ? (
+            <span className="guide-resume num">Resume {clock(resume)}</span>
+          ) : (
+            <Icon name="external" className="guide-ext" width={15} height={15} />
+          )}
+        </a>
         {state === "auto_done" && autoReason ? (
           <span className="guide-auto" title="From your account's exploration numbers">
             Done: {autoReason}
           </span>
         ) : null}
         {state === "watched" ? (
-          <>
+          <span className="guide-watched">
             <span className="guide-hint">Watched</span>
             {readOnly ? null : (
               <button
                 type="button"
-                className="button button-quiet guide-confirm"
+                className="guide-confirm"
                 onClick={() => onSet(video.video_id, 0, "done")}
                 aria-label={`Mark ${title} done`}
               >
                 Done?
               </button>
             )}
-          </>
+          </span>
         ) : null}
-        <a
-          className="button button-quiet guide-open"
-          href={youtubeLink(video.video_id, playlistId, resume)}
-          target="_blank"
-          rel="noopener noreferrer"
-          aria-label={resume !== null ? `Resume ${title} at ${clock(resume)}` : `Open ${title} on YouTube`}
-        >
-          {resume !== null ? `Resume ${clock(resume)}` : "Open"}
-        </a>
       </div>
       {ranges.length > 0 ? (
         <ul className="guide-chapters">
@@ -174,8 +199,8 @@ function VideoItem({
                 </label>
                 {reached && ownChapter !== "done" ? <span className="guide-hint">Watched</span> : null}
                 <a
-                  className="guide-time"
-                  href={youtubeLink(video.video_id, playlistId, chapter.start_s)}
+                  className="guide-time num"
+                  href={youtubeLink(video.video_id, playlist.playlist_id, chapter.start_s)}
                   target="_blank"
                   rel="noopener noreferrer"
                   aria-label={`Open ${chapter.title} at ${clock(chapter.start_s)}`}
@@ -191,34 +216,74 @@ function VideoItem({
   );
 }
 
-function PlaylistCard({
+function Ring({ pct, label, size = "md" }: { pct: number; label: string; size?: "md" | "lg" }) {
+  return (
+    <span
+      className={`guide-ring${size === "lg" ? " is-lg" : ""}${pct >= 100 ? " is-done" : ""}`}
+      role="meter"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={pct}
+      aria-label={label}
+      style={{ "--pct": `${pct}` } as CSSProperties}
+    >
+      <span className="num">{pct}%</span>
+    </span>
+  );
+}
+
+function PlaylistBlock({
   view,
   own,
   readOnly,
   onSet,
+  isActive,
 }: {
   view: PlaylistView;
   own: Map<string, GuideStatus>;
   readOnly: boolean;
   onSet: SetStatus;
+  isActive: boolean;
 }) {
   const { playlist } = view;
+  const [open, setOpen] = useState(isActive);
+  const [showDone, setShowDone] = useState(false);
+  // Videos you ticked here stay put until the page reloads, so a tick never makes a row jump away.
+  const [touched, setTouched] = useState<Set<string>>(() => new Set());
   const pct = view.total > 0 ? Math.round((view.done / view.total) * 100) : 0;
+  const listId = `playlist-${playlist.playlist_id}`;
+  const finished = (v: VideoView) => isDone(v.state) || v.state === "skipped";
+  const tucked = view.videos.filter((v) => finished(v) && !touched.has(v.video.video_id)).length;
+  const visible = (v: VideoView) => showDone || touched.has(v.video.video_id) || !finished(v);
+  const kinds = groupByKind(view)
+    .map((k) => ({
+      ...k,
+      groups: k.groups.map((g) => ({ ...g, items: g.items.filter(visible) })).filter((g) => g.items.length > 0),
+    }))
+    .filter((k) => k.groups.length > 0);
+  const unsorted = view.unsorted.filter(visible);
+  const set: SetStatus = (videoId, chapter, status) => {
+    setTouched((current) => (current.has(videoId) ? current : new Set(current).add(videoId)));
+    onSet(videoId, chapter, status);
+  };
   const item = (v: VideoView) => (
-    <VideoItem
-      key={v.video.video_id}
-      item={v}
-      playlistId={playlist.playlist_id}
-      own={own}
-      readOnly={readOnly}
-      onSet={onSet}
-    />
+    <VideoItem key={v.video.video_id} item={v} playlist={playlist} own={own} readOnly={readOnly} onSet={set} />
   );
+  const group = (g: VideoGroup) =>
+    g.series === null ? (
+      item(g.items[0])
+    ) : (
+      <li key={`series:${g.series}`} className="guide-series">
+        <h5 className="guide-series-title">{g.series}</h5>
+        <ol className="guide-list">{g.items.map(item)}</ol>
+      </li>
+    );
   return (
-    <article className="guide-playlist">
+    <article className={`guide-playlist${open ? " is-open" : ""}${isActive ? " is-active" : ""}`}>
       <header className="guide-head">
-        <div>
-          <h3>{playlist.region && playlist.version ? `${playlist.region} ${playlist.version}` : playlist.title}</h3>
+        <Ring pct={pct} label={`${playlist.title} done`} />
+        <div className="guide-head-copy">
+          <h3>{playlistName(playlist)}</h3>
           <p className="muted">
             {view.done} of {view.total} done
             {view.dropped > 0
@@ -226,90 +291,167 @@ function PlaylistCard({
               : ""}
           </p>
         </div>
-        <span
-          className="guide-ring"
-          role="meter"
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={pct}
-          aria-label={`${playlist.title} done`}
-          style={{ "--pct": `${pct}` } as CSSProperties}
+        <button
+          type="button"
+          className="guide-toggle"
+          aria-expanded={open}
+          aria-controls={listId}
+          onClick={() => setOpen((v) => !v)}
         >
-          <span className="num">{pct}%</span>
-        </span>
+          {open ? "Hide list" : "Show list"}
+          <Icon name="chevron" width={16} height={16} />
+        </button>
       </header>
-      {missingVideos(view) ? (
-        <p className="banner banner-warn guide-partial">
-          Only {view.videos.length + view.dropped}
-          {playlist.video_count !== null ? ` of ${playlist.video_count}` : ""} videos are in so far. Open the playlist on
-          YouTube and scroll to the end to bring in the rest.
-        </p>
-      ) : null}
-      <ol className="guide-list">
-        {view.groups.map((group) =>
-          group.series === null ? (
-            item(group.items[0])
-          ) : (
-            <li key={`series:${group.series}`} className="guide-series">
-              <h4 className="guide-series-title">{group.series}</h4>
-              <ol className="guide-list">{group.items.map(item)}</ol>
-            </li>
-          ),
-        )}
-      </ol>
-      {view.unsorted.length > 0 ? (
-        <section className="guide-unsorted" aria-label={`Unsorted in ${playlist.title}`}>
-          <h4 className="guide-series-title">Unsorted</h4>
-          <p className="muted">The matching step couldn't place these yet. They still tick like the rest.</p>
-          <ol className="guide-list">{view.unsorted.map(item)}</ol>
-        </section>
+      {open ? (
+        <div id={listId} className="guide-body">
+          {missingVideos(view) ? (
+            <p className="banner banner-warn guide-partial">
+              Only {view.videos.length + view.dropped}
+              {playlist.video_count !== null ? ` of ${playlist.video_count}` : ""} videos are in so far. Open the playlist
+              on YouTube and scroll to the end to bring in the rest.
+            </p>
+          ) : null}
+          {tucked > 0 ? (
+            <label className="toggle guide-done-toggle">
+              <input type="checkbox" checked={showDone} onChange={(e) => setShowDone(e.target.checked)} />
+              <span>Show the {tucked} done</span>
+            </label>
+          ) : null}
+          {kinds.length === 0 && unsorted.length === 0 ? <p className="muted">Everything here is done.</p> : null}
+          {kinds.map((k) => (
+            <section key={k.kind} className="guide-kind" aria-labelledby={`${listId}-${k.kind}`}>
+              <div className="guide-kind-head">
+                <h4 id={`${listId}-${k.kind}`}>{KIND_HEADINGS[k.kind]}</h4>
+                <span className="muted num">
+                  {k.done} of {k.total}
+                </span>
+              </div>
+              <ol className="guide-list">{k.groups.map(group)}</ol>
+            </section>
+          ))}
+          {unsorted.length > 0 ? (
+            <section className="guide-kind guide-unsorted" aria-label={`Unsorted in ${playlist.title}`}>
+              <div className="guide-kind-head">
+                <h4>Unsorted</h4>
+                <span className="muted">The matching step couldn't place these yet. They still tick like the rest.</span>
+              </div>
+              <ol className="guide-list">{unsorted.map(item)}</ol>
+            </section>
+          ) : null}
+        </div>
       ) : null}
     </article>
   );
 }
 
-function NextUp({ items, onSet, readOnly }: { items: NextUpItem[]; onSet: SetStatus; readOnly: boolean }) {
+/**
+ * The hero plate: the first video to watch, large, with the next few under it. Every
+ * item comes from one playlist (see nextUp), so the playlist is named once, up top.
+ */
+export function NextUpPlate({
+  items,
+  view,
+  onSet,
+  readOnly,
+}: {
+  items: NextUpItem[];
+  view: PlaylistView | null;
+  onSet: SetStatus;
+  readOnly: boolean;
+}) {
   if (items.length === 0) return null;
+  const [first, ...rest] = items;
+  const firstTitle = cleanTitle(first.item.video.title);
+  const firstResume = resumeAt(first.item.video, first.item.watch);
+  const minutes = minutesLeft(first.item);
   return (
-    <section className="guide-next" aria-labelledby="guide-next-heading">
-      <h3 id="guide-next-heading">Next up</h3>
-      <ol className="guide-list">
-        {items.map(({ item, playlist, reason }) => {
-          const title = cleanTitle(item.video.title);
-          const resume = resumeAt(item.video, item.watch);
-          return (
-            <li key={item.video.video_id} className={`guide-item is-${item.state}`}>
-              <div className="guide-row">
-                <span className="guide-title">
-                  <span className="guide-kind">{KIND_LABELS[item.kind]}</span>
-                  {title}
-                  {reason ? <span className="guide-why">{reason}</span> : null}
-                </span>
+    <LiquidGlass
+      as="section"
+      className="next-plate"
+      radius={28}
+      bezel={24}
+      strength={30}
+      aria-labelledby="guide-next-heading"
+    >
+      <div className="next-plate-head">
+        <h2 id="guide-next-heading">Next up</h2>
+        <span className="muted">
+          {playlistName(first.playlist)}
+          {view ? ` · ${view.done} of ${view.total} done` : ""}
+        </span>
+      </div>
+      <div className="next-first">
+        <p className="next-kind">
+          {KIND_LABELS[first.item.kind]}
+          {minutes !== null ? <span className="num"> · {minutes} min left</span> : null}
+        </p>
+        <p className="next-title">{shortTitle(first.item.video.title, first.playlist)}</p>
+        {first.reason ? <p className="next-why muted">{first.reason}</p> : null}
+        <div className="next-actions">
+          <a
+            className="button button-gold"
+            href={youtubeLink(first.item.video.video_id, first.playlist.playlist_id, firstResume)}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label={
+              firstResume !== null ? `Next up: ${firstTitle}, open at ${clock(firstResume)}` : `Next up: open ${firstTitle}`
+            }
+          >
+            {firstResume !== null ? `Resume at ${clock(firstResume)}` : "Watch on YouTube"}
+            <Icon name="external" width={16} height={16} />
+          </a>
+          {first.item.state === "watched" && !readOnly ? (
+            <button
+              type="button"
+              className="button button-quiet"
+              onClick={() => onSet(first.item.video.video_id, 0, "done")}
+              aria-label={`Next up: mark ${firstTitle} done`}
+            >
+              Watched it? Mark done
+            </button>
+          ) : null}
+        </div>
+      </div>
+      {rest.length > 0 ? (
+        <ol className="next-rest">
+          {rest.map(({ item, playlist, reason }) => {
+            const title = cleanTitle(item.video.title);
+            const resume = resumeAt(item.video, item.watch);
+            return (
+              <li key={item.video.video_id}>
+                <a
+                  className="next-rest-link"
+                  href={youtubeLink(item.video.video_id, playlist.playlist_id, resume)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={resume !== null ? `Next up: ${title}, open at ${clock(resume)}` : `Next up: open ${title}`}
+                >
+                  <span className="next-rest-title">
+                    {shortTitle(item.video.title, playlist)}
+                    {reason ? <span className="next-why muted">{reason}</span> : null}
+                  </span>
+                  {resume !== null ? (
+                    <span className="guide-resume num">{clock(resume)}</span>
+                  ) : (
+                    <Icon name="external" className="guide-ext" width={15} height={15} />
+                  )}
+                </a>
                 {item.state === "watched" && !readOnly ? (
                   <button
                     type="button"
-                    className="button button-quiet guide-confirm"
+                    className="guide-confirm"
                     onClick={() => onSet(item.video.video_id, 0, "done")}
                     aria-label={`Next up: mark ${title} done`}
                   >
                     Done?
                   </button>
                 ) : null}
-                <a
-                  className="button button-quiet guide-open"
-                  href={youtubeLink(item.video.video_id, playlist.playlist_id, resume)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  aria-label={resume !== null ? `Next up: ${title}, open at ${clock(resume)}` : `Next up: open ${title}`}
-                >
-                  {resume !== null ? `Open at ${clock(resume)}` : "Open"}
-                </a>
-              </div>
-            </li>
-          );
-        })}
-      </ol>
-    </section>
+              </li>
+            );
+          })}
+        </ol>
+      ) : null}
+    </LiquidGlass>
   );
 }
 
@@ -324,21 +466,21 @@ const OCULUS_LABELS: Record<string, string> = {
   cryoculus: "Cryoculi",
 };
 
-export function Guides({ matches = null }: { matches?: GuidesMatchSnapshot | null }) {
-  const { load, own, setStatus, saveError } = useGuides();
-  const views = useMemo(
-    () => (load.status === "ready" ? playlistViews(load.data, own, matches) : []),
-    [load, own, matches],
-  );
-  const upNext = useMemo(() => nextUp(views), [views]);
-  const readOnly = load.status === "ready" && load.data.read_only;
-  const onSet: SetStatus = (id, chapter, status) => void setStatus(id, chapter, status);
-
+/** The playlists, each grouped by kind. Next up lives in the page's hero, not here. */
+export function GuideLibrary({ guides, matches }: { guides: GuideViews; matches: GuidesMatchSnapshot | null }) {
+  const { load, own, views, readOnly, onSet, saveError, active } = guides;
+  const oculi = matches?.oculi ?? [];
+  // The playlist Next up draws from comes first; the rest keep their order.
+  const ordered = [
+    ...views.filter((v) => v.playlist.playlist_id === active),
+    ...views.filter((v) => v.playlist.playlist_id !== active),
+  ];
+  const unmatched = matches?.unmatched_areas ?? [];
   return (
-    <section className="panel" aria-labelledby="guides-heading">
-      <div className="panel-title-row">
+    <section className="explore-section" aria-labelledby="guides-heading">
+      <div className="section-head">
         <h2 id="guides-heading">Guides</h2>
-        <span className="muted">KyoStinV's playlists, from the Leyline extension</span>
+        <p className="muted">KyoStinV's region playlists</p>
       </div>
       {saveError ? <p className="banner banner-danger">{saveError}</p> : null}
       {load.status === "loading" ? <p className="muted">Loading the guides…</p> : null}
@@ -349,33 +491,58 @@ export function Guides({ matches = null }: { matches?: GuidesMatchSnapshot | nul
           and it shows up here.
         </p>
       ) : null}
-      {(matches?.oculi ?? []).map((o) => (
-        <p key={o.element} className="muted guide-oculi">
-          {OCULUS_LABELS[o.element] ?? o.element}: {o.collected} of {o.tracked_total} from{" "}
-          {o.routes === 1 ? "the tracked route" : `the ${o.routes} tracked routes`}
-          {o.collected >= o.tracked_total
-            ? ", all collected."
-            : `. ${o.tracked_total - o.collected} to go; the routes count as done once you have them all.`}
-        </p>
-      ))}
-      {(matches?.unmatched_areas ?? []).length > 0 ? (
-        <p className="muted guide-oculi">
-          Not in HoYoLAB's area list, so these can't count towards a chest route:{" "}
-          {(matches?.unmatched_areas ?? []).join(", ")}.
+      {oculi.length > 0 ? (
+        <div className="oculus-progress">
+          <ul>
+            {oculi.map((o) => {
+              const label = OCULUS_LABELS[o.element] ?? o.element;
+              const pct = o.tracked_total > 0 ? Math.min(100, Math.round((o.collected / o.tracked_total) * 100)) : 0;
+              return (
+                <li key={o.element} className={`oc-${o.element}`}>
+                  <span className="oculus-name">{label}</span>
+                  <span
+                    className="oculus-meter"
+                    role="meter"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={pct}
+                    aria-label={`${label} from tracked routes`}
+                  >
+                    <span style={{ inlineSize: `${pct}%` }} />
+                  </span>
+                  <span className="num oculus-count">
+                    {o.collected} of {o.tracked_total}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+          <p className="muted">
+            From {oculi.length === 1 && oculi[0].routes === 1 ? "the tracked route" : "the tracked routes"}. An oculus
+            route counts as done once you have every oculus it covers.
+          </p>
+        </div>
+      ) : null}
+      {unmatched.length > 0 ? (
+        <p className="muted guide-note">
+          Not in HoYoLAB's area list, so these can't count towards a chest route: {unmatched.join(", ")}.
         </p>
       ) : null}
-      <NextUp items={upNext} onSet={onSet} readOnly={readOnly} />
-      <div className="guide-grid">
-        {views.map((view) => (
-          <PlaylistCard
-            key={view.playlist.playlist_id}
-            view={view}
-            own={own}
-            readOnly={readOnly}
-            onSet={onSet}
-          />
-        ))}
-      </div>
+      {views.length > 0 ? (
+        <div className="guide-stack">
+          {ordered.map((view) => (
+            <PlaylistBlock
+              // Remounts when Next up moves to another playlist, so the new one opens.
+              key={`${view.playlist.playlist_id}:${view.playlist.playlist_id === active}`}
+              view={view}
+              own={own}
+              readOnly={readOnly}
+              onSet={onSet}
+              isActive={view.playlist.playlist_id === active}
+            />
+          ))}
+        </div>
+      ) : null}
     </section>
   );
 }
@@ -393,7 +560,7 @@ export function NextExploration({ matches = null }: { matches?: GuidesMatchSnaps
     <p className="next-exploration">
       Next exploration:{" "}
       <Link to="/explore">
-        {cleanTitle(first.item.video.title)}
+        {shortTitle(first.item.video.title)}
         {minutes !== null ? `, ${minutes} min` : ""}
       </Link>
     </p>
