@@ -9,6 +9,9 @@ export interface ExtensionSettings {
   channelId: string;
   /** Oldest region version to pick up on its own. */
   minVersion: string;
+  /** Cloudflare Access service token for the deployed app. Both empty for local dev. */
+  accessClientId: string;
+  accessClientSecret: string;
 }
 
 export interface TrackedState {
@@ -23,6 +26,8 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   syncToken: "",
   channelId: "UCWwuijyo4x78iXup5hOvkbw",
   minVersion: "7.0",
+  accessClientId: "",
+  accessClientSecret: "",
 };
 
 export const EMPTY_TRACKED: TrackedState = { playlists: [], videos: [] };
@@ -46,6 +51,37 @@ export function originPattern(workerUrl: string): string | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * The sync request. With an Access service token set, it goes along as Access's two
+ * headers. Redirects are never followed: Access answers a missing or wrong token
+ * with a redirect to its login page, and following it would only fail as a bare
+ * cross-origin error.
+ */
+export function syncRequest(settings: ExtensionSettings, body: unknown): RequestInit {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    Authorization: `Bearer ${settings.syncToken}`,
+  };
+  if (settings.accessClientId && settings.accessClientSecret) {
+    headers["CF-Access-Client-Id"] = settings.accessClientId;
+    headers["CF-Access-Client-Secret"] = settings.accessClientSecret;
+  }
+  return { method: "POST", headers, body: JSON.stringify(body), redirect: "manual" };
+}
+
+export const ACCESS_REFUSED =
+  "Cloudflare Access refused the extension. Check the Access client ID and secret in its options.";
+
+/** What went wrong with a sync answer, or null when it went through. */
+export function syncProblem(res: { type: string; status: number; ok: boolean }): string | null {
+  if (res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400) || res.status === 403) {
+    return ACCESS_REFUSED;
+  }
+  if (res.status === 401) return "the Worker refused the sync token.";
+  if (!res.ok) return `the Worker answered ${res.status}.`;
+  return null;
 }
 
 export function syncEndpoint(workerUrl: string): string | null {

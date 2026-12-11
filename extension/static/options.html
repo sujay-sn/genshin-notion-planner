@@ -84,6 +84,15 @@
         <input id="minVersion" type="text" inputmode="decimal" />
         <small>Region playlists before this version are left alone.</small>
       </label>
+      <label>
+        Access client ID
+        <input id="accessClientId" type="text" autocomplete="off" spellcheck="false" />
+        <small>Only for the deployed app: its Cloudflare Access service token. Leave both empty for localhost.</small>
+      </label>
+      <label>
+        Access client secret
+        <input id="accessClientSecret" type="password" autocomplete="off" />
+      </label>
       <button type="submit">Save</button>
       <p id="status" role="status"></p>
     </form>

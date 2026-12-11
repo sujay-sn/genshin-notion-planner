@@ -12,7 +12,7 @@ A small Chrome extension that reads KyoStinV's Genshin region playlists as you o
 
 - It doesn't load other YouTube pages, call YouTube's API, or click or play anything. It only reads the page you're on.
 - It talks to one place: the Worker address you set. The browser asks you to allow that address when you save the options.
-- The sync token is stored in `chrome.storage.local` on your PC.
+- The sync token, and the Access service token if you set one, are stored in `chrome.storage.local` on your PC.
 
 ## Set up
 
@@ -25,6 +25,7 @@ A small Chrome extension that reads KyoStinV's Genshin region playlists as you o
    ```
 3. In Chrome, open `chrome://extensions`, turn on Developer mode, choose **Load unpacked** and pick `extension/dist`.
 4. The options page opens. Enter the Worker address (for example `http://localhost:5173` with `npm run dev` in `web/`) and the sync token, then save and allow the address.
+   For the deployed app, which sits behind Cloudflare Access, also enter the extension's Access service token (client ID and secret). If Access turns it away, the toast on YouTube says so.
 5. Open a KyoStinV region playlist on YouTube. Its videos show up on the Explore page.
 
 After a code change, run `npm run build` again and press the reload button on the extension's card in `chrome://extensions`.

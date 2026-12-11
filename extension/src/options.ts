@@ -18,6 +18,8 @@ async function fill(): Promise<void> {
   field("syncToken").value = settings.syncToken;
   field("channelId").value = settings.channelId;
   field("minVersion").value = settings.minVersion;
+  field("accessClientId").value = settings.accessClientId;
+  field("accessClientSecret").value = settings.accessClientSecret;
 }
 
 async function save(event: Event): Promise<void> {
@@ -33,6 +35,12 @@ async function save(event: Event): Promise<void> {
     say("The oldest version looks like 7.0.", true);
     return;
   }
+  const accessClientId = field("accessClientId").value.trim();
+  const accessClientSecret = field("accessClientSecret").value.trim();
+  if (Boolean(accessClientId) !== Boolean(accessClientSecret)) {
+    say("The Access client ID and secret go together: fill in both or neither.", true);
+    return;
+  }
   // Ask for the Worker's origin only, and only now: the extension can't reach anything else.
   const granted = await chrome.permissions.request({ origins: [pattern] });
   if (!granted) {
@@ -44,6 +52,8 @@ async function save(event: Event): Promise<void> {
     syncToken: field("syncToken").value.trim(),
     channelId: field("channelId").value.trim() || DEFAULT_SETTINGS.channelId,
     minVersion,
+    accessClientId,
+    accessClientSecret,
   };
   await chrome.storage.local.set({ settings });
   say("Saved. Open a KyoStinV region playlist on YouTube to sync it.");
