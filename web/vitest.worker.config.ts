@@ -21,12 +21,15 @@ export default defineConfig(async () => {
             TEST_MIGRATIONS: migrations,
             WEB_INGEST_TOKEN: "test-local-ingest-token",
             GUIDES_SYNC_TOKEN: "test-guides-sync-token",
+            // As in local .dev.vars: localhost skips Access. test/access.test.ts
+            // turns it off to test the check itself.
+            ACCESS_DISABLED: "1",
           },
         },
       }),
     ],
     test: {
-      include: ["test/worker.test.ts"],
+      include: ["test/worker.test.ts", "test/access.test.ts"],
       setupFiles: ["./test/apply-migrations.ts"],
     },
   };

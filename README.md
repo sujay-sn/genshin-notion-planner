@@ -138,7 +138,7 @@ cp .env.example .env             # add your HoYoLAB cookies and UID
 ```bash
 cd web
 npm ci
-cp .dev.vars.example .dev.vars   # pick a WEB_INGEST_TOKEN and a GUIDES_SYNC_TOKEN
+cp .dev.vars.example .dev.vars   # pick a WEB_INGEST_TOKEN and a GUIDES_SYNC_TOKEN; keep ACCESS_DISABLED=1
 npm run db:migrate:local
 npm run dev                      # http://localhost:5173
 ```
@@ -211,7 +211,7 @@ Tests never touch the network. The few that call real APIs are marked `@pytest.m
 
 ## Status
 
-Everything runs end to end on my machine, exploration tracking included. Next up is deploying the app and both pipelines to Cloudflare behind Cloudflare Access, with a public read-only demo.
+Everything runs end to end on my machine, exploration tracking included. Deployment is under way. The app goes to Cloudflare Workers behind Cloudflare Access, which the Worker checks again on every API call, with a public read-only demo. The n8n pipelines move to a small Google Cloud VM after that, and HoYoLAB cookies never leave my PC.
 
 ## Secrets and disclaimer
 

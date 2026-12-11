@@ -15,6 +15,7 @@ import aiohttp
 
 from gplanner.config import Settings, project_root
 from gplanner.meta.schema import VERSION_RE, MetaData, MetaSchemaError, parse_meta
+from gplanner.web.access import ACCESS_REFUSED, access_headers, is_access_refusal, redact
 
 HEADERS = {"User-Agent": "gplanner/0.1", "Accept": "application/json"}
 DEFAULT_LOCAL_META_REL = Path("meta-n8n") / "output" / "meta.json"
@@ -47,19 +48,20 @@ class MetaApi:
         *,
         token: str | None = None,
         timeout_seconds: float = 20.0,
+        access: Mapping[str, str] | None = None,
     ) -> None:
         self._url = url.strip()
         self._token = token.strip() if token else None
+        # Cloudflare Access service-token headers, only when META_URL is the app.
+        self._access = dict(access or {})
         self._timeout = aiohttp.ClientTimeout(total=timeout_seconds)
         self._session: aiohttp.ClientSession | None = None
 
     def _redact(self, text: str) -> str:
-        if self._token and self._token in text:
-            return text.replace(self._token, "<redacted>")
-        return text
+        return redact(text, self._token, *self._access.values())
 
     async def __aenter__(self) -> MetaApi:
-        headers = dict(HEADERS)
+        headers = {**HEADERS, **self._access}
         if self._token:
             headers["Authorization"] = f"Bearer {self._token}"
         self._session = aiohttp.ClientSession(timeout=self._timeout, headers=headers)
@@ -72,7 +74,10 @@ class MetaApi:
     async def __call__(self) -> Mapping[str, Any]:
         assert self._session is not None, "use MetaApi as an async context manager"
         try:
-            async with self._session.get(self._url) as response:
+            # Never follow a redirect: from Access it leads to a login page.
+            async with self._session.get(self._url, allow_redirects=False) as response:
+                if self._access and is_access_refusal(response.status):
+                    raise MetaError(f"meta endpoint: {ACCESS_REFUSED} (HTTP {response.status})")
                 if response.status != 200:
                     raise MetaError(f"meta endpoint: HTTP {response.status}")
                 body = await response.json(content_type=None)
@@ -217,7 +222,11 @@ async def load_meta_from_settings(
         resolved = raw_path if raw_path.is_absolute() else project_root() / raw_path
         return await load_meta(target_cache, meta_file=resolved, dry_run=dry_run)
     if settings.meta_url is not None:
-        async with MetaApi(settings.meta_url, token=settings.meta_token) as api:
+        async with MetaApi(
+            settings.meta_url,
+            token=settings.meta_token,
+            access=access_headers(settings, settings.meta_url),
+        ) as api:
             return await load_meta(target_cache, fetch=api, dry_run=dry_run)
     default_meta = project_root() / DEFAULT_LOCAL_META_REL
     if default_meta.is_file():

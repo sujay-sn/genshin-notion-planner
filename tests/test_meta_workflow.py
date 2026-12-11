@@ -315,6 +315,16 @@ def test_weekly_workflow_structure_wiring_and_secret_hygiene() -> None:
     assert not re.search(r"sk-[A-Za-z0-9]{16,}", text)
     assert not re.search(r"Bearer\s+[A-Za-z0-9._-]{16,}", text)
 
+    # The upload sends the Access service token from the environment, once each,
+    # and doesn't follow a redirect to Access's login page.
+    for token in ("CF_ACCESS_CLIENT_ID", "CF_ACCESS_CLIENT_SECRET"):
+        uses = re.findall(rf"\$env(?:\.|\[['\"]){token}", text)
+        assert len(uses) == 1, f"{token} should only be read by the upload's header"
+    upload = next(n for n in nodes if n.get("name") == "Upload meta.json to R2")
+    header_names = {h["name"] for h in upload["parameters"]["headerParameters"]["parameters"]}
+    assert {"CF-Access-Client-Id", "CF-Access-Client-Secret"} <= header_names
+    assert upload["parameters"]["options"]["redirect"] == {"redirect": {"followRedirects": False}}
+
     # Every connection target references a real node in the workflow.
     for source_name, outputs in connections.items():
         assert source_name in node_names

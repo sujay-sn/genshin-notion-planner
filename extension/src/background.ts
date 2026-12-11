@@ -2,7 +2,7 @@
  * Service worker. The only part that talks to the network: it sends syncs to your
  * Leyline Worker with the sync token. Requests go nowhere else.
  */
-import { DEFAULT_SETTINGS, type ExtensionSettings, syncEndpoint } from "./settings.ts";
+import { DEFAULT_SETTINGS, type ExtensionSettings, syncEndpoint, syncProblem, syncRequest } from "./settings.ts";
 
 interface SyncMessage {
   type: "sync";
@@ -17,13 +17,9 @@ async function sync(body: unknown): Promise<{ ok: boolean; error?: string; count
     return { ok: false, error: "set the Worker address and sync token in the extension's options." };
   }
   try {
-    const res = await fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${settings.syncToken}` },
-      body: JSON.stringify(body),
-    });
-    if (res.status === 401) return { ok: false, error: "the Worker refused the sync token." };
-    if (!res.ok) return { ok: false, error: `the Worker answered ${res.status}.` };
+    const res = await fetch(endpoint, syncRequest(settings, body));
+    const problem = syncProblem(res);
+    if (problem) return { ok: false, error: problem };
     const reply = (await res.json()) as { count?: number };
     return { ok: true, count: reply.count };
   } catch {

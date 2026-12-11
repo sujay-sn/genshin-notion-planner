@@ -28,6 +28,7 @@ from gplanner.models import (
     TeamSetting,
 )
 from gplanner.planner.resin import RESIN_MODE_BALANCED, RESIN_MODES
+from gplanner.web.access import ACCESS_REFUSED, access_headers, is_access_refusal, redact
 from gplanner.web.client import HEADERS, WebIngestError
 
 _RETRYABLE_STATUSES = frozenset({429, 500, 502, 503, 504})
@@ -168,20 +169,23 @@ async def _get_json(
     timeout_seconds: float,
     max_retries: int,
     sleep: Callable[[float], Awaitable[None]],
+    access: Mapping[str, str] | None = None,
 ) -> Any:
     headers = dict(HEADERS)
     headers.pop("Content-Type", None)
+    headers.update(access or {})
     if token:
         headers["Authorization"] = f"Bearer {token}"
-
-    def redact(text: str) -> str:
-        return text.replace(token, "<redacted>") if token else text
+    secrets = (token, *(access or {}).values())
 
     timeout = aiohttp.ClientTimeout(total=timeout_seconds)
     async with aiohttp.ClientSession(timeout=timeout, headers=headers) as session:
         for attempt in range(max_retries + 1):
             try:
-                async with session.get(url) as response:
+                # Never follow a redirect: from Access it leads to a login page.
+                async with session.get(url, allow_redirects=False) as response:
+                    if is_access_refusal(response.status):
+                        raise WebIngestError(f"{label}: {ACCESS_REFUSED} (HTTP {response.status})")
                     if response.status == 200:
                         raw = await response.content.read(_MAX_BODY_BYTES + 1)
                         if len(raw) > _MAX_BODY_BYTES:
@@ -198,7 +202,8 @@ async def _get_json(
                 if attempt < max_retries:
                     await sleep(0.5 * (2**attempt))
                     continue
-                raise WebIngestError(f"{label}: {redact(f'{type(exc).__name__}: {exc}')}") from None
+                detail = redact(f"{type(exc).__name__}: {exc}", *secrets)
+                raise WebIngestError(f"{label}: {detail}") from None
     raise WebIngestError(f"{label}: exhausted retries")  # pragma: no cover
 
 
@@ -227,6 +232,7 @@ async def fetch_ticks(
             timeout_seconds=timeout_seconds,
             max_retries=max_retries,
             sleep=sleep,
+            access=access_headers(settings),
         )
         if not isinstance(body, Mapping) or body.get("read_only") is True:
             raise WebIngestError("app ticks: no ticks to read from the read-only demo")
@@ -263,6 +269,7 @@ async def fetch_settings(
             timeout_seconds=timeout_seconds,
             max_retries=max_retries,
             sleep=sleep,
+            access=access_headers(settings),
         )
         if isinstance(body, Mapping) and body.get("read_only") is True:
             raise WebIngestError("app settings: the app is the read-only demo")

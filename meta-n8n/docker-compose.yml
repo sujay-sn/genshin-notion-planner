@@ -62,6 +62,9 @@ services:
       META_AMBR_RELIQUARY_URL: ${META_AMBR_RELIQUARY_URL:-https://gi.yatta.moe/api/v2/en/reliquary}
       META_R2_UPLOAD_URL: ${META_R2_UPLOAD_URL:-}
       META_R2_UPLOAD_TOKEN: ${META_R2_UPLOAD_TOKEN:-}
+      # Cloudflare Access service token for the deployed app (both workflows). Empty for local dev.
+      CF_ACCESS_CLIENT_ID: ${CF_ACCESS_CLIENT_ID:-}
+      CF_ACCESS_CLIENT_SECRET: ${CF_ACCESS_CLIENT_SECRET:-}
       META_LLM_BASE_URL: ${META_LLM_BASE_URL:-https://api.openai.com/v1}
       META_LLM_MODEL: ${META_LLM_MODEL:-gpt-4o-mini}
       META_LLM_TEAMS_MODEL: ${META_LLM_TEAMS_MODEL:-}

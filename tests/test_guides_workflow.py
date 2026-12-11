@@ -180,12 +180,27 @@ def test_workflow_wiring_and_secret_hygiene() -> None:
 
     # Tokens come from the environment at request time and never sit in the file.
     text = WORKFLOW_PATH.read_text(encoding="utf-8")
-    for token in ("GUIDES_SYNC_TOKEN", "META_LLM_API_KEY"):
+    for token in (
+        "GUIDES_SYNC_TOKEN",
+        "META_LLM_API_KEY",
+        "CF_ACCESS_CLIENT_ID",
+        "CF_ACCESS_CLIENT_SECRET",
+    ):
         uses = re.findall(rf"\$env(?:\.|\[['\"]){token}", text)
         assert len(uses) == 1, f"{token} should only be read by its request header"
     assert not re.search(r"Bearer [A-Za-z0-9_-]{16,}", text)
     fetch = next(n for n in workflow["nodes"] if n["name"] == "Fetch Guide Videos")
     assert "onError" not in fetch, "a failed video fetch must stop the run"
+
+    # Only the app call carries the Access service token, and it never follows a
+    # redirect to Access's login page.
+    for node in workflow["nodes"]:
+        if node["type"] != "n8n-nodes-base.httpRequest":
+            continue
+        headers = {h["name"] for h in node["parameters"]["headerParameters"]["parameters"]}
+        has_access = {"CF-Access-Client-Id", "CF-Access-Client-Secret"} <= headers
+        assert has_access == (node["name"] == "Fetch Guide Videos"), node["name"]
+    assert fetch["parameters"]["options"]["redirect"] == {"redirect": {"followRedirects": False}}
 
 
 def test_schema_enums_match_the_code_nodes() -> None:

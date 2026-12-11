@@ -1,3 +1,4 @@
+import { apiFetch } from "./api.ts";
 import type {
   CharacterEntrySnapshot,
   CharacterSettings,
@@ -124,7 +125,7 @@ export function withTeamSettings(settings: UserSettings, row: TeamSettings): Use
 
 async function putJson<T>(url: string, body: unknown): Promise<T | null> {
   try {
-    const response = await fetch(url, {
+    const response = await apiFetch(url, {
       method: "PUT",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify(body),

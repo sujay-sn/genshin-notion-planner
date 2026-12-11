@@ -72,6 +72,14 @@
             {
               "name": "Authorization",
               "value": "={{ 'Bearer ' + $env.GUIDES_SYNC_TOKEN }}"
+            },
+            {
+              "name": "CF-Access-Client-Id",
+              "value": "={{ $env.CF_ACCESS_CLIENT_ID || '' }}"
+            },
+            {
+              "name": "CF-Access-Client-Secret",
+              "value": "={{ $env.CF_ACCESS_CLIENT_SECRET || '' }}"
             }
           ]
         },
@@ -81,7 +89,12 @@
               "responseFormat": "json"
             }
           },
-          "timeout": 30000
+          "timeout": 30000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
         }
       },
       "id": "b2000001-0000-4000-8000-000000000004",

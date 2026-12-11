@@ -12,6 +12,8 @@ export default defineConfig({
       "test/derive.test.ts",
       "test/reasons.test.ts",
       "test/guides.test.ts",
+      "test/wrangler-config.test.ts",
+      "test/api.test.ts",
     ],
   },
 });

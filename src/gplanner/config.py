@@ -86,6 +86,10 @@ class Settings:
     # M11 web app ingest sink (DESIGN.md section 10)
     web_ingest_url: str | None = None
     web_ingest_token: str | None = field(default=None, repr=False)
+    # Cloudflare Access service token for the deployed app. Sent only to the
+    # WEB_INGEST_URL host (and META_URL when it's the same host).
+    cf_access_client_id: str | None = field(default=None, repr=False)
+    cf_access_client_secret: str | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         try:
@@ -115,6 +119,10 @@ class Settings:
                     f"WEB_INGEST_URL must be a valid http:// or https:// URL, "
                     f"got {self.web_ingest_url!r}"
                 )
+        if (self.cf_access_client_id is None) != (self.cf_access_client_secret is None):
+            raise ConfigError(
+                "CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET go together: set both or neither."
+            )
 
     @classmethod
     def load(cls, env: Mapping[str, str | None] | None = None) -> Settings:
@@ -169,6 +177,8 @@ class Settings:
             snapshot_file=text("SNAPSHOT_FILE"),
             web_ingest_url=text("WEB_INGEST_URL"),
             web_ingest_token=text("WEB_INGEST_TOKEN"),
+            cf_access_client_id=text("CF_ACCESS_CLIENT_ID"),
+            cf_access_client_secret=text("CF_ACCESS_CLIENT_SECRET"),
         )
 
 

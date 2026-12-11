@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { createMemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App, { appRoutes } from "../src/App.tsx";
+import { resetSignedOut } from "../src/lib/api.ts";
 import demoSnapshot from "../src/data/demo-snapshot.json";
 import type { DashboardResponse, GuidesStateResponse, SnapshotV1, SyncLogEntry } from "../src/types/snapshot.ts";
 
@@ -94,6 +95,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
   vi.setSystemTime(BEFORE_RESET);
   window.localStorage.clear();
+  resetSignedOut();
   // jsdom has no scrolling; ScrollRestoration calls this on every navigation.
   vi.spyOn(window, "scrollTo").mockImplementation(() => {});
 });
@@ -982,6 +984,46 @@ describe("Failure states", () => {
     const before = fetchMock.mock.calls.length;
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThan(before));
+  });
+
+  it("says the sign-in expired when Access redirects, and stops calling the API", async () => {
+    const { fetchMock } = installApi();
+    const redirect = new Response(null, { status: 200 });
+    Object.defineProperties(redirect, {
+      type: { value: "opaqueredirect" },
+      status: { value: 0 },
+      ok: { value: false },
+    });
+    fetchMock.mockImplementationOnce(async () => redirect);
+    renderAt("/");
+    const banner = await screen.findByRole("alert");
+    expect(banner).toHaveTextContent("Your sign-in expired");
+    expect(within(banner).getByRole("button", { name: "Sign in" })).toBeInTheDocument();
+    expect(screen.queryByText("The planner API didn't answer")).not.toBeInTheDocument();
+    expect(fetchMock.mock.calls[0]?.[1]?.redirect).toBe("manual");
+    const before = fetchMock.mock.calls.length;
+    await new Promise((r) => setTimeout(r, 20));
+    expect(fetchMock.mock.calls.length).toBe(before);
+  });
+
+  it("says the sign-in expired when the Worker refuses the Access token", async () => {
+    const { fetchMock } = installApi();
+    fetchMock.mockImplementationOnce(
+      async () =>
+        new Response(JSON.stringify({ error: "Forbidden" }), {
+          status: 403,
+          headers: { "Content-Type": "application/json", "X-Leyline-Access": "denied" },
+        }),
+    );
+    renderAt("/");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Your sign-in expired");
+  });
+
+  it("keeps an ordinary 403 an ordinary error", async () => {
+    installApi({ dashboardStatus: 403 });
+    renderAt("/");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Database is asleep.");
+    expect(screen.queryByText(/sign-in expired/)).not.toBeInTheDocument();
   });
 
   it("shows a way home for unknown routes", async () => {
