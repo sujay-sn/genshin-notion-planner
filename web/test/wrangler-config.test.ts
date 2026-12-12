@@ -47,15 +47,15 @@ describe("wrangler.jsonc", () => {
 
   it("serves the private app and the demo on custom domains", () => {
     expect(config.routes).toEqual([
-      { pattern: "genshin.projects.sujasn.dev", custom_domain: true },
-      { pattern: "genshin-demo.projects.sujasn.dev", custom_domain: true },
+      { pattern: "genshin.projects.sujaysn.dev", custom_domain: true },
+      { pattern: "genshin-demo.projects.sujaysn.dev", custom_domain: true },
     ]);
   });
 
   it("makes the demo route the demo, and only that one", () => {
     const vars = config.vars ?? {};
-    expect(isDemoHostname("genshin-demo.projects.sujasn.dev", vars)).toBe(true);
-    expect(isDemoHostname("genshin.projects.sujasn.dev", vars)).toBe(false);
+    expect(isDemoHostname("genshin-demo.projects.sujaysn.dev", vars)).toBe(true);
+    expect(isDemoHostname("genshin.projects.sujaysn.dev", vars)).toBe(false);
   });
 
   it("never ships the local-only switches", () => {

@@ -1900,22 +1900,22 @@ describe("Worker API, D1 & R2 integration", () => {
     it("treats a DEMO_HOSTS hostname as the demo, and only that hostname", async () => {
       await seedLiveData();
       const demo = (await (
-        await SELF.fetch("http://genshin-demo.projects.sujasn.dev/api/dashboard?mode=live")
+        await SELF.fetch("http://genshin-demo.projects.sujaysn.dev/api/dashboard?mode=live")
       ).json()) as DashboardResponse;
       expect(demo.mode).toBe("demo");
       expect(JSON.stringify(demo)).not.toContain("Private live data");
 
-      const write = await SELF.fetch("http://genshin-demo.projects.sujasn.dev/api/ticks", {
+      const write = await SELF.fetch("http://genshin-demo.projects.sujaysn.dev/api/ticks", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ day: "2026-12-06", key: "x", done: true }),
       });
       expect(write.status).toBe(403);
 
-      // The private name next to it is not the demo: with no Access settings here it
-      // fails closed instead of serving anything.
-      const privateHost = await SELF.fetch("http://genshin.projects.sujasn.dev/api/dashboard");
-      expect(privateHost.status).toBe(503);
+      // The private name next to it is not the demo: with no Access JWT it is
+      // refused instead of serving anything.
+      const privateHost = await SELF.fetch("http://genshin.projects.sujaysn.dev/api/dashboard");
+      expect(privateHost.status).toBe(403);
       expect(await privateHost.text()).not.toContain(DEMO_SNAPSHOT.title);
     });
   });
