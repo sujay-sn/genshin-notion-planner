@@ -176,31 +176,60 @@ def test_workflow_wiring_and_secret_hygiene() -> None:
     assert targets("Plain Match") == ["If Needs LLM"]
     assert targets("If Needs LLM", 0) == ["LLM: Match Leftovers"]
     assert targets("If Needs LLM", 1) == ["Assemble guides.json"]
-    assert targets("Assemble guides.json") == ["Write guides.json"]
+    assert targets("Assemble guides.json") == ["If Publish Local", "If Publish to App"]
+    assert targets("If Publish Local", 0) == ["Write guides.json"]
+    assert targets("If Publish Local", 1) == []
+    assert targets("If Publish to App", 0) == ["Upload guides.json"]
+    assert targets("If Publish to App", 1) == []
 
     # Tokens come from the environment at request time and never sit in the file.
     text = WORKFLOW_PATH.read_text(encoding="utf-8")
-    for token in (
-        "GUIDES_SYNC_TOKEN",
-        "META_LLM_API_KEY",
-        "CF_ACCESS_CLIENT_ID",
-        "CF_ACCESS_CLIENT_SECRET",
+    for token, readers in (
+        ("GUIDES_SYNC_TOKEN", 1),
+        ("META_LLM_API_KEY", 1),
+        ("META_R2_UPLOAD_TOKEN", 1),
+        # Both calls to the app: the video fetch and the upload.
+        ("CF_ACCESS_CLIENT_ID", 2),
+        ("CF_ACCESS_CLIENT_SECRET", 2),
     ):
         uses = re.findall(rf"\$env(?:\.|\[['\"]){token}", text)
-        assert len(uses) == 1, f"{token} should only be read by its request header"
+        assert len(uses) == readers, f"{token} should only be read by its request headers"
     assert not re.search(r"Bearer [A-Za-z0-9_-]{16,}", text)
     fetch = next(n for n in workflow["nodes"] if n["name"] == "Fetch Guide Videos")
     assert "onError" not in fetch, "a failed video fetch must stop the run"
 
-    # Only the app call carries the Access service token, and it never follows a
-    # redirect to Access's login page.
+    # Only the calls to the app carry the Access service token, and they never follow
+    # a redirect to Access's login page.
+    app_calls = {"Fetch Guide Videos", "Upload guides.json"}
     for node in workflow["nodes"]:
         if node["type"] != "n8n-nodes-base.httpRequest":
             continue
         headers = {h["name"] for h in node["parameters"]["headerParameters"]["parameters"]}
         has_access = {"CF-Access-Client-Id", "CF-Access-Client-Secret"} <= headers
-        assert has_access == (node["name"] == "Fetch Guide Videos"), node["name"]
-    assert fetch["parameters"]["options"]["redirect"] == {"redirect": {"followRedirects": False}}
+        assert has_access == (node["name"] in app_calls), node["name"]
+        if node["name"] in app_calls:
+            assert node["parameters"]["options"]["redirect"] == {
+                "redirect": {"followRedirects": False}
+            }
+
+    # The upload sends the assembled file to the app, on the same host it reads from.
+    upload = next(n for n in workflow["nodes"] if n["name"] == "Upload guides.json")
+    assert upload["parameters"]["method"] == "PUT"
+    assert "/api/guides/matches" in upload["parameters"]["url"]
+    assert "apiUrl" in upload["parameters"]["url"]
+    assert upload["parameters"]["body"] == "={{ $json.guidesJson }}"
+    assert "onError" not in upload, "a failed upload must fail the run"
+
+    # Each publish branch checks the mode Config read.
+    modes = {
+        n["name"]: n["parameters"]["conditions"]["conditions"][0]["rightValue"]
+        for n in workflow["nodes"]
+        if n["name"].startswith("If Publish")
+    }
+    assert modes == {
+        "If Publish Local": "^(local|both)$",
+        "If Publish to App": "^(r2_worker|both)$",
+    }
 
 
 def test_schema_enums_match_the_code_nodes() -> None:
@@ -243,6 +272,11 @@ def test_config_reads_settings_and_last_run(run_node, tmp_path: Path) -> None:
     assert cfg["maxCandidates"] == 30
     assert cfg["minVersion"] == "7.0"
     assert cfg["previous"] == {"amber_version": "abcdef012345", "videos": {"x": {"video_id": "x"}}}
+    assert cfg["publishMode"] == "local"
+    both = run_node("Config", {}, env={**env, "GUIDES_PUBLISH_MODE": " Both "})
+    assert both["ok"][0]["publishMode"] == "both"
+    wrong = run_node("Config", {}, env={**env, "GUIDES_PUBLISH_MODE": "r2"})
+    assert "GUIDES_PUBLISH_MODE" in wrong["error"]
     # Secrets stay in the environment: nothing downstream can log them.
     assert "sentinel" not in json.dumps(cfg)
 

@@ -14,6 +14,13 @@ if (!/^\d+\.\d+$/.test(minVersion)) throw new Error(`GUIDES_MIN_VERSION must loo
 
 const maxTokens = Number.parseInt(env('META_LLM_MAX_TOKENS', ''), 10);
 
+// local: write guides.json only. r2_worker: upload it to the app only. both: do both.
+// On the VM use both: the local copy is what the next run reuses LLM answers from.
+const publishMode = env('GUIDES_PUBLISH_MODE', 'local').toLowerCase();
+if (!['local', 'r2_worker', 'both'].includes(publishMode)) {
+  throw new Error(`GUIDES_PUBLISH_MODE must be one of local, r2_worker, both (got ${publishMode})`);
+}
+
 let previous = null;
 try {
   const old = JSON.parse(fs.readFileSync(outputPath, 'utf8'));
@@ -32,6 +39,7 @@ return [{
     apiUrl: env('GUIDES_API_URL', 'http://host.docker.internal:5173').replace(/\/+$/, ''),
     ambrBaseUrl: env('GUIDES_AMBR_BASE_URL', 'https://gi.yatta.moe/api/v2/en').replace(/\/+$/, ''),
     outputPath,
+    publishMode,
     minVersion,
     maxCandidates: int('GUIDES_MAX_CANDIDATES', 15, 3, 30),
     maxDescriptionChars: int('GUIDES_MAX_DESCRIPTION_CHARS', 3000, 500, 10000),
