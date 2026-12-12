@@ -47,7 +47,7 @@
     {
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "// Shared helpers. The build script puts this file in front of every Code node,\n// because n8n Code nodes can't import each other.\n\nconst GUIDE_KINDS = [\n  'world_quest', 'puzzle', 'achievement', 'chest_route', 'oculus_route',\n  'shrine', 'collectible', 'local_legend', 'unlock', 'other',\n];\nconst OCULUS_KINDS = [\n  'anemoculus', 'geoculus', 'electroculus', 'dendroculus',\n  'hydroculus', 'pyroculus', 'lunoculus', 'cryoculus',\n];\nconst VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;\n\n/** Lowercase, straight quotes, no punctuation: what two spellings of a quest name share. */\nfunction norm(value) {\n  return String(value ?? '')\n    .normalize('NFKC')\n    .toLowerCase()\n    .replace(/[‘’‚‛`´']/g, '')\n    .replace(/[“”„\"«»「」『』]/g, '')\n    .replace(/&/g, ' and ')\n    .replace(/[^\\p{L}\\p{N}]+/gu, ' ')\n    .trim();\n}\n\n/** The title without the channel's 【Genshin Impact】 tag or a leading \"(Check Pinned Comment)\". */\nfunction cleanTitle(title) {\n  return String(title ?? '')\n    .replace(/【[^】]*】/g, ' ')\n    .replace(/^\\s*\\([^)]*\\)\\s*/, '')\n    .replace(/\\s+/g, ' ')\n    .trim();\n}\n\nfunction versionAtLeast(version, min) {\n  const [a, b] = String(version ?? '0.0').split('.').map((n) => Number.parseInt(n, 10) || 0);\n  const [c, d] = String(min ?? '0.0').split('.').map((n) => Number.parseInt(n, 10) || 0);\n  return a > c || (a === c && b >= d);\n}\n\nfunction levenshtein(a, b) {\n  if (a === b) return 0;\n  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);\n  for (let i = 1; i <= a.length; i += 1) {\n    const cur = [i];\n    for (let j = 1; j <= b.length; j += 1) {\n      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));\n    }\n    prev = cur;\n  }\n  return prev[b.length];\n}\n\n/** Every 11-character video ID linked in a block of text. */\nfunction linkedVideoIds(text) {\n  const ids = [];\n  const re = /(?:youtu\\.be\\/|youtube\\.com\\/(?:watch\\?(?:[^\\s]*&)?v=|shorts\\/|live\\/))([A-Za-z0-9_-]{11})/g;\n  for (const m of String(text ?? '').matchAll(re)) {\n    if (!ids.includes(m[1])) ids.push(m[1]);\n  }\n  return ids;\n}\n\n/**\n * The Pre-Requirements part of a description: from a line that mentions it to the\n * first blank line. Series lists (\"Act 1 ...: link\") elsewhere aren't prerequisites.\n */\nfunction prereqBlock(description) {\n  const lines = String(description ?? '').split(/\\r?\\n/);\n  const start = lines.findIndex((l) => /pre[\\s-]?req/i.test(l));\n  if (start < 0) return '';\n  const out = [lines[start]];\n  for (const line of lines.slice(start + 1)) {\n    if (!line.trim()) break;\n    out.push(line);\n  }\n  return out.join('\\n');\n}\n\nfunction amberItems(body, label) {\n  const items = body && body.data && (body.data.items ?? body.data);\n  if (!items || typeof items !== 'object') {\n    throw new Error(`${label}: no data in the Amber response`);\n  }\n  return items;\n}\n\n/** Flat list of achievements from Amber's achievement groups. */\nfunction flattenAchievements(groups) {\n  const out = [];\n  for (const group of Object.values(groups)) {\n    for (const a of Object.values(group.achievementList ?? {})) {\n      const title = a.details && a.details[0] ? a.details[0].title : '';\n      out.push({ id: a.id, title, version: a.version ?? null, group: group.name, tasks: a.tasks ?? [] });\n    }\n  }\n  return out;\n}\n\n// Settings from the environment, plus last run's guides.json so unchanged videos\n// keep their LLM answers instead of being asked again.\nconst fs = require('fs');\n\nconst env = (name, fallback = '') => String($env[name] ?? fallback).trim() || fallback;\nconst int = (name, fallback, min, max) => {\n  const n = Number.parseInt(env(name, ''), 10);\n  return Number.isFinite(n) ? Math.min(Math.max(n, min), max) : fallback;\n};\n\nconst outputPath = env('GUIDES_OUTPUT_PATH', '/data/meta/guides.json');\nconst minVersion = env('GUIDES_MIN_VERSION', '7.0');\nif (!/^\\d+\\.\\d+$/.test(minVersion)) throw new Error(`GUIDES_MIN_VERSION must look like 7.0, not ${minVersion}`);\n\nconst maxTokens = Number.parseInt(env('META_LLM_MAX_TOKENS', ''), 10);\n\nlet previous = null;\ntry {\n  const old = JSON.parse(fs.readFileSync(outputPath, 'utf8'));\n  if (old && old.schema_version === 1 && Array.isArray(old.videos)) {\n    previous = {\n      amber_version: old.amber_version,\n      videos: Object.fromEntries(old.videos.map((v) => [v.video_id, v])),\n    };\n  }\n} catch {\n  // First run, or an unreadable file: match everything again.\n}\n\nreturn [{\n  json: {\n    apiUrl: env('GUIDES_API_URL', 'http://host.docker.internal:5173').replace(/\\/+$/, ''),\n    ambrBaseUrl: env('GUIDES_AMBR_BASE_URL', 'https://gi.yatta.moe/api/v2/en').replace(/\\/+$/, ''),\n    outputPath,\n    minVersion,\n    maxCandidates: int('GUIDES_MAX_CANDIDATES', 15, 3, 30),\n    maxDescriptionChars: int('GUIDES_MAX_DESCRIPTION_CHARS', 3000, 500, 10000),\n    llmBaseUrl: env('META_LLM_BASE_URL', 'https://api.openai.com/v1').replace(/\\/+$/, ''),\n    llmModel: env('GUIDES_LLM_MODEL', '') || env('META_LLM_MODEL', 'gpt-4o-mini'),\n    llmMaxTokens: Number.isFinite(maxTokens) && maxTokens >= 1024 ? maxTokens : null,\n    previous,\n  },\n}];\n"
+        "jsCode": "// Shared helpers. The build script puts this file in front of every Code node,\n// because n8n Code nodes can't import each other.\n\nconst GUIDE_KINDS = [\n  'world_quest', 'puzzle', 'achievement', 'chest_route', 'oculus_route',\n  'shrine', 'collectible', 'local_legend', 'unlock', 'other',\n];\nconst OCULUS_KINDS = [\n  'anemoculus', 'geoculus', 'electroculus', 'dendroculus',\n  'hydroculus', 'pyroculus', 'lunoculus', 'cryoculus',\n];\nconst VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;\n\n/** Lowercase, straight quotes, no punctuation: what two spellings of a quest name share. */\nfunction norm(value) {\n  return String(value ?? '')\n    .normalize('NFKC')\n    .toLowerCase()\n    .replace(/[‘’‚‛`´']/g, '')\n    .replace(/[“”„\"«»「」『』]/g, '')\n    .replace(/&/g, ' and ')\n    .replace(/[^\\p{L}\\p{N}]+/gu, ' ')\n    .trim();\n}\n\n/** The title without the channel's 【Genshin Impact】 tag or a leading \"(Check Pinned Comment)\". */\nfunction cleanTitle(title) {\n  return String(title ?? '')\n    .replace(/【[^】]*】/g, ' ')\n    .replace(/^\\s*\\([^)]*\\)\\s*/, '')\n    .replace(/\\s+/g, ' ')\n    .trim();\n}\n\nfunction versionAtLeast(version, min) {\n  const [a, b] = String(version ?? '0.0').split('.').map((n) => Number.parseInt(n, 10) || 0);\n  const [c, d] = String(min ?? '0.0').split('.').map((n) => Number.parseInt(n, 10) || 0);\n  return a > c || (a === c && b >= d);\n}\n\nfunction levenshtein(a, b) {\n  if (a === b) return 0;\n  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);\n  for (let i = 1; i <= a.length; i += 1) {\n    const cur = [i];\n    for (let j = 1; j <= b.length; j += 1) {\n      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));\n    }\n    prev = cur;\n  }\n  return prev[b.length];\n}\n\n/** Every 11-character video ID linked in a block of text. */\nfunction linkedVideoIds(text) {\n  const ids = [];\n  const re = /(?:youtu\\.be\\/|youtube\\.com\\/(?:watch\\?(?:[^\\s]*&)?v=|shorts\\/|live\\/))([A-Za-z0-9_-]{11})/g;\n  for (const m of String(text ?? '').matchAll(re)) {\n    if (!ids.includes(m[1])) ids.push(m[1]);\n  }\n  return ids;\n}\n\n/**\n * The Pre-Requirements part of a description: from a line that mentions it to the\n * first blank line. Series lists (\"Act 1 ...: link\") elsewhere aren't prerequisites.\n */\nfunction prereqBlock(description) {\n  const lines = String(description ?? '').split(/\\r?\\n/);\n  const start = lines.findIndex((l) => /pre[\\s-]?req/i.test(l));\n  if (start < 0) return '';\n  const out = [lines[start]];\n  for (const line of lines.slice(start + 1)) {\n    if (!line.trim()) break;\n    out.push(line);\n  }\n  return out.join('\\n');\n}\n\nfunction amberItems(body, label) {\n  const items = body && body.data && (body.data.items ?? body.data);\n  if (!items || typeof items !== 'object') {\n    throw new Error(`${label}: no data in the Amber response`);\n  }\n  return items;\n}\n\n/** Flat list of achievements from Amber's achievement groups. */\nfunction flattenAchievements(groups) {\n  const out = [];\n  for (const group of Object.values(groups)) {\n    for (const a of Object.values(group.achievementList ?? {})) {\n      const title = a.details && a.details[0] ? a.details[0].title : '';\n      out.push({ id: a.id, title, version: a.version ?? null, group: group.name, tasks: a.tasks ?? [] });\n    }\n  }\n  return out;\n}\n\n// Settings from the environment, plus last run's guides.json so unchanged videos\n// keep their LLM answers instead of being asked again.\nconst fs = require('fs');\n\nconst env = (name, fallback = '') => String($env[name] ?? fallback).trim() || fallback;\nconst int = (name, fallback, min, max) => {\n  const n = Number.parseInt(env(name, ''), 10);\n  return Number.isFinite(n) ? Math.min(Math.max(n, min), max) : fallback;\n};\n\nconst outputPath = env('GUIDES_OUTPUT_PATH', '/data/meta/guides.json');\nconst minVersion = env('GUIDES_MIN_VERSION', '7.0');\nif (!/^\\d+\\.\\d+$/.test(minVersion)) throw new Error(`GUIDES_MIN_VERSION must look like 7.0, not ${minVersion}`);\n\nconst maxTokens = Number.parseInt(env('META_LLM_MAX_TOKENS', ''), 10);\n\n// local: write guides.json only. r2_worker: upload it to the app only. both: do both.\n// On the VM use both: the local copy is what the next run reuses LLM answers from.\nconst publishMode = env('GUIDES_PUBLISH_MODE', 'local').toLowerCase();\nif (!['local', 'r2_worker', 'both'].includes(publishMode)) {\n  throw new Error(`GUIDES_PUBLISH_MODE must be one of local, r2_worker, both (got ${publishMode})`);\n}\n\nlet previous = null;\ntry {\n  const old = JSON.parse(fs.readFileSync(outputPath, 'utf8'));\n  if (old && old.schema_version === 1 && Array.isArray(old.videos)) {\n    previous = {\n      amber_version: old.amber_version,\n      videos: Object.fromEntries(old.videos.map((v) => [v.video_id, v])),\n    };\n  }\n} catch {\n  // First run, or an unreadable file: match everything again.\n}\n\nreturn [{\n  json: {\n    apiUrl: env('GUIDES_API_URL', 'http://host.docker.internal:5173').replace(/\\/+$/, ''),\n    ambrBaseUrl: env('GUIDES_AMBR_BASE_URL', 'https://gi.yatta.moe/api/v2/en').replace(/\\/+$/, ''),\n    outputPath,\n    publishMode,\n    minVersion,\n    maxCandidates: int('GUIDES_MAX_CANDIDATES', 15, 3, 30),\n    maxDescriptionChars: int('GUIDES_MAX_DESCRIPTION_CHARS', 3000, 500, 10000),\n    llmBaseUrl: env('META_LLM_BASE_URL', 'https://api.openai.com/v1').replace(/\\/+$/, ''),\n    llmModel: env('GUIDES_LLM_MODEL', '') || env('META_LLM_MODEL', 'gpt-4o-mini'),\n    llmMaxTokens: Number.isFinite(maxTokens) && maxTokens >= 1024 ? maxTokens : null,\n    previous,\n  },\n}];\n"
       },
       "id": "b2000001-0000-4000-8000-000000000003",
       "name": "Config",
@@ -358,6 +358,39 @@
     },
     {
       "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-if-publish-local",
+              "leftValue": "={{ $('Config').first().json.publishMode }}",
+              "rightValue": "^(local|both)$",
+              "operator": {
+                "type": "string",
+                "operation": "regex"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b2000001-0000-4000-8000-000000000017",
+      "name": "If Publish Local",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2760,
+        320
+      ]
+    },
+    {
+      "parameters": {
         "mode": "runOnceForAllItems",
         "jsCode": "// Shared helpers. The build script puts this file in front of every Code node,\n// because n8n Code nodes can't import each other.\n\nconst GUIDE_KINDS = [\n  'world_quest', 'puzzle', 'achievement', 'chest_route', 'oculus_route',\n  'shrine', 'collectible', 'local_legend', 'unlock', 'other',\n];\nconst OCULUS_KINDS = [\n  'anemoculus', 'geoculus', 'electroculus', 'dendroculus',\n  'hydroculus', 'pyroculus', 'lunoculus', 'cryoculus',\n];\nconst VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;\n\n/** Lowercase, straight quotes, no punctuation: what two spellings of a quest name share. */\nfunction norm(value) {\n  return String(value ?? '')\n    .normalize('NFKC')\n    .toLowerCase()\n    .replace(/[‘’‚‛`´']/g, '')\n    .replace(/[“”„\"«»「」『』]/g, '')\n    .replace(/&/g, ' and ')\n    .replace(/[^\\p{L}\\p{N}]+/gu, ' ')\n    .trim();\n}\n\n/** The title without the channel's 【Genshin Impact】 tag or a leading \"(Check Pinned Comment)\". */\nfunction cleanTitle(title) {\n  return String(title ?? '')\n    .replace(/【[^】]*】/g, ' ')\n    .replace(/^\\s*\\([^)]*\\)\\s*/, '')\n    .replace(/\\s+/g, ' ')\n    .trim();\n}\n\nfunction versionAtLeast(version, min) {\n  const [a, b] = String(version ?? '0.0').split('.').map((n) => Number.parseInt(n, 10) || 0);\n  const [c, d] = String(min ?? '0.0').split('.').map((n) => Number.parseInt(n, 10) || 0);\n  return a > c || (a === c && b >= d);\n}\n\nfunction levenshtein(a, b) {\n  if (a === b) return 0;\n  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);\n  for (let i = 1; i <= a.length; i += 1) {\n    const cur = [i];\n    for (let j = 1; j <= b.length; j += 1) {\n      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));\n    }\n    prev = cur;\n  }\n  return prev[b.length];\n}\n\n/** Every 11-character video ID linked in a block of text. */\nfunction linkedVideoIds(text) {\n  const ids = [];\n  const re = /(?:youtu\\.be\\/|youtube\\.com\\/(?:watch\\?(?:[^\\s]*&)?v=|shorts\\/|live\\/))([A-Za-z0-9_-]{11})/g;\n  for (const m of String(text ?? '').matchAll(re)) {\n    if (!ids.includes(m[1])) ids.push(m[1]);\n  }\n  return ids;\n}\n\n/**\n * The Pre-Requirements part of a description: from a line that mentions it to the\n * first blank line. Series lists (\"Act 1 ...: link\") elsewhere aren't prerequisites.\n */\nfunction prereqBlock(description) {\n  const lines = String(description ?? '').split(/\\r?\\n/);\n  const start = lines.findIndex((l) => /pre[\\s-]?req/i.test(l));\n  if (start < 0) return '';\n  const out = [lines[start]];\n  for (const line of lines.slice(start + 1)) {\n    if (!line.trim()) break;\n    out.push(line);\n  }\n  return out.join('\\n');\n}\n\nfunction amberItems(body, label) {\n  const items = body && body.data && (body.data.items ?? body.data);\n  if (!items || typeof items !== 'object') {\n    throw new Error(`${label}: no data in the Amber response`);\n  }\n  return items;\n}\n\n/** Flat list of achievements from Amber's achievement groups. */\nfunction flattenAchievements(groups) {\n  const out = [];\n  for (const group of Object.values(groups)) {\n    for (const a of Object.values(group.achievementList ?? {})) {\n      const title = a.details && a.details[0] ? a.details[0].title : '';\n      out.push({ id: a.id, title, version: a.version ?? null, group: group.name, tasks: a.tasks ?? [] });\n    }\n  }\n  return out;\n}\n\n// Writes guides.json next to meta.json: a temp file first, then a rename, so a\n// failed run never leaves half a file behind.\nconst fs = require('fs');\nconst path = require('path');\nconst crypto = require('crypto');\n\nconst cfg = $('Config').first().json;\nconst { guides, guidesJson, rejected } = $input.first().json;\n\nconst dir = path.dirname(cfg.outputPath);\nfs.mkdirSync(dir, { recursive: true });\nconst tmpPath = path.join(dir, `.guides.${crypto.randomUUID()}.tmp`);\ntry {\n  fs.writeFileSync(tmpPath, guidesJson, 'utf8');\n  fs.renameSync(tmpPath, cfg.outputPath);\n} finally {\n  if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);\n}\n\nreturn [{ json: { status: 'written', outputPath: cfg.outputPath, stats: guides.stats, rejected } }];\n"
       },
@@ -366,9 +399,92 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        2760,
-        420
+        3000,
+        320
       ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-if-publish-to-app",
+              "leftValue": "={{ $('Config').first().json.publishMode }}",
+              "rightValue": "^(r2_worker|both)$",
+              "operator": {
+                "type": "string",
+                "operation": "regex"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b2000001-0000-4000-8000-000000000018",
+      "name": "If Publish to App",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2760,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "={{ $('Config').first().json.apiUrl + '/api/guides/matches' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + $env.META_R2_UPLOAD_TOKEN }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "CF-Access-Client-Id",
+              "value": "={{ $env.CF_ACCESS_CLIENT_ID || '' }}"
+            },
+            {
+              "name": "CF-Access-Client-Secret",
+              "value": "={{ $env.CF_ACCESS_CLIENT_SECRET || '' }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.guidesJson }}",
+        "options": {
+          "timeout": 30000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      },
+      "id": "b2000001-0000-4000-8000-000000000019",
+      "name": "Upload guides.json",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3000,
+        540
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
     }
   ],
   "connections": {
@@ -536,11 +652,40 @@
       "main": [
         [
           {
-            "node": "Write guides.json",
+            "node": "If Publish Local",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "If Publish to App",
             "type": "main",
             "index": 0
           }
         ]
+      ]
+    },
+    "If Publish Local": {
+      "main": [
+        [
+          {
+            "node": "Write guides.json",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "If Publish to App": {
+      "main": [
+        [
+          {
+            "node": "Upload guides.json",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
       ]
     }
   }

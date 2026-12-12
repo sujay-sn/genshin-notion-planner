@@ -79,6 +79,9 @@ class Settings:
     # Exploration guides matched by the guides-match workflow. Unset means
     # meta-n8n/output/guides.json, used only if it's there.
     guides_file: str | None = None
+    # Or the app's GET /api/guides/matches, once n8n runs elsewhere. Wins over
+    # guides_file. Read with META_TOKEN.
+    guides_url: str | None = None
 
     # Snapshot export (M10: DESIGN.md section 10)
     snapshot_file: str | None = None
@@ -111,6 +114,12 @@ class Settings:
             if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
                 raise ConfigError(
                     f"META_URL must be a valid http:// or https:// URL, got {self.meta_url!r}"
+                )
+        if self.guides_url is not None:
+            parsed = urlsplit(self.guides_url.strip())
+            if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+                raise ConfigError(
+                    f"GUIDES_URL must be a valid http:// or https:// URL, got {self.guides_url!r}"
                 )
         if self.web_ingest_url is not None:
             parsed = urlsplit(self.web_ingest_url.strip())
@@ -174,6 +183,7 @@ class Settings:
             meta_token=text("META_TOKEN"),
             meta_file=text("META_FILE"),
             guides_file=text("GUIDES_FILE"),
+            guides_url=text("GUIDES_URL"),
             snapshot_file=text("SNAPSHOT_FILE"),
             web_ingest_url=text("WEB_INGEST_URL"),
             web_ingest_token=text("WEB_INGEST_TOKEN"),

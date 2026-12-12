@@ -14,6 +14,8 @@ import type {
   GuideMatch,
   GuideMatchKind,
   GuideOculusProgress,
+  GuidesFileV1,
+  GuidesFileVideoV1,
   GuidesMatchSnapshot,
   MaterialPurposeSnapshot,
   MaterialReasonSnapshot,
@@ -1692,5 +1694,150 @@ export function validateMetaV1(raw: unknown): MetaDataV1 {
     sources,
     characters,
     teams,
+  };
+}
+
+/* ---------- guides.json from the guides-match workflow ---------- */
+
+const GUIDES_VIDEO_KEYS = [
+  "video_id",
+  "playlist_id",
+  "version",
+  "region",
+  "title",
+  "changed_at",
+  "kind",
+  "quests",
+  "series",
+  "achievement_ids",
+  "sub_areas",
+  "oculus",
+  "prereq_video_ids",
+  "prereq_from",
+  "dropped_reason",
+  "matched_by",
+] as const;
+const GUIDES_TEXT_MAX = 300;
+const GAME_VERSION_RE = /^\d+\.\d+$/;
+const PLAYLIST_ID_RE = /^[A-Za-z0-9_-]{10,64}$/;
+const AMBER_VERSION_RE = /^[0-9a-f]{12}$/;
+
+function asGuidesText(value: unknown, path: string, max = GUIDES_TEXT_MAX, pattern?: RegExp): string {
+  if (typeof value !== "string" || !value.trim() || value.length > max) {
+    fail400(`${path}: must be text of 1 to ${max} characters`);
+  }
+  if (pattern && !pattern.test(value)) fail400(`${path}: has the wrong format`);
+  return value;
+}
+
+function asGuidesNullableText(value: unknown, path: string, pattern?: RegExp): string | null {
+  return value === null ? null : asGuidesText(value, path, GUIDES_TEXT_MAX, pattern);
+}
+
+function asGuidesTimestamp(value: unknown, path: string): string {
+  const text = asGuidesText(value, path, 40);
+  if (!TZ_DATETIME_RE.test(text) || Number.isNaN(Date.parse(text))) {
+    fail400(`${path}: must be a timestamp with a time zone`);
+  }
+  return text;
+}
+
+function asUnique<T>(values: T[], path: string): T[] {
+  if (new Set(values).size !== values.length) fail400(`${path}: lists an item twice`);
+  return values;
+}
+
+function asOneOf<T>(value: unknown, path: string, allowed: readonly T[]): T {
+  if (!allowed.includes(value as T)) fail400(`${path}: must be one of ${allowed.map(String).join(", ")}`);
+  return value as T;
+}
+
+function validateGuidesFileVideo(raw: unknown, path: string): GuidesFileVideoV1 {
+  const v = asRecord(raw, path);
+  assertExactKeys(v, path, GUIDES_VIDEO_KEYS);
+  let oculus: GuidesFileVideoV1["oculus"] = null;
+  if (v.oculus !== null) {
+    const o = asRecord(v.oculus, `${path}.oculus`);
+    assertExactKeys(o, `${path}.oculus`, ["element", "count"]);
+    oculus = {
+      element: asOculusKind(o.element, `${path}.oculus.element`),
+      count: asInteger(o.count, `${path}.oculus.count`, 1),
+    };
+  }
+  return {
+    video_id: asGuideVideoId(v.video_id, `${path}.video_id`),
+    playlist_id: asGuidesText(v.playlist_id, `${path}.playlist_id`, 64, PLAYLIST_ID_RE),
+    version: asGuidesNullableText(v.version, `${path}.version`, GAME_VERSION_RE),
+    region: asGuidesNullableText(v.region, `${path}.region`),
+    title: asGuidesText(v.title, `${path}.title`),
+    changed_at: asGuidesTimestamp(v.changed_at, `${path}.changed_at`),
+    kind: asOneOf(v.kind, `${path}.kind`, [...GUIDE_MATCH_KINDS]),
+    quests: asCappedArray(v.quests, `${path}.quests`, 20).map((q, i) => {
+      const qPath = `${path}.quests[${i}]`;
+      const rec = asRecord(q, qPath);
+      assertExactKeys(rec, qPath, ["chapter_id", "story_id"]);
+      return {
+        chapter_id: asInteger(rec.chapter_id, `${qPath}.chapter_id`, 1),
+        story_id: rec.story_id === null ? null : asInteger(rec.story_id, `${qPath}.story_id`, 1),
+      };
+    }),
+    series: asGuidesNullableText(v.series, `${path}.series`),
+    achievement_ids: asUnique(
+      asCappedArray(v.achievement_ids, `${path}.achievement_ids`, 50).map((a, i) =>
+        asInteger(a, `${path}.achievement_ids[${i}]`, 1),
+      ),
+      `${path}.achievement_ids`,
+    ),
+    sub_areas: asCappedArray(v.sub_areas, `${path}.sub_areas`, 12).map((s, i) =>
+      asGuidesText(s, `${path}.sub_areas[${i}]`, 80),
+    ),
+    oculus,
+    prereq_video_ids: asUnique(
+      asCappedArray(v.prereq_video_ids, `${path}.prereq_video_ids`, 30).map((p, i) =>
+        asGuideVideoId(p, `${path}.prereq_video_ids[${i}]`),
+      ),
+      `${path}.prereq_video_ids`,
+    ),
+    prereq_from: asOneOf(v.prereq_from, `${path}.prereq_from`, ["description", "llm", null] as const),
+    dropped_reason: asOneOf(v.dropped_reason, `${path}.dropped_reason`, ["archon", null] as const),
+    matched_by: asOneOf(v.matched_by, `${path}.matched_by`, ["plain", "llm", "none"] as const),
+  };
+}
+
+/**
+ * guides.json as uploaded by n8n. Strict, matching meta-n8n/schema/guides.schema.json
+ * and gplanner's own reader (src/gplanner/guides.py), so the Worker never stores a
+ * file gplanner would refuse.
+ */
+export function validateGuidesFileV1(raw: unknown): GuidesFileV1 {
+  const obj = asRecord(raw, "<root>");
+  assertExactKeys(obj, "<root>", ["schema_version", "generated_at", "amber_version", "min_version", "stats", "videos"]);
+  if (obj.schema_version !== 1) fail400("schema_version: must be 1");
+  const statsRaw = asRecord(obj.stats, "stats");
+  assertExactKeys(statsRaw, "stats", ["videos", "plain", "llm", "none", "dropped"]);
+  const stats = {
+    videos: asInteger(statsRaw.videos, "stats.videos", 0),
+    plain: asInteger(statsRaw.plain, "stats.plain", 0),
+    llm: asInteger(statsRaw.llm, "stats.llm", 0),
+    none: asInteger(statsRaw.none, "stats.none", 0),
+    dropped: asInteger(statsRaw.dropped, "stats.dropped", 0),
+  };
+  const videos = asCappedArray(obj.videos, "videos", MAX_GUIDE_MATCHES).map((v, i) =>
+    validateGuidesFileVideo(v, `videos[${i}]`),
+  );
+  asUnique(
+    videos.map((v) => v.video_id),
+    "videos",
+  );
+  if (stats.videos !== videos.length) {
+    fail400(`stats.videos: says ${stats.videos} but there are ${videos.length}`);
+  }
+  return {
+    schema_version: 1,
+    generated_at: asGuidesTimestamp(obj.generated_at, "generated_at"),
+    amber_version: asGuidesText(obj.amber_version, "amber_version", 12, AMBER_VERSION_RE),
+    min_version: asGuidesText(obj.min_version, "min_version", 10, GAME_VERSION_RE),
+    stats,
+    videos,
   };
 }

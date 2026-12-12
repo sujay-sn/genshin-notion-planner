@@ -76,6 +76,7 @@ services:
       GUIDES_API_URL: ${GUIDES_API_URL:-http://host.docker.internal:5173}
       GUIDES_SYNC_TOKEN: ${GUIDES_SYNC_TOKEN:-}
       GUIDES_OUTPUT_PATH: ${GUIDES_OUTPUT_PATH:-/data/meta/guides.json}
+      GUIDES_PUBLISH_MODE: ${GUIDES_PUBLISH_MODE:-local}
       GUIDES_MIN_VERSION: ${GUIDES_MIN_VERSION:-7.0}
       GUIDES_LLM_MODEL: ${GUIDES_LLM_MODEL:-}
       GUIDES_AMBR_BASE_URL: ${GUIDES_AMBR_BASE_URL:-https://gi.yatta.moe/api/v2/en}

@@ -58,13 +58,7 @@ def _get(
     if access:
         # The deployed app sits behind Cloudflare Access: send the service token, and
         # don't follow a redirect, which only leads to Access's login page.
-        headers += [
-            {"name": "CF-Access-Client-Id", "value": "={{ $env.CF_ACCESS_CLIENT_ID || '' }}"},
-            {
-                "name": "CF-Access-Client-Secret",
-                "value": "={{ $env.CF_ACCESS_CLIENT_SECRET || '' }}",
-            },
-        ]
+        headers += _access_headers()
         options["redirect"] = {"redirect": {"followRedirects": False}}
     return {
         "parameters": {
@@ -82,6 +76,45 @@ def _get(
         "retryOnFail": True,
         "maxTries": 3,
         "waitBetweenTries": 2000,
+    }
+
+
+def _access_headers() -> list[dict[str, str]]:
+    """The deployed app sits behind Cloudflare Access: these carry n8n's service token."""
+    return [
+        {"name": "CF-Access-Client-Id", "value": "={{ $env.CF_ACCESS_CLIENT_ID || '' }}"},
+        {"name": "CF-Access-Client-Secret", "value": "={{ $env.CF_ACCESS_CLIENT_SECRET || '' }}"},
+    ]
+
+
+def _if_publish(name: str, n: int, modes: str, position: list[int]) -> dict[str, Any]:
+    """Passes the item on when GUIDES_PUBLISH_MODE is one of ``modes`` (a regex)."""
+    return {
+        "parameters": {
+            "conditions": {
+                "options": {
+                    "caseSensitive": False,
+                    "leftValue": "",
+                    "typeValidation": "strict",
+                    "version": 2,
+                },
+                "conditions": [
+                    {
+                        "id": f"cond-{name.lower().replace(' ', '-')}",
+                        "leftValue": "={{ $('Config').first().json.publishMode }}",
+                        "rightValue": f"^({modes})$",
+                        "operator": {"type": "string", "operation": "regex"},
+                    }
+                ],
+                "combinator": "and",
+            },
+            "options": {},
+        },
+        "id": _id(n),
+        "name": name,
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.2,
+        "position": position,
     }
 
 
@@ -209,7 +242,43 @@ def build() -> dict[str, Any]:
             "waitBetweenTries": 3000,
         },
         _code("Assemble guides.json", 15, "assemble.js", [2520, 420]),
-        _code("Write guides.json", 16, "write.js", [2760, 420]),
+        _if_publish("If Publish Local", 17, "local|both", [2760, 320]),
+        _code("Write guides.json", 16, "write.js", [3000, 320]),
+        _if_publish("If Publish to App", 18, "r2_worker|both", [2760, 540]),
+        {
+            # The app keeps it in R2 for gplanner, which no longer runs next to n8n.
+            "parameters": {
+                "method": "PUT",
+                "url": f"={{{{ {cfg}.apiUrl + '/api/guides/matches' }}}}",
+                "sendHeaders": True,
+                "headerParameters": {
+                    "parameters": [
+                        {
+                            "name": "Authorization",
+                            "value": "={{ 'Bearer ' + $env.META_R2_UPLOAD_TOKEN }}",
+                        },
+                        {"name": "Content-Type", "value": "application/json"},
+                        *_access_headers(),
+                    ]
+                },
+                "sendBody": True,
+                "contentType": "raw",
+                "rawContentType": "application/json",
+                "body": "={{ $json.guidesJson }}",
+                "options": {
+                    "timeout": 30000,
+                    "redirect": {"redirect": {"followRedirects": False}},
+                },
+            },
+            "id": _id(19),
+            "name": "Upload guides.json",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.2,
+            "position": [3000, 540],
+            "retryOnFail": True,
+            "maxTries": 3,
+            "waitBetweenTries": 2000,
+        },
     ]
     connections = {
         "Schedule Trigger": _link(("Config", 0)),
@@ -232,7 +301,13 @@ def build() -> dict[str, Any]:
             ]
         },
         "LLM: Match Leftovers": _link(("Assemble guides.json", 0)),
-        "Assemble guides.json": _link(("Write guides.json", 0)),
+        "Assemble guides.json": _link(("If Publish Local", 0), ("If Publish to App", 0)),
+        "If Publish Local": {
+            "main": [[{"node": "Write guides.json", "type": "main", "index": 0}], []]
+        },
+        "If Publish to App": {
+            "main": [[{"node": "Upload guides.json", "type": "main", "index": 0}], []]
+        },
     }
     return {
         "name": "Exploration Guides Matching",

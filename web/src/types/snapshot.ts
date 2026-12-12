@@ -763,6 +763,43 @@ export interface GuideMatchVideo {
   changed_at: string;
 }
 
+/** guides.json as the guides-match workflow writes it (meta-n8n/schema/guides.schema.json). */
+export interface GuidesFileVideoV1 {
+  video_id: string;
+  playlist_id: string;
+  version: string | null;
+  region: string | null;
+  title: string;
+  changed_at: string;
+  kind: GuideMatchKind;
+  quests: { chapter_id: number; story_id: number | null }[];
+  series: string | null;
+  achievement_ids: number[];
+  sub_areas: string[];
+  oculus: { element: OculusKind; count: number } | null;
+  prereq_video_ids: string[];
+  prereq_from: "description" | "llm" | null;
+  dropped_reason: "archon" | null;
+  matched_by: "plain" | "llm" | "none";
+}
+
+export interface GuidesFileV1 {
+  schema_version: 1;
+  generated_at: string;
+  amber_version: string;
+  min_version: string;
+  stats: { videos: number; plain: number; llm: number; none: number; dropped: number };
+  videos: GuidesFileVideoV1[];
+}
+
+export interface GuidesUploadResponse {
+  ok: true;
+  r2_key: string;
+  generated_at: string;
+  amber_version: string;
+  videos: number;
+}
+
 export interface GuideMatchVideosResponse {
   generated_at: string;
   since: string | null;

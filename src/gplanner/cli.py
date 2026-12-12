@@ -74,6 +74,7 @@ from gplanner.web import (
     push_snapshot,
     resolve_ingest_url,
 )
+from gplanner.web import guides as web_guides
 from gplanner.web import settings as web_settings
 
 EXIT_OK = 0
@@ -740,6 +741,17 @@ def _read_guides(settings: Settings) -> tuple[GuidesData | None, str | None]:
         return None, f"Guides not read: {exc}"
 
 
+async def _load_guides(
+    settings: Settings, *, dry_run: bool, cache_dir: Path | None = None
+) -> tuple[GuidesData | None, str | None]:
+    """guides.json from GUIDES_URL (the app) when it's set, else from the file."""
+    if settings.guides_url is not None:
+        return await web_guides.fetch_guides(
+            settings, cache_dir or web_guides.default_cache_dir(), save=not dry_run
+        )
+    return _read_guides(settings)
+
+
 async def _run(
     settings: Settings,
     *,
@@ -957,7 +969,7 @@ async def _run(
             page_warnings.append(str(exc))
         except HoyolabError as exc:
             page_warnings.append(f"Exploration not read: {exc}")
-    guides_data, guides_warning = _read_guides(settings)
+    guides_data, guides_warning = await _load_guides(settings, dry_run=dry_run)
     if guides_warning:
         page_warnings.append(guides_warning)
     if exploration is not None:

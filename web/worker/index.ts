@@ -2,7 +2,9 @@ import { type Context, Hono } from "hono";
 import type {
   DashboardMode,
   DashboardResponse,
+  GuidesFileV1,
   GuidesStateResponse,
+  GuidesUploadResponse,
   GuideSyncResponse,
   HealthResponse,
   IngestResponse,
@@ -50,8 +52,10 @@ import {
 import { requireAccess } from "./access.ts";
 import { DEMO_SNAPSHOT, isDemoHostname } from "./demo.ts";
 import {
+  buildGuidesR2Key,
   buildSnapshotR2Key,
   getJsonObject,
+  GUIDES_LATEST_KEY,
   META_LATEST_KEY,
   putJsonObject,
   SNAPSHOT_LATEST_KEY,
@@ -84,6 +88,7 @@ import {
 import {
   HttpValidationError,
   readBoundedJsonBody,
+  validateGuidesFileV1,
   validateMetaV1,
   validateSnapshotV1,
 } from "./validate.ts";
@@ -673,6 +678,42 @@ app.get("/api/guides/videos", requireGuidesSyncAuth, async (c) => {
     return c.json({ generated_at: now, since, videos: [] }, 200);
   }
   return c.json(await readMatchVideos(c.env.DB, since, now), 200);
+});
+
+// From the guides-match workflow: its guides.json, so gplanner can read it from
+// here once n8n no longer runs next to it.
+app.put("/api/guides/matches", requireMetaUploadAuth, async (c) => {
+  const guides = validateGuidesFileV1(await readBoundedJsonBody(c.req.raw));
+  const uploadedAt = new Date().toISOString();
+  const text = JSON.stringify(guides);
+  const datedKey = buildGuidesR2Key(uploadedAt);
+  await putJsonObject(c.env.BUCKET, datedKey, text);
+  await putJsonObject(c.env.BUCKET, GUIDES_LATEST_KEY, text);
+  logJson("info", "guides_uploaded", {
+    r2_key: datedKey,
+    amber_version: guides.amber_version,
+    videos: guides.videos.length,
+  });
+  const body: GuidesUploadResponse = {
+    ok: true,
+    r2_key: GUIDES_LATEST_KEY,
+    generated_at: guides.generated_at,
+    amber_version: guides.amber_version,
+    videos: guides.videos.length,
+  };
+  return c.json(body, 201);
+});
+
+// For gplanner: the latest guides.json, exactly as n8n uploaded it.
+app.get("/api/guides/matches", optionalMetaReadAuth, async (c) => {
+  if (isDemoHost(c)) {
+    return c.json({ error: "Not available on the demo" }, 404);
+  }
+  const guides = await getJsonObject<GuidesFileV1>(c.env.BUCKET, GUIDES_LATEST_KEY);
+  if (guides === null) {
+    return c.json({ error: "No guides.json uploaded yet" }, 404);
+  }
+  return c.json(guides, 200);
 });
 
 app.put("/api/guides/progress/:videoId", async (c) => {

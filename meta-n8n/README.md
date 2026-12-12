@@ -2,7 +2,7 @@
 
 Local-first self-hosted **n8n** + **Postgres** pipeline that fetches Genshin Impact endgame usage (Spiral Abyss & Imaginarium Theater) and theorycrafting build guides (KeqingMains & Genshin Helper Team), normalizes them via an OpenAI-compatible LLM into a strict `schema_version: 1` **`meta.json`**, and publishes locally (`meta-n8n/output/meta.json`) or to Cloudflare R2.
 
-The setup runs locally on Docker Desktop for Windows first, and uses the exact same container image, workflow JSON, and environment interface for **M11b** deployment on Cloudflare Containers + Neon Postgres + Cloudflare R2 + Cloudflare Access (`n8n.<yourdomain>`).
+The setup runs locally on Docker Desktop for Windows first. In production the same image, workflow JSON and environment run on a Google Cloud e2-micro with SQLite, reached only through a Cloudflare Tunnel behind Cloudflare Access (`n8n.sujaysn.dev`). See [`vm/README.md`](vm/README.md).
 
 ---
 
@@ -87,7 +87,8 @@ What it does:
 - **Pick Quest Details** finds the world quest series from regions that have achievements in `GUIDES_MIN_VERSION` or later (Amber's quest list carries no version, so the chapter's region icon stands in for it), and **Fetch Quest Detail** reads their sub-quest titles.
 - **Plain Match** matches titles against chapter titles, sub-quests and achievements, with a small edit-distance fallback for typos, and sorts oculus routes, chest routes, Shrines, collectibles, local legends and unlocks by pattern. Prerequisites come from links in a description's Pre-Requirements block.
 - **LLM: Match Leftovers** runs only when something is left: unmatched titles, and Pre-Requirements written as names instead of links. Each video gets up to `GUIDES_MAX_CANDIDATES` Amber candidates and the model may only pick from them. A video whose title, description and Amber data haven't changed keeps last run's answer.
-- **Assemble guides.json** drops any answer that names something it wasn't offered, checks every ID against Amber, and marks Archon quests `dropped_reason: "archon"`. **Write guides.json** replaces the file in one step.
+- **Assemble guides.json** drops any answer that names something it wasn't offered, checks every ID against Amber, and marks Archon quests `dropped_reason: "archon"`.
+- **If Publish Local** / **If Publish to App** follow `GUIDES_PUBLISH_MODE` (`local`, `r2_worker` or `both`). **Write guides.json** replaces the local file in one step. **Upload guides.json** `PUT`s it to `GUIDES_API_URL/api/guides/matches` with `META_R2_UPLOAD_TOKEN` and the Access service token, so gplanner can read it with `GUIDES_URL` when n8n runs elsewhere. On the VM use `both`: the next run reuses earlier LLM answers from the local copy.
 
 The Code node scripts live in `meta-n8n/guides-match/` as plain `.js` files. After changing one, rebuild the workflow from the repo root:
 
@@ -115,13 +116,19 @@ The Code node scripts live in `meta-n8n/guides-match/` as plain `.js` files. Aft
 | `META_PUBLISH_MODE` | `local` | `r2_worker` (or `both`) |
 | `META_OUTPUT_PATH` | `/data/meta/meta.json` | `/data/meta/meta.json` |
 | `META_R2_UPLOAD_URL` | *(blank)* | `https://genshin.<yourdomain>/api/meta/upload` |
-| `META_R2_UPLOAD_TOKEN` | *(blank)* | Bearer secret stored in Cloudflare Container secrets |
+| `META_R2_UPLOAD_TOKEN` | *(blank)* | Bearer secret for the meta and guides.json uploads; on the VM it lives in `/opt/leyline/env/n8n.env` |
+| `GUIDES_PUBLISH_MODE` | `local` | `local`, `r2_worker` or `both`: where guides.json goes (`both` on the VM) |
+| `CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET` | *(blank)* | n8n's Cloudflare Access service token for the deployed app |
 
 ---
 
-## 4. M11b Cloudflare Container Migration Guide
+## 4. Production: the Google Cloud VM
 
-When deploying to Cloudflare Workers + Containers:
+n8n runs on a Google Cloud e2-micro with `docker-compose.vm.yml`. [`vm/README.md`](vm/README.md) is the runbook: bootstrap, env files, first start, workflow import, updates, logs and moving back to the PC.
+
+### Superseded: Cloudflare Container plan
+
+Kept for history. A sleeping Cloudflare Container misses n8n's own schedules and loses its disk, which is why the VM replaced this plan:
 
 1. **Build Image**: `meta-n8n/Dockerfile` extends `docker.n8n.io/n8nio/n8n:1.80.3`, bakes `workflows/weekly-meta.json` and `schema/meta.schema.json` into `/data/workflows/` and `/data/schema/`, and exposes port `5678`.
 2. **External Postgres (Neon)**: Create a Neon database and set `DB_POSTGRESDB_HOST`, `DB_POSTGRESDB_DATABASE`, `DB_POSTGRESDB_USER`, `DB_POSTGRESDB_PASSWORD`, `DB_POSTGRESDB_SSL_ENABLED=true`, and `DB_POSTGRESDB_SSL_REJECT_UNAUTHORIZED=true` so workflow state and credentials persist across container sleeps.

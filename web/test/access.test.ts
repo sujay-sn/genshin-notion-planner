@@ -158,6 +158,15 @@ describe("Access JWT check", () => {
     const n8n = await service(N8N);
     expect((await call("/api/guides/videos", { jwt: n8n, bearer: SYNC_TOKEN })).status).toBe(200);
     expect((await call("/api/ticks?day=2026-12-06", { jwt: n8n })).status).toBe(403);
+    // guides.json: n8n writes it, gplanner reads it, and neither does the other's half.
+    expect((await call("/api/guides/matches", { method: "PUT", jwt: n8n, bearer: INGEST_TOKEN, body: {} })).status).toBe(
+      400,
+    );
+    expect((await call("/api/guides/matches", { jwt: n8n })).status).toBe(403);
+    expect((await call("/api/guides/matches", { jwt: pc })).status).toBe(404);
+    expect((await call("/api/guides/matches", { method: "PUT", jwt: pc, bearer: INGEST_TOKEN, body: {} })).status).toBe(
+      403,
+    );
   });
 
   it("refuses a service token that isn't pinned", async () => {
