@@ -39,7 +39,7 @@ export const ROUTE_GROUPS: Readonly<Record<RouteGroup, readonly string[]>> = {
     "PUT /api/guides/progress/:videoId",
     "PUT /api/guides/playlists/:playlistId",
   ],
-  // gplanner on the PC: pushes the plan, reads settings, ticks and meta.
+  // gplanner on the PC: pushes the plan, reads settings, ticks, meta and guides.
   pc: [
     "GET /api/health",
     "POST /api/ingest",
@@ -47,8 +47,9 @@ export const ROUTE_GROUPS: Readonly<Record<RouteGroup, readonly string[]>> = {
     "PUT /api/settings",
     "GET /api/ticks",
     "GET /api/meta.json",
+    "GET /api/guides/matches",
   ],
-  // n8n: uploads meta.json and reads videos for guide matching.
+  // n8n: uploads meta.json and guides.json, and reads videos for guide matching.
   n8n: [
     "GET /api/health",
     "POST /api/meta",
@@ -56,6 +57,7 @@ export const ROUTE_GROUPS: Readonly<Record<RouteGroup, readonly string[]>> = {
     "POST /api/meta/upload",
     "PUT /api/meta/upload",
     "GET /api/guides/videos",
+    "PUT /api/guides/matches",
   ],
   // The Leyline extension: guide syncs only.
   extension: ["GET /api/health", "POST /api/guides/sync"],

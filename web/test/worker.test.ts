@@ -9,7 +9,9 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type {
   DashboardResponse,
   GuideMatchVideosResponse,
+  GuidesFileV1,
   GuidesStateResponse,
+  GuidesUploadResponse,
   HealthResponse,
   IngestResponse,
   LatestSnapshotResponse,
@@ -22,6 +24,7 @@ import type {
   SyncLogsResponse,
   TicksResponse,
 } from "../src/types/snapshot.ts";
+import guidesFixture from "../../tests/fixtures/guides/guides_valid.json";
 import { DEMO_SNAPSHOT, isDemoHostname } from "../worker/demo.ts";
 import { D1_MAX_PAYLOAD_BYTES } from "../worker/db.ts";
 import worker from "../worker/index.ts";
@@ -1478,6 +1481,69 @@ describe("Worker API, D1 & R2 integration", () => {
     });
   });
 
+  describe("guides.json from n8n", () => {
+    const FILE = structuredClone(guidesFixture) as GuidesFileV1;
+
+    function upload(body: unknown, token = VALID_TOKEN, host = "http://localhost") {
+      return SELF.fetch(`${host}/api/guides/matches`, {
+        method: "PUT",
+        headers: authHeaders(token),
+        body: JSON.stringify(body),
+      });
+    }
+
+    it("stores an upload as the latest copy plus a dated one, and serves it back", async () => {
+      expect((await SELF.fetch("http://localhost/api/guides/matches")).status).toBe(404);
+
+      const res = await upload(FILE);
+      expect(res.status).toBe(201);
+      const body = (await res.json()) as GuidesUploadResponse;
+      expect(body).toMatchObject({ ok: true, r2_key: "guides/latest.json", videos: FILE.videos.length });
+
+      const read = await SELF.fetch("http://localhost/api/guides/matches");
+      expect(read.status).toBe(200);
+      expect(await read.json()).toEqual(FILE);
+
+      const listed = await testEnv.BUCKET.list({ prefix: "guides/" });
+      const keys = listed.objects.map((o) => o.key);
+      expect(keys).toContain("guides/latest.json");
+      expect(keys.filter((k) => /^guides\/\d{4}-\d{2}-\d{2}\/[0-9TZ-]+\.json$/.test(k))).toHaveLength(1);
+    });
+
+    it("refuses a file gplanner would refuse, and keeps the last good one", async () => {
+      expect((await upload(FILE)).status).toBe(201);
+      const bad: unknown[] = [
+        { ...FILE, stats: { ...FILE.stats, videos: FILE.stats.videos + 1 } },
+        { ...FILE, extra: true },
+        { ...FILE, schema_version: 2 },
+        { ...FILE, amber_version: "nothex" },
+        { ...FILE, videos: [...FILE.videos, FILE.videos[0]], stats: { ...FILE.stats, videos: FILE.videos.length + 1 } },
+        { ...FILE, videos: [{ ...FILE.videos[0], kind: "boss" }, ...FILE.videos.slice(1)] },
+        { ...FILE, videos: [{ ...FILE.videos[0], changed_at: "yesterday" }, ...FILE.videos.slice(1)] },
+      ];
+      for (const body of bad) {
+        expect((await upload(body)).status).toBe(400);
+      }
+      expect(await (await SELF.fetch("http://localhost/api/guides/matches")).json()).toEqual(FILE);
+    });
+
+    it("needs the upload token to write and META_TOKEN to read when it's set", async () => {
+      expect((await upload(FILE, "wrong-token")).status).toBe(401);
+
+      const customEnv = { ...testEnv, META_TOKEN: "read-secret" };
+      const ctx = createExecutionContext();
+      const unauth = await worker.fetch(new Request("http://localhost/api/guides/matches"), customEnv, ctx);
+      await waitOnExecutionContext(ctx);
+      expect(unauth.status).toBe(401);
+    });
+
+    it("has nothing on the demo host", async () => {
+      expect((await upload(FILE)).status).toBe(201);
+      expect((await SELF.fetch("http://demo.example.com/api/guides/matches")).status).toBe(404);
+      expect((await upload(FILE, VALID_TOKEN, "http://demo.example.com")).status).toBe(403);
+    });
+  });
+
   describe("exploration guides", () => {
     const SYNC_TOKEN = "test-guides-sync-token";
     const PLAYLIST = "PLT5Qn4XaBe3w";
@@ -1806,6 +1872,7 @@ describe("Worker API, D1 & R2 integration", () => {
       "/api/settings": {},
       "/api/guides/state": {},
       "/api/guides/videos": { headers: authHeaders("test-guides-sync-token") },
+      "/api/guides/matches": {},
     };
 
     async function seedLiveData(): Promise<string[]> {
