@@ -1,0 +1,84 @@
+# n8n on the Google Cloud VM (an e2-micro: 2 shared vCPUs, 1 GB of RAM).
+#
+# Its own file, so the local docker-compose.yml (n8n + Postgres on the PC) stays as
+# it is. Here n8n keeps its data in SQLite on a named volume, publishes no ports,
+# and is reached only through the Cloudflare Tunnel, behind Cloudflare Access.
+#
+# Run from the repo root on the VM (meta-n8n/vm/README.md has the whole runbook):
+#   docker compose -f meta-n8n/docker-compose.vm.yml up -d --build
+#
+# Secrets and settings come from two files outside the repo, mode 600:
+#   /opt/leyline/env/n8n.env     n8n and both workflows (meta-n8n/vm/n8n.env.example)
+#   /opt/leyline/env/tunnel.env  just TUNNEL_TOKEN, so cloudflared sees nothing else
+# Values in `environment:` below win over the env file, so only fixed settings live
+# there.
+
+name: leyline
+
+services:
+  n8n:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: leyline-n8n:local
+    restart: unless-stopped
+    env_file:
+      - /opt/leyline/env/n8n.env
+    environment:
+      # SQLite on the volume below: no Postgres process competing for 1 GB of RAM.
+      DB_TYPE: sqlite
+      DB_SQLITE_VACUUM_ON_STARTUP: "true"
+      # Seven days of execution history keeps the database small.
+      EXECUTIONS_DATA_PRUNE: "true"
+      EXECUTIONS_DATA_MAX_AGE: "168"
+      # A heap cap, so a big weekly run can't push the VM into heavy swapping.
+      # Settle the number after watching the first weekly run (free -m, docker stats).
+      NODE_OPTIONS: --max-old-space-size=640
+      N8N_PORT: "5678"
+      N8N_PROTOCOL: https
+      N8N_SECURE_COOKIE: "true"
+      # One proxy (cloudflared) sits in front, so n8n trusts one X-Forwarded-For hop.
+      N8N_PROXY_HOPS: "1"
+      N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS: "true"
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      N8N_VERSION_NOTIFICATIONS_ENABLED: "false"
+      GENERIC_TIMEZONE: UTC
+      # The Code nodes read settings from $env and write files with these modules.
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
+      NODE_FUNCTION_ALLOW_BUILTIN: fs,path,crypto
+      META_OUTPUT_PATH: /data/meta/meta.json
+      GUIDES_OUTPUT_PATH: /data/meta/guides.json
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - n8n_output:/data/meta
+    # No ports: nothing on the VM listens to the internet.
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:5678/healthz || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    env_file:
+      - /opt/leyline/env/tunnel.env
+    depends_on:
+      n8n:
+        condition: service_healthy
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+volumes:
+  n8n_data:
+  n8n_output:
