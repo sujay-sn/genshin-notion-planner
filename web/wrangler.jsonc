@@ -10,16 +10,16 @@
   "preview_urls": false,
   "routes": [
     // Private app, behind Cloudflare Access.
-    { "pattern": "genshin.projects.sujasn.dev", "custom_domain": true },
+    { "pattern": "genshin.projects.sujaysn.dev", "custom_domain": true },
     // Public demo: bundled data only, every write refused.
-    { "pattern": "genshin-demo.projects.sujasn.dev", "custom_domain": true }
+    { "pattern": "genshin-demo.projects.sujaysn.dev", "custom_domain": true }
   ],
   "vars": {
     // Hostnames that only ever serve the bundled demo, besides any demo. hostname.
-    "DEMO_HOSTS": "genshin-demo.projects.sujasn.dev"
-    // Added before the first deploy, once the Access application exists:
-    // ACCESS_TEAM_DOMAIN, ACCESS_AUD and ACCESS_SERVICE_TOKENS. Until then the
-    // private host answers 503 to every API call.
+    "DEMO_HOSTS": "genshin-demo.projects.sujaysn.dev",
+    "ACCESS_TEAM_DOMAIN": "https://leyline-gate.cloudflareaccess.com",
+    "ACCESS_AUD": "09489fe767a7d0ceecbd0c69b442731b211509f3d64acbc3b10d1b3f72426cfc",
+    "ACCESS_SERVICE_TOKENS": "{\"1fc915ab67a7dad06c6aef74d4134530.access\":[\"pc\"],\"6167bd2956b708b39bc1b38d2c8445f7.access\":[\"n8n\"],\"9dbfeb6a409c9be6a341aaa86b110f7c.access\":[\"extension\"]}"
   },
   "assets": {
     "binding": "ASSETS",
@@ -30,7 +30,7 @@
     {
       "binding": "DB",
       "database_name": "gplanner-db",
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "1396f0ce-c3e9-4c13-9723-a9cb80710814",
       "migrations_dir": "migrations"
     }
   ],

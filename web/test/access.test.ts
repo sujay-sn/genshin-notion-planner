@@ -23,7 +23,7 @@ import worker from "../worker/index.ts";
 
 const TEAM = "https://leyline-test.cloudflareaccess.com";
 const AUD = "test-aud-tag";
-const HOST = "https://genshin.projects.sujasn.dev";
+const HOST = "https://genshin.projects.sujaysn.dev";
 const PC = "pc-client.access";
 const N8N = "n8n-client.access";
 const EXTENSION = "extension-client.access";
@@ -183,12 +183,12 @@ describe("Access JWT check", () => {
   });
 
   it("leaves the demo host open and read-only", async () => {
-    const res = await call("/api/dashboard", { host: "https://genshin-demo.projects.sujasn.dev" });
+    const res = await call("/api/dashboard", { host: "https://genshin-demo.projects.sujaysn.dev" });
     expect(res.status).toBe(200);
     expect(((await res.json()) as DashboardResponse).snapshot.title).toBe(DEMO_SNAPSHOT.title);
     const write = await call("/api/ticks", {
       method: "PUT",
-      host: "https://genshin-demo.projects.sujasn.dev",
+      host: "https://genshin-demo.projects.sujaysn.dev",
       body: { day: "2026-12-06", key: "x", done: true },
     });
     expect(write.status).toBe(403);
@@ -248,7 +248,7 @@ describe("Access helpers", () => {
     for (const host of ["localhost", "LOCALHOST.", "127.0.0.1", "[::1]", "app.localhost", "host.docker.internal"]) {
       expect(isLoopbackHostname(host), host).toBe(true);
     }
-    for (const host of ["genshin.projects.sujasn.dev", "localhost.example.com", "127.0.0.2"]) {
+    for (const host of ["genshin.projects.sujaysn.dev", "localhost.example.com", "127.0.0.2"]) {
       expect(isLoopbackHostname(host), host).toBe(false);
     }
   });

@@ -49,3 +49,5 @@ web/.env
 web/.env.*
 web/worker-configuration.d.ts
 
+# Draft deployment plan, kept local for now
+/DEPLOYMENT_PLAN.md
